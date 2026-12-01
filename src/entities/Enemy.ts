@@ -8,23 +8,45 @@ const ENEMY_FRAMES: Record<EnemyKind, number> = {
   mushroom: 123,
 };
 
-const CHASE_RANGE = 70;
+interface EnemyStats {
+  maxHp: number;
+  speed: number;
+  chaseRange: number;
+}
+
+// Slimes are squishy and lazy; crabs are tanky but slow; mushrooms are
+// fragile but notice (and close on) the player from much further away.
+const ENEMY_STATS: Record<EnemyKind, EnemyStats> = {
+  slime: { maxHp: 2, speed: 28, chaseRange: 55 },
+  crab: { maxHp: 4, speed: 30, chaseRange: 70 },
+  mushroom: { maxHp: 2, speed: 48, chaseRange: 95 },
+};
+
 const WANDER_RADIUS = 30;
 
 export class Enemy {
   readonly sprite: Phaser.Physics.Arcade.Sprite;
-  readonly maxHp = 3;
-  hp = this.maxHp;
+  readonly kind: EnemyKind;
+  readonly maxHp: number;
+  hp: number;
   dead = false;
 
   private scene: Phaser.Scene;
-  private speed = 35;
+  private speed: number;
+  private chaseRange: number;
   private invulnerableUntil = 0;
   private wanderTarget: Phaser.Math.Vector2;
   private wanderTimer = 0;
 
   constructor(scene: Phaser.Scene, x: number, y: number, kind: EnemyKind) {
     this.scene = scene;
+    this.kind = kind;
+    const stats = ENEMY_STATS[kind];
+    this.maxHp = stats.maxHp;
+    this.hp = this.maxHp;
+    this.speed = stats.speed;
+    this.chaseRange = stats.chaseRange;
+
     this.sprite = scene.physics.add.sprite(x, y, "tiny-dungeon", ENEMY_FRAMES[kind]);
     this.sprite.setCollideWorldBounds(true);
     this.sprite.setSize(10, 10);
@@ -40,7 +62,7 @@ export class Enemy {
     let vx = 0;
     let vy = 0;
 
-    if (distToPlayer < CHASE_RANGE) {
+    if (distToPlayer < this.chaseRange) {
       const angle = Phaser.Math.Angle.Between(this.sprite.x, this.sprite.y, playerX, playerY);
       vx = Math.cos(angle) * this.speed;
       vy = Math.sin(angle) * this.speed;
