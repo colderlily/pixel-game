@@ -1,4 +1,6 @@
 import Phaser from "phaser";
+import { Player } from "../entities/Player";
+import { Enemy, type EnemyKind } from "../entities/Enemy";
 
 const TILE = 16;
 const WORLD_COLS = 80;
@@ -6,6 +8,8 @@ const WORLD_ROWS = 60;
 const WORLD_WIDTH = WORLD_COLS * TILE;
 const WORLD_HEIGHT = WORLD_ROWS * TILE;
 const PLAYER_SPEED = 90;
+const SWORD_RANGE = 14;
+const SWORD_REACH = 10;
 
 // tiny-town.png tile indices (12 cols x 11 rows, 16px, 0 spacing)
 const TT = {
@@ -42,9 +46,11 @@ const TD = {
   villagerB: 86,
   elder: 100,
   girl: 99,
+  sword: 104,
 };
 
 type BuildingBlueprint = number[][];
+type BuildingVariant = "wood" | "red" | "stone";
 
 const BUILDING_WOOD: BuildingBlueprint = [
   [TT.roofBlueL, TT.roofBlueWindow, TT.roofBlueR],
@@ -64,14 +70,37 @@ const BUILDING_STONE: BuildingBlueprint = [
   [TT.wallStoneL, TT.doorStone, TT.wallStoneR],
 ];
 
+interface MainSceneData {
+  spawnX?: number;
+  spawnY?: number;
+}
+
 export class MainScene extends Phaser.Scene {
-  private player!: Phaser.Physics.Arcade.Sprite;
-  private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
-  private wasd!: Record<"up" | "down" | "left" | "right", Phaser.Input.Keyboard.Key>;
+  private player!: Player;
   private solids!: Phaser.Physics.Arcade.StaticGroup;
+  private enemies: Enemy[] = [];
+  private hpText!: Phaser.GameObjects.Text;
+  private hintText!: Phaser.GameObjects.Text;
+  private transitioning = false;
+  private spawnX?: number;
+  private spawnY?: number;
+  private doorZones: Array<{
+    zone: Phaser.GameObjects.Zone;
+    variant: BuildingVariant;
+    doorX: number;
+    returnY: number;
+  }> = [];
 
   constructor() {
     super("MainScene");
+  }
+
+  init(data: MainSceneData) {
+    this.spawnX = data?.spawnX;
+    this.spawnY = data?.spawnY;
+    this.transitioning = false;
+    this.enemies = [];
+    this.doorZones = [];
   }
 
   preload() {
@@ -91,68 +120,109 @@ export class MainScene extends Phaser.Scene {
     this.buildGround();
     this.buildTrees();
 
-    const buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }> = [
-      { x: 14, y: 10, type: BUILDING_WOOD },
-      { x: 30, y: 8, type: BUILDING_RED },
-      { x: 50, y: 14, type: BUILDING_STONE },
-      { x: 20, y: 32, type: BUILDING_RED },
-      { x: 44, y: 36, type: BUILDING_WOOD },
-      { x: 62, y: 28, type: BUILDING_STONE },
+    const buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }> = [
+      { x: 14, y: 10, type: BUILDING_WOOD, variant: "wood" },
+      { x: 30, y: 8, type: BUILDING_RED, variant: "red" },
+      { x: 50, y: 14, type: BUILDING_STONE, variant: "stone" },
+      { x: 20, y: 32, type: BUILDING_RED, variant: "red" },
+      { x: 44, y: 36, type: BUILDING_WOOD, variant: "wood" },
+      { x: 62, y: 28, type: BUILDING_STONE, variant: "stone" },
     ];
     for (const spot of buildingSpots) {
-      this.buildBuilding(spot.x, spot.y, spot.type);
+      this.buildBuilding(spot.x, spot.y, spot.type, spot.variant);
     }
 
     this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-    this.player = this.physics.add.sprite(TILE * 10, TILE * 20, "tiny-dungeon", TD.villagerB);
-    this.player.setCollideWorldBounds(true);
-    this.player.setSize(10, 10);
-    this.player.setOffset(3, 5);
-    this.player.setDepth(this.player.y);
+    const spawnX = this.spawnX ?? TILE * 10;
+    const spawnY = this.spawnY ?? TILE * 20;
+    this.player = new Player(this, spawnX, spawnY, { speed: PLAYER_SPEED, maxHp: 5 });
+    this.physics.add.collider(this.player.sprite, this.solids);
+    this.wireDoorOverlaps();
 
     this.spawnNpc(TILE * 16, TILE * 13, TD.wizard);
     this.spawnNpc(TILE * 32, TILE * 11, TD.elder);
     this.spawnNpc(TILE * 22, TILE * 35, TD.girl);
     this.spawnNpc(TILE * 46, TILE * 39, TD.villagerA);
 
-    this.physics.add.collider(this.player, this.solids);
+    this.spawnEnemies();
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-    cam.startFollow(this.player, true);
+    cam.startFollow(this.player.sprite, true);
     cam.setZoom(3);
+    cam.fadeIn(250);
 
     this.addAtmosphere();
-
-    this.cursors = this.input.keyboard!.createCursorKeys();
-    this.wasd = {
-      up: this.input.keyboard!.addKey("W"),
-      down: this.input.keyboard!.addKey("S"),
-      left: this.input.keyboard!.addKey("A"),
-      right: this.input.keyboard!.addKey("D"),
-    };
+    this.buildHud();
   }
 
-  update() {
-    const left = this.cursors.left.isDown || this.wasd.left.isDown;
-    const right = this.cursors.right.isDown || this.wasd.right.isDown;
-    const up = this.cursors.up.isDown || this.wasd.up.isDown;
-    const down = this.cursors.down.isDown || this.wasd.down.isDown;
+  update(_time: number, delta: number) {
+    const { attacking } = this.player.update(delta);
 
-    const velocity = new Phaser.Math.Vector2(0, 0);
-    if (left) velocity.x -= 1;
-    if (right) velocity.x += 1;
-    if (up) velocity.y -= 1;
-    if (down) velocity.y += 1;
+    for (const enemy of this.enemies) {
+      enemy.update(delta, this.player.x, this.player.y);
+      if (!enemy.dead && !this.player.isInvulnerable) {
+        const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, enemy.sprite.x, enemy.sprite.y);
+        if (dist < 9) {
+          this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y);
+        }
+      }
+    }
+    this.enemies = this.enemies.filter((e) => !e.dead || e.sprite.active);
 
-    velocity.normalize().scale(PLAYER_SPEED);
-    this.player.setVelocity(velocity.x, velocity.y);
+    if (attacking && !this.player.isDead) {
+      this.performSwordSwing();
+    }
 
-    if (velocity.x < 0) this.player.setFlipX(true);
-    else if (velocity.x > 0) this.player.setFlipX(false);
+    this.hpText.setText(`HP: ${this.player.hp}/${this.player.maxHp}`);
 
-    this.player.setDepth(this.player.y);
+    if (this.player.isDead && this.hintText.text !== "You died...") {
+      this.hintText.setText("You died...").setColor("#ff6666");
+    }
+  }
+
+  private performSwordSwing() {
+    const offsets: Record<string, { dx: number; dy: number; angle: number }> = {
+      up: { dx: 0, dy: -SWORD_REACH, angle: 0 },
+      down: { dx: 0, dy: SWORD_REACH, angle: 180 },
+      left: { dx: -SWORD_REACH, dy: 0, angle: -90 },
+      right: { dx: SWORD_REACH, dy: 0, angle: 90 },
+    };
+    const { dx, dy, angle } = offsets[this.player.facing];
+    const hitX = this.player.x + dx;
+    const hitY = this.player.y + dy;
+
+    const swordImg = this.add.image(hitX, hitY, "tiny-dungeon", TD.sword);
+    swordImg.setAngle(angle);
+    swordImg.setDepth(this.player.y + 1);
+    this.tweens.add({
+      targets: swordImg,
+      alpha: 0,
+      duration: 150,
+      onComplete: () => swordImg.destroy(),
+    });
+
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const dist = Phaser.Math.Distance.Between(hitX, hitY, enemy.sprite.x, enemy.sprite.y);
+      if (dist < SWORD_RANGE) {
+        enemy.takeDamage(1, this.player.x, this.player.y);
+      }
+    }
+  }
+
+  private spawnEnemies() {
+    const rng = new Phaser.Math.RandomDataGenerator(["enemy-seed"]);
+    const kinds: EnemyKind[] = ["slime", "crab", "mushroom"];
+    for (let i = 0; i < 10; i++) {
+      const x = rng.between(4, WORLD_COLS - 4) * TILE;
+      const y = rng.between(4, WORLD_ROWS - 4) * TILE;
+      const kind = Phaser.Utils.Array.GetRandom(kinds);
+      const enemy = new Enemy(this, x, y, kind);
+      this.physics.add.collider(enemy.sprite, this.solids);
+      this.enemies.push(enemy);
+    }
   }
 
   private buildGround() {
@@ -189,7 +259,7 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private buildBuilding(tileX: number, tileY: number, blueprint: BuildingBlueprint) {
+  private buildBuilding(tileX: number, tileY: number, blueprint: BuildingBlueprint, variant: BuildingVariant) {
     const map = this.make.tilemap({
       tileWidth: TILE,
       tileHeight: TILE,
@@ -209,6 +279,27 @@ export class MainScene extends Phaser.Scene {
     const width = blueprint[0].length * TILE;
     const wallRowY = tileY * TILE + (blueprint.length - 0.5) * TILE;
     this.addSolid(tileX * TILE + width / 2, wallRowY, width - 4, TILE - 2);
+
+    // Door trigger sits just outside the doorway (door is the center column,
+    // bottom row of the blueprint).
+    const doorCol = Math.floor(blueprint[0].length / 2);
+    const doorWorldX = tileX * TILE + doorCol * TILE + TILE / 2;
+    const doorWorldY = tileY * TILE + blueprint.length * TILE;
+    const returnY = doorWorldY + TILE * 0.75;
+
+    const zone = this.add.zone(doorWorldX, doorWorldY + 2, TILE - 4, 8);
+    this.physics.add.existing(zone, true);
+    this.doorZones.push({ zone, variant, doorX: doorWorldX, returnY });
+  }
+
+  // Buildings (and their door zones) are constructed before the player
+  // exists, so overlaps are wired up afterwards in a single pass.
+  private wireDoorOverlaps() {
+    for (const door of this.doorZones) {
+      this.physics.add.overlap(this.player.sprite, door.zone, () => {
+        this.enterBuilding(door.variant, door.doorX, door.returnY);
+      });
+    }
   }
 
   private spawnNpc(x: number, y: number, frame: number) {
@@ -224,24 +315,51 @@ export class MainScene extends Phaser.Scene {
     this.solids.add(rect);
   }
 
+  private enterBuilding(variant: BuildingVariant, returnX: number, returnY: number) {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    this.cameras.main.fadeOut(250, 0, 0, 0);
+    this.cameras.main.once("camerafadeoutcomplete", () => {
+      this.scene.start("InteriorScene", { variant, returnX, returnY });
+    });
+  }
+
+  private buildHud() {
+    this.hpText = this.add
+      .text(6, 6, "HP: 5/5", { fontFamily: "monospace", fontSize: "10px", color: "#ffffff" })
+      .setScrollFactor(0)
+      .setDepth(200000);
+    this.hintText = this.add
+      .text(6, 18, "WASD/Arrows move · SPACE attack", {
+        fontFamily: "monospace",
+        fontSize: "8px",
+        color: "#cccccc",
+      })
+      .setScrollFactor(0)
+      .setDepth(200000);
+  }
+
   private addAtmosphere() {
     const { width, height } = this.scale;
-    const texture = this.textures.createCanvas("vignette", width, height)!;
-    const ctx = texture.getContext();
 
-    const radial = ctx.createRadialGradient(
-      width / 2,
-      height / 2,
-      height * 0.25,
-      width / 2,
-      height / 2,
-      height * 0.7,
-    );
-    radial.addColorStop(0, "rgba(255,255,255,1)");
-    radial.addColorStop(1, "rgba(30,20,45,0.6)");
-    ctx.fillStyle = radial;
-    ctx.fillRect(0, 0, width, height);
-    texture.refresh();
+    if (!this.textures.exists("vignette")) {
+      const texture = this.textures.createCanvas("vignette", width, height)!;
+      const ctx = texture.getContext();
+
+      const radial = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        height * 0.25,
+        width / 2,
+        height / 2,
+        height * 0.7,
+      );
+      radial.addColorStop(0, "rgba(255,255,255,1)");
+      radial.addColorStop(1, "rgba(30,20,45,0.6)");
+      ctx.fillStyle = radial;
+      ctx.fillRect(0, 0, width, height);
+      texture.refresh();
+    }
 
     this.add
       .image(0, 0, "vignette")

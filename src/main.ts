@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import "./style.css";
 import { MainScene } from "./scenes/MainScene";
+import { InteriorScene } from "./scenes/InteriorScene";
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -15,7 +16,7 @@ const config: Phaser.Types.Core.GameConfig = {
       debug: false,
     },
   },
-  scene: [MainScene],
+  scene: [MainScene, InteriorScene],
 };
 
 new Phaser.Game(config);
