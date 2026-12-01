@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
+import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT } from "../gameState";
 
 const TILE = 16;
 const ROOM_COLS = 9;
@@ -19,6 +20,7 @@ interface InteriorSceneData {
   returnY: number;
   hp?: number;
   kills?: number;
+  buildingId: number;
 }
 
 export class InteriorScene extends Phaser.Scene {
@@ -28,6 +30,7 @@ export class InteriorScene extends Phaser.Scene {
   private returnY = 0;
   private spawnHp?: number;
   private kills = 0;
+  private buildingId = 0;
   private transitioning = false;
   private chest!: Phaser.GameObjects.Image;
   private claimKey!: Phaser.Input.Keyboard.Key;
@@ -42,8 +45,9 @@ export class InteriorScene extends Phaser.Scene {
     this.returnY = data.returnY;
     this.spawnHp = data.hp;
     this.kills = data.kills ?? 0;
+    this.buildingId = data.buildingId;
     this.transitioning = false;
-    this.chestClaimed = false;
+    this.chestClaimed = isChestClaimed(this.buildingId);
   }
 
   create() {
@@ -78,6 +82,7 @@ export class InteriorScene extends Phaser.Scene {
 
     this.chest = this.add.image((ROOM_COLS / 2) * TILE, 1.6 * TILE, "tiny-dungeon", TD.chest);
     this.chest.setDepth(this.chest.y);
+    if (this.chestClaimed) this.chest.setTint(0x9b8b65).setAlpha(0.7);
 
     const worldWidth = ROOM_COLS * TILE;
     const worldHeight = ROOM_ROWS * TILE;
@@ -92,7 +97,12 @@ export class InteriorScene extends Phaser.Scene {
     this.claimKey = this.input.keyboard!.addKey("E");
     // HP/Kills/Treasure/hints are rendered via the DOM overlay in hud.ts —
     // Phaser's WebGL Text objects don't render reliably in some environments.
-    setHudLine("treasure", "Treasure: 0/1", { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
+    setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
+      x: 6,
+      y: 30,
+      fontSize: 10,
+      color: "#fff2b3",
+    });
 
     const exitZone = this.add.zone(doorCol * TILE + TILE / 2, worldHeight - 4, TILE - 4, 8);
     this.physics.add.existing(exitZone, true);
@@ -136,8 +146,14 @@ export class InteriorScene extends Phaser.Scene {
 
     if (nearChest && !this.chestClaimed && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
       this.chestClaimed = true;
+      claimChest(this.buildingId);
       this.chest.setTint(0x9b8b65).setAlpha(0.7);
-      setHudLine("treasure", "Treasure: 1/1", { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
+      setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
+        x: 6,
+        y: 30,
+        fontSize: 10,
+        color: "#fff2b3",
+      });
     }
   }
 

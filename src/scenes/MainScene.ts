@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
 import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
+import { treasureFound, BUILDING_COUNT } from "../gameState";
 
 const TILE = 16;
 const WORLD_COLS = 80;
@@ -160,6 +161,7 @@ export class MainScene extends Phaser.Scene {
     doorX: number;
     returnY: number;
     door: BuildingDoor;
+    buildingId: number;
   }> = [];
 
   constructor() {
@@ -209,9 +211,9 @@ export class MainScene extends Phaser.Scene {
       { x: 60, y: 42, type: LARGE_BUILDING_STONE, variant: "stone" },
     ];
     this.buildTrees(buildingSpots);
-    for (const spot of buildingSpots) {
-      this.buildBuilding(spot.x, spot.y, spot.type, spot.variant);
-    }
+    buildingSpots.forEach((spot, buildingId) => {
+      this.buildBuilding(spot.x, spot.y, spot.type, spot.variant, buildingId);
+    });
 
     this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
@@ -283,10 +285,16 @@ export class MainScene extends Phaser.Scene {
     }
 
     updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
+    setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
+      x: 6,
+      y: 30,
+      fontSize: 10,
+      color: "#fff2b3",
+    });
     setHudLine(
       "hint",
       this.player.isDead ? "You died... Press R to retry" : "WASD/Arrows move · SPACE attack",
-      { x: 6, y: 30, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
+      { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
 
     if (this.player.isDead) {
@@ -397,7 +405,13 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private buildBuilding(tileX: number, tileY: number, blueprint: BuildingBlueprint, variant: BuildingVariant) {
+  private buildBuilding(
+    tileX: number,
+    tileY: number,
+    blueprint: BuildingBlueprint,
+    variant: BuildingVariant,
+    buildingId: number,
+  ) {
     const map = this.make.tilemap({
       tileWidth: TILE,
       tileHeight: TILE,
@@ -446,6 +460,7 @@ export class MainScene extends Phaser.Scene {
             doorX: x,
             returnY: doorWorldY + TILE * 0.75,
             door,
+            buildingId,
           });
           continue;
         }
@@ -469,7 +484,7 @@ export class MainScene extends Phaser.Scene {
   private wireDoorOverlaps() {
     for (const door of this.doorZones) {
       this.physics.add.overlap(this.player.sprite, door.zone, () => {
-        if (door.door.open) this.enterBuilding(door.variant, door.doorX, door.returnY);
+        if (door.door.open) this.enterBuilding(door.variant, door.doorX, door.returnY, door.buildingId);
       });
     }
   }
@@ -634,12 +649,19 @@ export class MainScene extends Phaser.Scene {
     return rect;
   }
 
-  private enterBuilding(variant: BuildingVariant, returnX: number, returnY: number) {
+  private enterBuilding(variant: BuildingVariant, returnX: number, returnY: number, buildingId: number) {
     if (this.transitioning) return;
     this.transitioning = true;
     this.cameras.main.fadeOut(250, 0, 0, 0);
     this.cameras.main.once("camerafadeoutcomplete", () => {
-      this.scene.start("InteriorScene", { variant, returnX, returnY, hp: this.player.hp, kills: this.kills });
+      this.scene.start("InteriorScene", {
+        variant,
+        returnX,
+        returnY,
+        hp: this.player.hp,
+        kills: this.kills,
+        buildingId,
+      });
     });
   }
 
