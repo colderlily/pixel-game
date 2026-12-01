@@ -39,10 +39,12 @@ export function markElderQuestCompleted(): void {
   elderQuest.completed = true;
 }
 
+export const BASE_MAX_HP = 5;
+
 let bonusMaxHp = 0;
 
-export function getBonusMaxHp(): number {
-  return bonusMaxHp;
+export function getMaxHp(): number {
+  return BASE_MAX_HP + bonusMaxHp;
 }
 
 export function addBonusMaxHp(amount: number): void {

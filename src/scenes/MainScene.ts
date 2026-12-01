@@ -2,7 +2,16 @@ import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
 import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
-import { treasureFound, BUILDING_COUNT } from "../gameState";
+import {
+  treasureFound,
+  BUILDING_COUNT,
+  getMaxHp,
+  getElderQuest,
+  markElderQuestGiven,
+  markElderQuestCompleted,
+  addBonusMaxHp,
+  QUEST_KILL_TARGET,
+} from "../gameState";
 
 const TILE = 16;
 const WORLD_COLS = 80;
@@ -225,7 +234,7 @@ export class MainScene extends Phaser.Scene {
 
     const spawnX = this.spawnX ?? TILE * 10;
     const spawnY = this.spawnY ?? TILE * 20;
-    this.player = new Player(this, spawnX, spawnY, { speed: PLAYER_SPEED, maxHp: 5, hp: this.spawnHp });
+    this.player = new Player(this, spawnX, spawnY, { speed: PLAYER_SPEED, maxHp: getMaxHp(), hp: this.spawnHp });
     this.physics.add.collider(this.player.sprite, this.solids);
     this.wireDoorOverlaps();
 
@@ -556,6 +565,29 @@ export class MainScene extends Phaser.Scene {
     return ["Welcome to Greenmeadow.", "The market is quiet, but the village is friendly."];
   }
 
+  private getElderMossLine(): string {
+    const quest = getElderQuest();
+
+    if (quest.completed) {
+      return "Thanks again for clearing those pests, traveler.";
+    }
+
+    if (!quest.given) {
+      markElderQuestGiven();
+      return `Creatures have been bothering the green. Clear out ${QUEST_KILL_TARGET} of them and I'll reward you.`;
+    }
+
+    if (this.kills >= QUEST_KILL_TARGET) {
+      markElderQuestCompleted();
+      addBonusMaxHp(1);
+      this.player.maxHp += 1;
+      this.player.heal(1);
+      return "Wonderful, you've done it! Here — take this, it will serve you well. (+1 max HP)";
+    }
+
+    return `You've cleared ${this.kills} of ${QUEST_KILL_TARGET} so far. Keep at it!`;
+  }
+
   private updateTownspeople() {
     for (const townsperson of this.townspeople) {
       const npc = townsperson.sprite;
@@ -660,7 +692,8 @@ export class MainScene extends Phaser.Scene {
     });
 
     if (Phaser.Input.Keyboard.JustDown(this.talkKey)) {
-      const line = Phaser.Utils.Array.GetRandom(nearby.dialogue);
+      const line =
+        nearby.name === "Elder Moss" ? this.getElderMossLine() : Phaser.Utils.Array.GetRandom(nearby.dialogue);
       setHudLine("dialogue", `${nearby.name}: ${line}`, {
         x: 400,
         y: 570,

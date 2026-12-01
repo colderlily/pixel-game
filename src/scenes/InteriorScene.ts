@@ -1,7 +1,7 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
-import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT } from "../gameState";
+import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT, getMaxHp } from "../gameState";
 
 const TILE = 16;
 const ROOM_COLS = 9;
@@ -90,7 +90,7 @@ export class InteriorScene extends Phaser.Scene {
 
     this.player = new Player(this, doorCol * TILE + TILE / 2, (ROOM_ROWS - 2) * TILE, {
       speed: 70,
-      maxHp: 5,
+      maxHp: getMaxHp(),
       hp: this.spawnHp,
     });
     this.physics.add.collider(this.player.sprite, this.solids);
