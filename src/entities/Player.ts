@@ -161,4 +161,12 @@ export class Player {
 
     return true;
   }
+
+  rest() {
+    this.hp = this.maxHp;
+    this.invulnerableUntil = this.scene.time.now + 1500;
+    this.sprite.setAlpha(1);
+    this.sprite.setVelocity(0, 0);
+  }
+
 }

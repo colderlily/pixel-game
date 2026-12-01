@@ -13,6 +13,7 @@ import {
   addBonusMaxHp,
   QUEST_KILL_TARGET,
 } from "../gameState";
+import { addInventoryItem, formatInventory, readInventory, removeInventoryItem } from "../inventory";
 
 const TILE = 16;
 const WORLD_COLS = 80;
@@ -110,42 +111,17 @@ interface MainSceneData {
   kills?: number;
 }
 
-function enlargeBuilding(blueprint: BuildingBlueprint): BuildingBlueprint {
-  const width = 13;
-  const height = 8;
-  const center = Math.floor(width / 2);
-  const doorFrames = new Set([TT.doorWood, TT.doorSimple, TT.doorStone]);
+const SMALL_BUILDING_WOOD = BUILDING_WOOD;
+const SMALL_BUILDING_RED = BUILDING_RED;
+const SMALL_BUILDING_STONE = BUILDING_STONE;
 
-  return Array.from({ length: height }, (_, row) => {
-    const sourceRow =
-      row < 2
-        ? blueprint[row]
-        : row === height - 1
-          ? blueprint[blueprint.length - 1]
-          : blueprint[Math.min(row, blueprint.length - 2)];
-    const expanded = Array.from({ length: width }, (_, col) => {
-      if (col === 0) return sourceRow[0];
-      if (col === width - 1) return sourceRow[sourceRow.length - 1];
-      const sourceCol = 1 + Math.round(((col - 1) * (sourceRow.length - 3)) / (width - 3));
-      return sourceRow[sourceCol];
-    });
-
-    if (row === height - 1) {
-      const door = sourceRow.find((frame) => doorFrames.has(frame));
-      if (door !== undefined) {
-        expanded[center - 1] = -1;
-        expanded[center] = door;
-        expanded[center + 1] = -1;
-      }
-    }
-
-    return expanded;
-  });
+interface TreeResource {
+  image: Phaser.GameObjects.Image;
+  solid: Phaser.GameObjects.Rectangle;
+  x: number;
+  y: number;
+  hits: number;
 }
-
-const LARGE_BUILDING_WOOD = enlargeBuilding(BUILDING_WOOD);
-const LARGE_BUILDING_RED = enlargeBuilding(BUILDING_RED);
-const LARGE_BUILDING_STONE = enlargeBuilding(BUILDING_STONE);
 
 export class MainScene extends Phaser.Scene {
   private player!: Player;
@@ -167,12 +143,31 @@ export class MainScene extends Phaser.Scene {
   }> = [];
   private talkKey!: Phaser.Input.Keyboard.Key;
   private retryKey!: Phaser.Input.Keyboard.Key;
+  private inventoryKey!: Phaser.Input.Keyboard.Key;
+  private mapKey!: Phaser.Input.Keyboard.Key;
+  private dialogueText!: Phaser.GameObjects.Text;
+  private promptText!: Phaser.GameObjects.Text;
+  private inventoryPanel!: Phaser.GameObjects.Text;
+  private mapPanel!: Phaser.GameObjects.Graphics;
+  private mapLabel!: Phaser.GameObjects.Text;
+  private mapMarker!: Phaser.GameObjects.Graphics;
   private greenOutfit!: Phaser.GameObjects.Graphics;
   private brownHair!: Phaser.GameObjects.Graphics;
+  private trees: TreeResource[] = [];
+  private pondX = 0;
+  private pondY = 0;
+  private pondWidth = 0;
+  private pondHeight = 0;
+  private craftingTableX = 0;
+  private craftingTableY = 0;
+  private interactionMessage = "";
+  private interactionMessageUntil = 0;
+  private nextFishAt = 0;
   private doors: BuildingDoor[] = [];
   private doorZones: Array<{
     zone: Phaser.GameObjects.Zone;
     variant: BuildingVariant;
+    houseId: string;
     doorX: number;
     returnY: number;
     door: BuildingDoor;
@@ -194,6 +189,9 @@ export class MainScene extends Phaser.Scene {
     this.townspeople = [];
     this.doors = [];
     this.doorZones = [];
+    this.trees = [];
+    this.interactionMessageUntil = 0;
+    this.nextFishAt = 0;
   }
 
   preload() {
@@ -212,30 +210,57 @@ export class MainScene extends Phaser.Scene {
     this.solids = this.physics.add.staticGroup();
 
     this.buildGround();
-    const buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }> = [
-      { x: 12, y: 8, type: LARGE_BUILDING_WOOD, variant: "wood" },
-      { x: 28, y: 8, type: LARGE_BUILDING_RED, variant: "red" },
-      { x: 44, y: 8, type: LARGE_BUILDING_STONE, variant: "stone" },
-      { x: 60, y: 10, type: LARGE_BUILDING_RED, variant: "red" },
-      { x: 12, y: 24, type: LARGE_BUILDING_RED, variant: "red" },
-      { x: 28, y: 24, type: LARGE_BUILDING_WOOD, variant: "wood" },
-      { x: 44, y: 24, type: LARGE_BUILDING_STONE, variant: "stone" },
-      { x: 60, y: 24, type: LARGE_BUILDING_WOOD, variant: "wood" },
-      { x: 12, y: 42, type: LARGE_BUILDING_STONE, variant: "stone" },
-      { x: 28, y: 42, type: LARGE_BUILDING_RED, variant: "red" },
-      { x: 44, y: 42, type: LARGE_BUILDING_WOOD, variant: "wood" },
-      { x: 60, y: 42, type: LARGE_BUILDING_STONE, variant: "stone" },
+    const buildingSpots: Array<{ id: string; x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }> = [
+      { id: "north-wood", x: 12, y: 8, type: SMALL_BUILDING_WOOD, variant: "wood" },
+      { id: "north-red", x: 28, y: 8, type: SMALL_BUILDING_RED, variant: "red" },
+      { id: "north-stone", x: 44, y: 8, type: SMALL_BUILDING_STONE, variant: "stone" },
+      { id: "northeast-red", x: 60, y: 10, type: SMALL_BUILDING_RED, variant: "red" },
+      { id: "middle-west-red", x: 12, y: 24, type: SMALL_BUILDING_RED, variant: "red" },
+      { id: "middle-wood", x: 28, y: 24, type: SMALL_BUILDING_WOOD, variant: "wood" },
+      { id: "middle-stone", x: 44, y: 24, type: SMALL_BUILDING_STONE, variant: "stone" },
+      { id: "middle-east-wood", x: 60, y: 24, type: SMALL_BUILDING_WOOD, variant: "wood" },
+      { id: "southwest-stone", x: 12, y: 42, type: SMALL_BUILDING_STONE, variant: "stone" },
+      { id: "south-red", x: 28, y: 42, type: SMALL_BUILDING_RED, variant: "red" },
+      { id: "south-wood", x: 44, y: 42, type: SMALL_BUILDING_WOOD, variant: "wood" },
+      { id: "southeast-stone", x: 60, y: 42, type: SMALL_BUILDING_STONE, variant: "stone" },
     ];
-    this.buildTrees(buildingSpots);
+    const pondSpot = { x: 4, y: 35, width: 8, height: 5 };
+    const craftingTableSpot = { x: 14, y: 37 };
+    const pondExclusion = {
+      x: pondSpot.x - 1,
+      y: pondSpot.y - 1,
+      width: pondSpot.width + 2,
+      height: pondSpot.height + 2,
+    };
+    const craftingTableExclusion = {
+      x: craftingTableSpot.x - 1,
+      y: craftingTableSpot.y - 1,
+      width: 4,
+      height: 4,
+    };
+    this.buildTrees(buildingSpots, [pondExclusion, craftingTableExclusion]);
     buildingSpots.forEach((spot, buildingId) => {
-      this.buildBuilding(spot.x, spot.y, spot.type, spot.variant, buildingId);
+      this.buildBuilding(spot.id, spot.x, spot.y, spot.type, spot.variant, buildingId);
     });
+    this.buildPond(pondSpot);
+    this.buildCraftingTable(craftingTableSpot.x, craftingTableSpot.y);
 
     this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
     const spawnX = this.spawnX ?? TILE * 10;
     const spawnY = this.spawnY ?? TILE * 20;
-    this.player = new Player(this, spawnX, spawnY, { speed: PLAYER_SPEED, maxHp: getMaxHp(), hp: this.spawnHp });
+    if (this.registry.get("starterToolsGranted") !== true) {
+      let inventory = readInventory(this.registry.get("inventory"));
+      inventory = addInventoryItem(inventory, "axe");
+      inventory = addInventoryItem(inventory, "fishingRod");
+      this.registry.set("inventory", inventory);
+      this.registry.set("starterToolsGranted", true);
+    }
+    this.player = new Player(this, spawnX, spawnY, {
+      speed: PLAYER_SPEED,
+      maxHp: getMaxHp(),
+      hp: this.spawnHp,
+    });
     this.physics.add.collider(this.player.sprite, this.solids);
     this.wireDoorOverlaps();
 
@@ -256,7 +281,7 @@ export class MainScene extends Phaser.Scene {
     this.spawnNpc(TILE * 36, TILE * 20, TD.girl);
     this.spawnNpc(TILE * 52, TILE * 20, TD.villagerA);
     this.spawnNpc(TILE * 68, TILE * 20, TD.villagerB);
-    this.spawnNpc(TILE * 6, TILE * 36, TD.girl);
+    this.spawnNpc(TILE * 30, TILE * 36, TD.girl);
     this.spawnNpc(TILE * 20, TILE * 36, TD.elder);
     this.spawnNpc(TILE * 36, TILE * 36, TD.villagerA);
     this.spawnNpc(TILE * 52, TILE * 36, TD.wizard);
@@ -272,6 +297,34 @@ export class MainScene extends Phaser.Scene {
 
     this.talkKey = this.input.keyboard!.addKey("E");
     this.retryKey = this.input.keyboard!.addKey("R");
+    this.inventoryKey = this.input.keyboard!.addKey("I");
+    this.mapKey = this.input.keyboard!.addKey("M");
+    this.promptText = this.add
+      .text(400, 540, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#fffbe3",
+        backgroundColor: "#263b32",
+        padding: { x: 10, y: 6 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(100001)
+      .setVisible(false);
+    this.dialogueText = this.add
+      .text(400, 570, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#fff",
+        backgroundColor: "#1d2924",
+        padding: { x: 12, y: 8 },
+        align: "center",
+        wordWrap: { width: 620 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(100002)
+      .setVisible(false);
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
@@ -280,6 +333,8 @@ export class MainScene extends Phaser.Scene {
     cam.fadeIn(250);
 
     this.addAtmosphere();
+    this.buildHud();
+    this.buildMiniMap(buildingSpots, pondSpot, craftingTableSpot);
   }
 
   update(_time: number, delta: number) {
@@ -319,6 +374,19 @@ export class MainScene extends Phaser.Scene {
         return;
       }
     }
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryKey)) {
+      this.inventoryPanel.setVisible(!this.inventoryPanel.visible);
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.mapKey)) {
+      const visible = !this.mapPanel.visible;
+      this.mapPanel.setVisible(visible);
+      this.mapLabel.setVisible(visible);
+      this.mapMarker.setVisible(visible);
+    }
+    if (this.inventoryPanel.visible) {
+      this.inventoryPanel.setText(formatInventory(readInventory(this.registry.get("inventory"))));
+    }
+    if (this.mapMarker.visible) this.updateMiniMapMarker();
     this.updateTownspeople();
     this.updateConversation();
     this.updateHeartPickups();
@@ -367,6 +435,47 @@ export class MainScene extends Phaser.Scene {
         }
       }
     }
+
+    this.chopNearbyTree();
+  }
+
+  private chopNearbyTree() {
+    const inventory = readInventory(this.registry.get("inventory"));
+    if (inventory.axe === 0) return;
+
+    const tree = this.trees
+      .map((candidate) => {
+        const dx = candidate.x - this.player.x;
+        const dy = candidate.y - TILE * 0.35 - this.player.y;
+        const forward = this.player.facing === "right" ? dx
+          : this.player.facing === "left" ? -dx
+            : this.player.facing === "down" ? dy : -dy;
+        const sideways = this.player.facing === "left" || this.player.facing === "right" ? Math.abs(dy) : Math.abs(dx);
+        return { candidate, distance: Math.hypot(dx, dy), forward, sideways };
+      })
+      .filter(({ forward, sideways }) => forward >= -4 && forward <= 28 && sideways <= 17)
+      .sort((a, b) => a.distance - b.distance)[0]?.candidate;
+
+    if (!tree) return;
+    tree.hits++;
+    tree.image.setTint(tree.hits === 1 ? 0xc3b879 : 0xdbc987);
+    if (tree.hits < 3) return;
+
+    tree.image.destroy();
+    const body = tree.solid.body;
+    if (body instanceof Phaser.Physics.Arcade.StaticBody) body.enable = false;
+    const stump = this.add.graphics();
+    stump.fillStyle(0x75492d);
+    stump.fillRect(tree.x - 5, tree.y - 7, 10, 8);
+    stump.fillStyle(0xb7864f);
+    stump.fillEllipse(tree.x, tree.y - 7, 8, 4);
+    stump.setDepth(tree.y);
+    this.trees = this.trees.filter((candidate) => candidate !== tree);
+
+    let updated = readInventory(this.registry.get("inventory"));
+    for (let wood = 0; wood < 3; wood++) updated = addInventoryItem(updated, "wood");
+    this.registry.set("inventory", updated);
+    this.setInteractionMessage("Tree chopped! You got 3 wood.");
   }
 
   private spawnHeartPickup(x: number, y: number) {
@@ -430,7 +539,10 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private buildTrees(buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }>) {
+  private buildTrees(
+    buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }>,
+    extraExclusions: Array<{ x: number; y: number; width: number; height: number }> = [],
+  ) {
     const rng = new Phaser.Math.RandomDataGenerator(["tree-seed"]);
     const types = [TT.treeGreen, TT.treeGreen, TT.treeAutumn, TT.bush];
     for (let i = 0; i < 90; i++) {
@@ -442,6 +554,12 @@ export class MainScene extends Phaser.Scene {
           tileX <= spot.x + spot.type[0].length &&
           tileY >= spot.y - 1 &&
           tileY <= spot.y + spot.type.length,
+      ) || extraExclusions.some(
+        (exclusion) =>
+          tileX >= exclusion.x &&
+          tileX < exclusion.x + exclusion.width &&
+          tileY >= exclusion.y &&
+          tileY < exclusion.y + exclusion.height,
       );
       if (overlapsBuilding) continue;
 
@@ -451,11 +569,13 @@ export class MainScene extends Phaser.Scene {
       const tree = this.add.image(x, y, "tiny-town", frame);
       tree.setOrigin(0.5, 0.85);
       tree.setDepth(y);
-      this.addSolid(x, y - 6, TILE - 2, TILE - 2);
+      const solid = this.addSolid(x, y - TILE * 0.35, TILE, TILE);
+      this.trees.push({ image: tree, solid, x, y, hits: 0 });
     }
   }
 
   private buildBuilding(
+    houseId: string,
     tileX: number,
     tileY: number,
     blueprint: BuildingBlueprint,
@@ -507,6 +627,7 @@ export class MainScene extends Phaser.Scene {
           this.doorZones.push({
             zone,
             variant,
+            houseId,
             doorX: x,
             returnY: doorWorldY + TILE * 0.75,
             door,
@@ -529,12 +650,68 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private buildPond(spot: { x: number; y: number; width: number; height: number }) {
+    this.pondX = (spot.x + spot.width / 2) * TILE;
+    this.pondY = (spot.y + spot.height / 2) * TILE;
+    this.pondWidth = spot.width * TILE;
+    this.pondHeight = spot.height * TILE;
+
+    const water = this.add.graphics();
+    water.fillStyle(0x285b71, 1);
+    water.fillEllipse(this.pondX, this.pondY, this.pondWidth, this.pondHeight);
+    water.fillStyle(0x3e91a4, 1);
+    water.fillEllipse(this.pondX, this.pondY, this.pondWidth - 10, this.pondHeight - 10);
+    water.fillStyle(0x8bc4c0, 0.8);
+    water.fillEllipse(this.pondX - 18, this.pondY - 13, 30, 7);
+    water.lineStyle(3, 0x9b8054, 1);
+    water.strokeEllipse(this.pondX, this.pondY, this.pondWidth + 4, this.pondHeight + 4);
+    water.setDepth(this.pondY - 2);
+    this.addSolid(this.pondX, this.pondY, this.pondWidth - 8, this.pondHeight - 8);
+  }
+
+  private buildCraftingTable(tileX: number, tileY: number) {
+    this.craftingTableX = (tileX + 0.5) * TILE;
+    this.craftingTableY = (tileY + 0.5) * TILE;
+
+    const table = this.add.graphics();
+    table.fillStyle(0x684329);
+    table.fillRect(this.craftingTableX - 13, this.craftingTableY - 3, 5, 17);
+    table.fillRect(this.craftingTableX + 8, this.craftingTableY - 3, 5, 17);
+    table.fillStyle(0xb17a45);
+    table.fillRect(this.craftingTableX - 17, this.craftingTableY - 8, 34, 8);
+    table.lineStyle(2, 0xdeb777, 1);
+    table.lineBetween(this.craftingTableX - 13, this.craftingTableY - 5, this.craftingTableX + 13, this.craftingTableY - 5);
+    table.setDepth(this.craftingTableY + 8);
+    this.addSolid(this.craftingTableX, this.craftingTableY + 4, 28, 18);
+
+    const bonfires = readInventory(this.registry.get("inventory")).bonfire;
+    for (let index = 0; index < bonfires; index++) this.drawBonfire(index);
+  }
+
+  private drawBonfire(index: number) {
+    const x = this.craftingTableX + TILE * 2 + index * 24;
+    const y = this.craftingTableY + TILE;
+    const fire = this.add.graphics();
+    fire.lineStyle(4, 0x75492d, 1);
+    fire.lineBetween(x - 9, y + 5, x + 9, y - 1);
+    fire.lineBetween(x - 8, y - 1, x + 8, y + 5);
+    fire.fillStyle(0xc34132, 1);
+    fire.fillTriangle(x, y - 15, x - 9, y + 3, x + 9, y + 3);
+    fire.fillStyle(0xf08b37, 1);
+    fire.fillTriangle(x, y - 10, x - 6, y + 2, x + 6, y + 2);
+    fire.fillStyle(0xffdf75, 1);
+    fire.fillTriangle(x, y - 5, x - 3, y + 1, x + 3, y + 1);
+    fire.setDepth(y + 8);
+  }
+
   // Buildings and door zones are created before the player, so wire overlaps
   // after constructing the player.
   private wireDoorOverlaps() {
     for (const door of this.doorZones) {
       this.physics.add.overlap(this.player.sprite, door.zone, () => {
-        if (door.door.open) this.enterBuilding(door.variant, door.doorX, door.returnY, door.buildingId);
+        if (door.door.open) {
+          this.enterBuilding(door.variant, door.houseId, door.doorX, door.returnY, door.buildingId);
+        }
       });
     }
   }
@@ -657,6 +834,60 @@ export class MainScene extends Phaser.Scene {
       return;
     }
 
+    const nearCraftingTable =
+      Phaser.Math.Distance.Between(this.player.x, this.player.y, this.craftingTableX, this.craftingTableY) < TILE * 2;
+    if (nearCraftingTable) {
+      const showingMessage = this.time.now < this.interactionMessageUntil;
+      const wood = readInventory(this.registry.get("inventory")).wood;
+      this.promptText
+        .setText(showingMessage ? this.interactionMessage : `E  Craft bonfire (3 wood; you have ${wood})`)
+        .setVisible(true);
+      this.dialogueText.setVisible(false);
+      if (!showingMessage && !this.player.isDead && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
+        this.craftBonfire();
+      }
+      return;
+    }
+
+    const pondLeft = this.pondX - this.pondWidth / 2;
+    const pondRight = this.pondX + this.pondWidth / 2;
+    const pondTop = this.pondY - this.pondHeight / 2;
+    const pondBottom = this.pondY + this.pondHeight / 2;
+    const nearestPondX = Phaser.Math.Clamp(this.player.x, pondLeft, pondRight);
+    const nearestPondY = Phaser.Math.Clamp(this.player.y, pondTop, pondBottom);
+    const nearPond =
+      Phaser.Math.Distance.Between(this.player.x, this.player.y, nearestPondX, nearestPondY) < TILE * 2;
+    if (nearPond) {
+      const showingMessage = this.time.now < this.interactionMessageUntil;
+      const hasRod = readInventory(this.registry.get("inventory")).fishingRod > 0;
+      this.promptText
+        .setText(
+          showingMessage
+            ? this.interactionMessage
+            : hasRod
+              ? "E  Fish at the pond"
+              : "You need a fishing rod to fish",
+        )
+        .setVisible(true);
+      this.dialogueText.setVisible(false);
+      if (!showingMessage && hasRod && !this.player.isDead && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
+        this.fishAtPond();
+      }
+      return;
+    }
+
+    const nearbyTree = this.trees.find(
+      (tree) => Phaser.Math.Distance.Between(this.player.x, this.player.y, tree.x, tree.y) < TILE * 2,
+    );
+    if (nearbyTree) {
+      const hasAxe = readInventory(this.registry.get("inventory")).axe > 0;
+      this.promptText
+        .setText(hasAxe ? "SPACE / click  Chop tree" : "You need an axe to chop trees")
+        .setVisible(true);
+      this.dialogueText.setVisible(false);
+      return;
+    }
+
     let nearby:
       | {
           sprite: Phaser.Physics.Arcade.Sprite;
@@ -717,6 +948,37 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private fishAtPond() {
+    if (this.time.now < this.nextFishAt) {
+      this.setInteractionMessage("Wait a moment before fishing again.");
+      return;
+    }
+    const inventory = addInventoryItem(readInventory(this.registry.get("inventory")), "fish");
+    this.registry.set("inventory", inventory);
+    this.nextFishAt = this.time.now + 1800;
+    this.setInteractionMessage("You caught a fish!");
+  }
+
+  private craftBonfire() {
+    let inventory = readInventory(this.registry.get("inventory"));
+    if (inventory.wood < 3) {
+      this.setInteractionMessage("You need 3 wood to craft a bonfire.");
+      return;
+    }
+
+    for (let piece = 0; piece < 3; piece++) inventory = removeInventoryItem(inventory, "wood");
+    const bonfireIndex = inventory.bonfire;
+    inventory = addInventoryItem(inventory, "bonfire");
+    this.registry.set("inventory", inventory);
+    this.drawBonfire(bonfireIndex);
+    this.setInteractionMessage("Bonfire crafted!");
+  }
+
+  private setInteractionMessage(message: string) {
+    this.interactionMessage = message;
+    this.interactionMessageUntil = this.time.now + 2200;
+  }
+
   private addSolid(x: number, y: number, width: number, height: number) {
     const rect = this.add.rectangle(x, y, width, height);
     rect.setVisible(false);
@@ -725,13 +987,20 @@ export class MainScene extends Phaser.Scene {
     return rect;
   }
 
-  private enterBuilding(variant: BuildingVariant, returnX: number, returnY: number, buildingId: number) {
+  private enterBuilding(
+    variant: BuildingVariant,
+    houseId: string,
+    returnX: number,
+    returnY: number,
+    buildingId: number,
+  ) {
     if (this.transitioning) return;
     this.transitioning = true;
     this.cameras.main.fadeOut(250, 0, 0, 0);
     this.cameras.main.once("camerafadeoutcomplete", () => {
       this.scene.start("InteriorScene", {
         variant,
+        houseId,
         returnX,
         returnY,
         hp: this.player.hp,
@@ -739,6 +1008,99 @@ export class MainScene extends Phaser.Scene {
         buildingId,
       });
     });
+  }
+
+  private buildMiniMap(
+    buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }>,
+    pondSpot: { x: number; y: number; width: number; height: number },
+    craftingTableSpot: { x: number; y: number },
+  ) {
+    const panelX = 8;
+    const panelY = 40;
+    const panelWidth = 176;
+    const panelHeight = 142;
+    const mapX = panelX + 7;
+    const mapY = panelY + 23;
+    const mapWidth = panelWidth - 14;
+    const mapHeight = panelHeight - 30;
+
+    this.mapPanel = this.add.graphics();
+    this.mapPanel.fillStyle(0x17231b, 0.94).fillRect(panelX, panelY, panelWidth, panelHeight);
+    this.mapPanel.lineStyle(2, 0xd7c994, 1).strokeRect(panelX, panelY, panelWidth, panelHeight);
+    this.mapPanel.fillStyle(0x47724b, 1).fillRect(mapX, mapY, mapWidth, mapHeight);
+    this.mapPanel.lineStyle(1, 0x9cad70, 0.7).strokeRect(mapX, mapY, mapWidth, mapHeight);
+
+    const houseColors: Record<BuildingVariant, number> = {
+      wood: 0xb77b4a,
+      red: 0xb85a57,
+      stone: 0x9daeb1,
+    };
+    for (const spot of buildingSpots) {
+      const x = mapX + (spot.x / WORLD_COLS) * mapWidth;
+      const y = mapY + (spot.y / WORLD_ROWS) * mapHeight;
+      const width = (spot.type[0].length / WORLD_COLS) * mapWidth;
+      const height = (spot.type.length / WORLD_ROWS) * mapHeight;
+      this.mapPanel.fillStyle(houseColors[spot.variant], 1).fillRect(x, y, width, height);
+    }
+
+    this.mapPanel.fillStyle(0x3e91a4, 1);
+    this.mapPanel.fillEllipse(
+      mapX + ((pondSpot.x + pondSpot.width / 2) / WORLD_COLS) * mapWidth,
+      mapY + ((pondSpot.y + pondSpot.height / 2) / WORLD_ROWS) * mapHeight,
+      (pondSpot.width / WORLD_COLS) * mapWidth,
+      (pondSpot.height / WORLD_ROWS) * mapHeight,
+    );
+    this.mapPanel.fillStyle(0xb17a45, 1).fillRect(
+      mapX + (craftingTableSpot.x / WORLD_COLS) * mapWidth,
+      mapY + (craftingTableSpot.y / WORLD_ROWS) * mapHeight,
+      4,
+      4,
+    );
+    this.mapPanel.setScrollFactor(0).setDepth(200010).setVisible(true);
+
+    this.mapLabel = this.add
+      .text(panelX + 7, panelY + 4, "VILLAGE MAP  [M]", {
+        fontFamily: "monospace",
+        fontSize: "9px",
+        color: "#fff2b3",
+      })
+      .setScrollFactor(0)
+      .setDepth(200011)
+      .setVisible(true);
+
+    this.mapMarker = this.add.graphics().setScrollFactor(0).setDepth(200012).setVisible(true);
+    this.updateMiniMapMarker(mapX, mapY, mapWidth, mapHeight);
+  }
+
+  private updateMiniMapMarker(
+    mapX = 15,
+    mapY = 63,
+    mapWidth = 162,
+    mapHeight = 112,
+  ) {
+    this.mapMarker.clear();
+    this.mapMarker.fillStyle(0xfff078, 1);
+    this.mapMarker.fillCircle(
+      mapX + (this.player.x / WORLD_WIDTH) * mapWidth,
+      mapY + (this.player.y / WORLD_HEIGHT) * mapHeight,
+      3,
+    );
+  }
+
+  private buildHud() {
+    this.inventoryPanel = this.add
+      .text(794, 34, formatInventory(readInventory(this.registry.get("inventory"))), {
+        fontFamily: "monospace",
+        fontSize: "9px",
+        color: "#fff2b3",
+        backgroundColor: "#1d2924",
+        padding: { x: 8, y: 6 },
+        lineSpacing: 4,
+      })
+      .setOrigin(1, 0)
+      .setScrollFactor(0)
+      .setDepth(200001)
+      .setVisible(false);
   }
 
   private addAtmosphere() {

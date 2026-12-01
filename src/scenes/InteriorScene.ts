@@ -1,8 +1,18 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
-import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
+import { updateHud, setHudLine, resetTransientHudLines } from "../hud";
 import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT, getMaxHp } from "../gameState";
 import { playChestOpen } from "../sound";
+import {
+  addInventoryItem,
+  formatInventory,
+  getItemLabel,
+  INVENTORY_ITEMS,
+  removeInventoryItem,
+  readInventory,
+  type InventoryItemId,
+  type Inventory,
+} from "../inventory";
 
 const TILE = 16;
 
@@ -36,11 +46,26 @@ const ROOM_CONFIG: Record<InteriorVariant, RoomConfig> = {
 
 interface InteriorSceneData {
   variant: InteriorVariant;
+  houseId: string;
   returnX: number;
   returnY: number;
   hp?: number;
   kills?: number;
   buildingId: number;
+}
+
+function readClaimedChests(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+}
+
+function readStorageMap(value: unknown): Record<string, Inventory> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+
+  const storage: Record<string, Inventory> = {};
+  for (const [houseId, items] of Object.entries(value)) {
+    storage[houseId] = readInventory(items);
+  }
+  return storage;
 }
 
 export class InteriorScene extends Phaser.Scene {
@@ -53,9 +78,25 @@ export class InteriorScene extends Phaser.Scene {
   private buildingId = 0;
   private variant: InteriorVariant = "wood";
   private transitioning = false;
+  private houseId = "";
   private chest!: Phaser.GameObjects.Image;
   private claimKey!: Phaser.Input.Keyboard.Key;
+  private inventoryKey!: Phaser.Input.Keyboard.Key;
+  private claimPrompt!: Phaser.GameObjects.Text;
+  private inventoryPanel!: Phaser.GameObjects.Text;
+  private storageText!: Phaser.GameObjects.Text;
   private chestClaimed = false;
+  private chestOpen = false;
+  private storage: Inventory = readInventory(undefined);
+  private lootItems: InventoryItemId[] = [];
+  private claimMessage = "";
+  private claimMessageUntil = 0;
+  private selectedItemIndex = 0;
+  private selectItemKeys: Phaser.Input.Keyboard.Key[] = [];
+  private storeKey!: Phaser.Input.Keyboard.Key;
+  private takeKey!: Phaser.Input.Keyboard.Key;
+  private bedX = 0;
+  private bedY = 0;
 
   constructor() {
     super("InteriorScene");
@@ -69,7 +110,23 @@ export class InteriorScene extends Phaser.Scene {
     this.buildingId = data.buildingId;
     this.variant = data.variant;
     this.transitioning = false;
-    this.chestClaimed = isChestClaimed(this.buildingId);
+    this.houseId = data.houseId;
+    this.claimMessageUntil = 0;
+
+    const rng = new Phaser.Math.RandomDataGenerator([this.houseId]);
+    const weapons: InventoryItemId[] = ["sword", "bow", "axe"];
+    const armor: InventoryItemId[] = ["armor", "shield"];
+    this.lootItems = [
+      "food",
+      weapons[rng.between(0, weapons.length - 1)],
+      armor[rng.between(0, armor.length - 1)],
+    ];
+    this.chestClaimed =
+      isChestClaimed(this.buildingId) ||
+      readClaimedChests(this.registry.get("claimedChests")).includes(this.houseId);
+    this.chestOpen = this.chestClaimed;
+    this.storage = readStorageMap(this.registry.get("houseStorage"))[this.houseId] ?? readInventory(undefined);
+    this.selectedItemIndex = 0;
   }
 
   create() {
@@ -110,6 +167,18 @@ export class InteriorScene extends Phaser.Scene {
     this.chest.setDepth(this.chest.y);
     if (this.chestClaimed) this.chest.setTint(0x9b8b65).setAlpha(0.7);
 
+    this.bedX = 2.4 * TILE;
+    this.bedY = 2.7 * TILE;
+    const bed = this.add.graphics();
+    bed.fillStyle(0x654329);
+    bed.fillRect(this.bedX - 13, this.bedY - 9, 26, 18);
+    bed.fillStyle(0x779bc2);
+    bed.fillRect(this.bedX - 10, this.bedY - 7, 20, 13);
+    bed.fillStyle(0xe9e5d6);
+    bed.fillRect(this.bedX - 8, this.bedY - 6, 6, 5);
+    bed.setDepth(this.bedY + 1);
+    this.addSolid(this.bedX, this.bedY, 24, 16);
+
     const worldWidth = roomCols * TILE;
     const worldHeight = roomRows * TILE;
     this.physics.world.setBounds(0, 0, worldWidth, worldHeight);
@@ -121,14 +190,55 @@ export class InteriorScene extends Phaser.Scene {
     });
     this.physics.add.collider(this.player.sprite, this.solids);
     this.claimKey = this.input.keyboard!.addKey("E");
-    // HP/Kills/Treasure/hints are rendered via the DOM overlay in hud.ts —
-    // Phaser's WebGL Text objects don't render reliably in some environments.
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
       x: 6,
       y: 30,
       fontSize: 10,
       color: "#fff2b3",
     });
+    this.inventoryKey = this.input.keyboard!.addKey("I");
+    this.selectItemKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map((key) =>
+      this.input.keyboard!.addKey(key),
+    );
+    this.storeKey = this.input.keyboard!.addKey("F");
+    this.takeKey = this.input.keyboard!.addKey("G");
+    this.inventoryPanel = this.add
+      .text(794, 6, formatInventory(readInventory(this.registry.get("inventory"))), {
+        fontFamily: "monospace",
+        fontSize: "9px",
+        color: "#fff2b3",
+        backgroundColor: "#1d2924",
+        padding: { x: 8, y: 6 },
+        lineSpacing: 4,
+      })
+      .setOrigin(1, 0)
+      .setScrollFactor(0)
+      .setDepth(200000)
+      .setVisible(false);
+    this.storageText = this.add
+      .text(400, 532, "", {
+        fontFamily: "monospace",
+        fontSize: "10px",
+        color: "#fff2b3",
+        backgroundColor: "#1d2924",
+        padding: { x: 8, y: 5 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(200000)
+      .setVisible(false);
+    this.claimPrompt = this.add
+      .text(400, 560, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#fffbe3",
+        backgroundColor: "#263b32",
+        padding: { x: 10, y: 6 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(200000)
+      .setVisible(false);
 
     const exitZone = this.add.zone(doorCol * TILE + TILE / 2, worldHeight - 4, TILE - 4, 8);
     this.physics.add.existing(exitZone, true);
@@ -148,41 +258,119 @@ export class InteriorScene extends Phaser.Scene {
     this.player.update(delta);
     updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
 
-    const chestDistance = Phaser.Math.Distance.Between(
-      this.player.x,
-      this.player.y,
-      this.chest.x,
-      this.chest.y,
-    );
-    const nearChest = chestDistance < TILE * 2;
-    if (nearChest) {
-      setHudLine("prompt", this.chestClaimed ? "Chest claimed!" : "E  Claim chest", {
-        x: 400,
-        y: 560,
-        originX: 0.5,
-        originY: 0.5,
-        fontSize: 12,
-        color: "#fffbe3",
-        background: "#263b32",
-        padding: 6,
-      });
-    } else {
-      setHudLineVisible("prompt", false);
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryKey)) {
+      this.inventoryPanel.setVisible(!this.inventoryPanel.visible);
+    }
+    if (this.inventoryPanel.visible) {
+      this.inventoryPanel.setText(formatInventory(readInventory(this.registry.get("inventory"))));
     }
 
-    if (nearChest && !this.chestClaimed && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
+    for (let index = 0; index < this.selectItemKeys.length; index++) {
+      if (Phaser.Input.Keyboard.JustDown(this.selectItemKeys[index])) {
+        this.selectedItemIndex = index;
+      }
+    }
+
+    const nearChest =
+      Phaser.Math.Distance.Between(this.player.x, this.player.y, this.chest.x, this.chest.y) < TILE * 2;
+    if (nearChest) {
+      this.claimPrompt.setVisible(true);
+      this.storageText.setVisible(this.chestOpen);
+
+      if (!this.chestOpen && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
+        this.openChest();
+      }
+
+      if (this.chestOpen) {
+        const selected = INVENTORY_ITEMS[this.selectedItemIndex];
+        const showingMessage = this.time.now < this.claimMessageUntil;
+        this.claimPrompt.setText(
+          showingMessage
+            ? this.claimMessage
+            : `Selected: ${selected.label} · F store · G take`,
+        );
+        const contents = INVENTORY_ITEMS
+          .filter((item) => this.storage[item.id] > 0)
+          .map((item) => `${item.label} ${this.storage[item.id]}`);
+        this.storageText.setText(`In chest: ${contents.join(", ") || "empty"}`);
+
+        if (Phaser.Input.Keyboard.JustDown(this.storeKey)) this.transferSelectedItem(true);
+        if (Phaser.Input.Keyboard.JustDown(this.takeKey)) this.transferSelectedItem(false);
+      } else {
+        this.claimPrompt.setText(this.chestClaimed ? "Chest already opened" : "E  Open chest");
+      }
+      return;
+    }
+
+    this.storageText.setVisible(false);
+    const nearBed =
+      Phaser.Math.Distance.Between(this.player.x, this.player.y, this.bedX, this.bedY) < TILE * 2;
+    if (nearBed) {
+      const showingMessage = this.time.now < this.claimMessageUntil;
+      this.claimPrompt
+        .setText(showingMessage ? this.claimMessage : "E  Sleep in bed")
+        .setVisible(true);
+      if (!showingMessage && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
+        this.player.rest();
+        this.claimMessage = "You slept well. Health restored!";
+        this.claimMessageUntil = this.time.now + 2500;
+      }
+      return;
+    }
+
+    this.claimPrompt.setVisible(false);
+  }
+
+  private openChest() {
+    this.chestOpen = true;
+    this.chest.setTint(0x9b8b65).setAlpha(0.7);
+
+    if (!this.chestClaimed) {
       this.chestClaimed = true;
       claimChest(this.buildingId);
       this.player.heal(this.player.maxHp);
       playChestOpen();
-      this.chest.setTint(0x9b8b65).setAlpha(0.7);
+      let inventory = readInventory(this.registry.get("inventory"));
+      for (const item of this.lootItems) inventory = addInventoryItem(inventory, item);
+      this.registry.set("inventory", inventory);
+
+      const claimedChests = readClaimedChests(this.registry.get("claimedChests"));
+      claimedChests.push(this.houseId);
+      this.registry.set("claimedChests", claimedChests);
+      this.claimMessage = `Found ${this.lootItems.map(getItemLabel).join(", ")}!`;
       setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
         x: 6,
         y: 30,
         fontSize: 10,
         color: "#fff2b3",
       });
+    } else {
+      this.claimMessage = "Chest opened.";
     }
+    this.claimMessageUntil = this.time.now + 3000;
+  }
+
+  private transferSelectedItem(toChest: boolean) {
+    const item = INVENTORY_ITEMS[this.selectedItemIndex];
+    const inventory = readInventory(this.registry.get("inventory"));
+    if (toChest && inventory[item.id] === 0) {
+      this.claimMessage = `No ${item.label} to store.`;
+    } else if (!toChest && this.storage[item.id] === 0) {
+      this.claimMessage = `No ${item.label} in chest.`;
+    } else if (toChest) {
+      this.registry.set("inventory", removeInventoryItem(inventory, item.id));
+      this.storage = addInventoryItem(this.storage, item.id);
+      this.claimMessage = `Stored one ${item.label}.`;
+    } else {
+      this.registry.set("inventory", addInventoryItem(inventory, item.id));
+      this.storage = removeInventoryItem(this.storage, item.id);
+      this.claimMessage = `Took one ${item.label}.`;
+    }
+
+    const storageMap = readStorageMap(this.registry.get("houseStorage"));
+    storageMap[this.houseId] = this.storage;
+    this.registry.set("houseStorage", storageMap);
+    this.claimMessageUntil = this.time.now + 1800;
   }
 
   private addSolid(x: number, y: number, width: number, height: number) {
