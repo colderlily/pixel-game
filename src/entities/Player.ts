@@ -5,6 +5,7 @@ export type Facing = "up" | "down" | "left" | "right";
 export interface PlayerOptions {
   speed?: number;
   maxHp?: number;
+  hp?: number;
 }
 
 export class Player {
@@ -31,7 +32,7 @@ export class Player {
     this.scene = scene;
     this.speed = options.speed ?? 90;
     this.maxHp = options.maxHp ?? 5;
-    this.hp = this.maxHp;
+    this.hp = options.hp ?? this.maxHp;
 
     this.sprite = scene.physics.add.sprite(x, y, "tiny-dungeon", 86);
     this.sprite.setCollideWorldBounds(true);

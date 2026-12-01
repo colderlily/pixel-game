@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
+import { updateHud } from "../hud";
 
 const TILE = 16;
 const WORLD_COLS = 80;
@@ -90,6 +91,8 @@ const BUILDING_STONE: BuildingBlueprint = [
 interface MainSceneData {
   spawnX?: number;
   spawnY?: number;
+  hp?: number;
+  kills?: number;
 }
 
 function enlargeBuilding(blueprint: BuildingBlueprint): BuildingBlueprint {
@@ -133,11 +136,12 @@ export class MainScene extends Phaser.Scene {
   private player!: Player;
   private solids!: Phaser.Physics.Arcade.StaticGroup;
   private enemies: Enemy[] = [];
-  private hpText!: Phaser.GameObjects.Text;
   private hintText!: Phaser.GameObjects.Text;
   private transitioning = false;
   private spawnX?: number;
   private spawnY?: number;
+  private spawnHp?: number;
+  private kills = 0;
   private townspeople: Array<{
     sprite: Phaser.Physics.Arcade.Sprite;
     homeX: number;
@@ -168,6 +172,8 @@ export class MainScene extends Phaser.Scene {
   init(data: MainSceneData) {
     this.spawnX = data?.spawnX;
     this.spawnY = data?.spawnY;
+    this.spawnHp = data?.hp;
+    this.kills = data?.kills ?? 0;
     this.transitioning = false;
     this.enemies = [];
     this.townspeople = [];
@@ -213,7 +219,7 @@ export class MainScene extends Phaser.Scene {
 
     const spawnX = this.spawnX ?? TILE * 10;
     const spawnY = this.spawnY ?? TILE * 20;
-    this.player = new Player(this, spawnX, spawnY, { speed: PLAYER_SPEED, maxHp: 5 });
+    this.player = new Player(this, spawnX, spawnY, { speed: PLAYER_SPEED, maxHp: 5, hp: this.spawnHp });
     this.physics.add.collider(this.player.sprite, this.solids);
     this.wireDoorOverlaps();
 
@@ -305,7 +311,7 @@ export class MainScene extends Phaser.Scene {
       this.performSwordSwing();
     }
 
-    this.hpText.setText(`HP: ${this.player.hp}/${this.player.maxHp}`);
+    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
 
     if (this.player.isDead) {
       if (this.hintText.text !== "You died... Press R to retry") {
@@ -354,6 +360,7 @@ export class MainScene extends Phaser.Scene {
       const dist = Phaser.Math.Distance.Between(hitX, hitY, enemy.sprite.x, enemy.sprite.y);
       if (dist < SWORD_RANGE) {
         enemy.takeDamage(1, this.player.x, this.player.y);
+        if (enemy.dead) this.kills++;
       }
     }
   }
@@ -634,17 +641,16 @@ export class MainScene extends Phaser.Scene {
     this.transitioning = true;
     this.cameras.main.fadeOut(250, 0, 0, 0);
     this.cameras.main.once("camerafadeoutcomplete", () => {
-      this.scene.start("InteriorScene", { variant, returnX, returnY });
+      this.scene.start("InteriorScene", { variant, returnX, returnY, hp: this.player.hp, kills: this.kills });
     });
   }
 
   private buildHud() {
-    this.hpText = this.add
-      .text(6, 6, "HP: 5/5", { fontFamily: "monospace", fontSize: "10px", color: "#ffffff" })
-      .setScrollFactor(0)
-      .setDepth(200000);
+    // HP/Kills are rendered via the DOM overlay in hud.ts (see updateHud calls
+    // below) — Phaser's WebGL Text objects don't render in some environments,
+    // so the DOM overlay is the reliable source of truth for that readout.
     this.hintText = this.add
-      .text(6, 18, "WASD/Arrows move · SPACE attack", {
+      .text(6, 30, "WASD/Arrows move · SPACE attack", {
         fontFamily: "monospace",
         fontSize: "8px",
         color: "#cccccc",

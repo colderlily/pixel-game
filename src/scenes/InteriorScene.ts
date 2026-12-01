@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
+import { updateHud } from "../hud";
 
 const TILE = 16;
 const ROOM_COLS = 9;
@@ -16,6 +17,8 @@ interface InteriorSceneData {
   variant: "wood" | "red" | "stone";
   returnX: number;
   returnY: number;
+  hp?: number;
+  kills?: number;
 }
 
 export class InteriorScene extends Phaser.Scene {
@@ -23,6 +26,8 @@ export class InteriorScene extends Phaser.Scene {
   private solids!: Phaser.Physics.Arcade.StaticGroup;
   private returnX = 0;
   private returnY = 0;
+  private spawnHp?: number;
+  private kills = 0;
   private transitioning = false;
   private chest!: Phaser.GameObjects.Image;
   private claimKey!: Phaser.Input.Keyboard.Key;
@@ -37,6 +42,8 @@ export class InteriorScene extends Phaser.Scene {
   init(data: InteriorSceneData) {
     this.returnX = data.returnX;
     this.returnY = data.returnY;
+    this.spawnHp = data.hp;
+    this.kills = data.kills ?? 0;
     this.transitioning = false;
     this.chestClaimed = false;
   }
@@ -77,11 +84,18 @@ export class InteriorScene extends Phaser.Scene {
     const worldHeight = ROOM_ROWS * TILE;
     this.physics.world.setBounds(0, 0, worldWidth, worldHeight);
 
-    this.player = new Player(this, doorCol * TILE + TILE / 2, (ROOM_ROWS - 2) * TILE, { speed: 70, maxHp: 5 });
+    this.player = new Player(this, doorCol * TILE + TILE / 2, (ROOM_ROWS - 2) * TILE, {
+      speed: 70,
+      maxHp: 5,
+      hp: this.spawnHp,
+    });
     this.physics.add.collider(this.player.sprite, this.solids);
     this.claimKey = this.input.keyboard!.addKey("E");
+    // HP/Kills are rendered via the DOM overlay in hud.ts (see updateHud in
+    // update() below) — Phaser's WebGL Text objects don't render reliably in
+    // some environments.
     this.treasureCount = this.add
-      .text(6, 6, "Treasure: 0/1", {
+      .text(6, 30, "Treasure: 0/1", {
         fontFamily: "monospace",
         fontSize: "10px",
         color: "#fff2b3",
@@ -113,7 +127,7 @@ export class InteriorScene extends Phaser.Scene {
     cam.fadeIn(250);
 
     this.add
-      .text(6, 20, "Walk to the bottom door to leave", {
+      .text(6, 42, "Walk to the bottom door to leave", {
         fontFamily: "monospace",
         fontSize: "8px",
         color: "#cccccc",
@@ -124,6 +138,7 @@ export class InteriorScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     this.player.update(delta);
+    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
 
     const chestDistance = Phaser.Math.Distance.Between(
       this.player.x,
@@ -155,7 +170,12 @@ export class InteriorScene extends Phaser.Scene {
     this.transitioning = true;
     this.cameras.main.fadeOut(250, 0, 0, 0);
     this.cameras.main.once("camerafadeoutcomplete", () => {
-      this.scene.start("MainScene", { spawnX: this.returnX, spawnY: this.returnY });
+      this.scene.start("MainScene", {
+        spawnX: this.returnX,
+        spawnY: this.returnY,
+        hp: this.player.hp,
+        kills: this.kills,
+      });
     });
   }
 }
