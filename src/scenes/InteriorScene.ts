@@ -5,18 +5,37 @@ import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT, getMaxHp } f
 import { playChestOpen } from "../sound";
 
 const TILE = 16;
-const ROOM_COLS = 9;
-const ROOM_ROWS = 7;
+
+type InteriorVariant = "wood" | "red" | "stone";
 
 // tiny-dungeon.png tile indices (12 cols x 11 rows, 16px, 0 spacing)
 const TD = {
-  floor: 49,
+  floorSandy: 48,
+  floorStained: 51,
+  floorDark: 0,
   wall: 36,
+  wallDark: 57,
   chest: 89,
 };
 
+interface RoomConfig {
+  cols: number;
+  rows: number;
+  floor: number;
+  wall: number;
+  background: number;
+}
+
+// Each building style gets a differently sized, differently dressed room —
+// a cozy wood cottage, a mid-size red one, and a larger, moodier stone hall.
+const ROOM_CONFIG: Record<InteriorVariant, RoomConfig> = {
+  wood: { cols: 7, rows: 6, floor: TD.floorSandy, wall: TD.wall, background: 0x120f1a },
+  red: { cols: 9, rows: 7, floor: TD.floorStained, wall: TD.wall, background: 0x0d0b14 },
+  stone: { cols: 11, rows: 8, floor: TD.floorDark, wall: TD.wallDark, background: 0x08070c },
+};
+
 interface InteriorSceneData {
-  variant: "wood" | "red" | "stone";
+  variant: InteriorVariant;
   returnX: number;
   returnY: number;
   hp?: number;
@@ -32,6 +51,7 @@ export class InteriorScene extends Phaser.Scene {
   private spawnHp?: number;
   private kills = 0;
   private buildingId = 0;
+  private variant: InteriorVariant = "wood";
   private transitioning = false;
   private chest!: Phaser.GameObjects.Image;
   private claimKey!: Phaser.Input.Keyboard.Key;
@@ -47,6 +67,7 @@ export class InteriorScene extends Phaser.Scene {
     this.spawnHp = data.hp;
     this.kills = data.kills ?? 0;
     this.buildingId = data.buildingId;
+    this.variant = data.variant;
     this.transitioning = false;
     this.chestClaimed = isChestClaimed(this.buildingId);
   }
@@ -55,41 +76,45 @@ export class InteriorScene extends Phaser.Scene {
     resetTransientHudLines();
     this.solids = this.physics.add.staticGroup();
 
+    const config = ROOM_CONFIG[this.variant];
+    const roomCols = config.cols;
+    const roomRows = config.rows;
+
     const map = this.make.tilemap({
       tileWidth: TILE,
       tileHeight: TILE,
-      width: ROOM_COLS,
-      height: ROOM_ROWS,
+      width: roomCols,
+      height: roomRows,
     });
     const tileset = map.addTilesetImage("tiny-dungeon", "tiny-dungeon", TILE, TILE, 0, 0)!;
     const layer = map.createBlankLayer("room", tileset, 0, 0)!;
 
-    const doorCol = Math.floor(ROOM_COLS / 2);
+    const doorCol = Math.floor(roomCols / 2);
 
-    for (let y = 0; y < ROOM_ROWS; y++) {
-      for (let x = 0; x < ROOM_COLS; x++) {
-        const isBorder = x === 0 || y === 0 || x === ROOM_COLS - 1 || y === ROOM_ROWS - 1;
-        const isExit = y === ROOM_ROWS - 1 && x === doorCol;
+    for (let y = 0; y < roomRows; y++) {
+      for (let x = 0; x < roomCols; x++) {
+        const isBorder = x === 0 || y === 0 || x === roomCols - 1 || y === roomRows - 1;
+        const isExit = y === roomRows - 1 && x === doorCol;
         if (isExit) {
-          layer.putTileAt(TD.floor, x, y);
+          layer.putTileAt(config.floor, x, y);
         } else if (isBorder) {
-          layer.putTileAt(TD.wall, x, y);
+          layer.putTileAt(config.wall, x, y);
           this.addSolid(x * TILE + TILE / 2, y * TILE + TILE / 2, TILE, TILE);
         } else {
-          layer.putTileAt(TD.floor, x, y);
+          layer.putTileAt(config.floor, x, y);
         }
       }
     }
 
-    this.chest = this.add.image((ROOM_COLS / 2) * TILE, 1.6 * TILE, "tiny-dungeon", TD.chest);
+    this.chest = this.add.image((roomCols / 2) * TILE, 1.6 * TILE, "tiny-dungeon", TD.chest);
     this.chest.setDepth(this.chest.y);
     if (this.chestClaimed) this.chest.setTint(0x9b8b65).setAlpha(0.7);
 
-    const worldWidth = ROOM_COLS * TILE;
-    const worldHeight = ROOM_ROWS * TILE;
+    const worldWidth = roomCols * TILE;
+    const worldHeight = roomRows * TILE;
     this.physics.world.setBounds(0, 0, worldWidth, worldHeight);
 
-    this.player = new Player(this, doorCol * TILE + TILE / 2, (ROOM_ROWS - 2) * TILE, {
+    this.player = new Player(this, doorCol * TILE + TILE / 2, (roomRows - 2) * TILE, {
       speed: 70,
       maxHp: getMaxHp(),
       hp: this.spawnHp,
@@ -113,7 +138,7 @@ export class InteriorScene extends Phaser.Scene {
     cam.setBounds(0, 0, worldWidth, worldHeight);
     cam.startFollow(this.player.sprite, true);
     cam.setZoom(3);
-    cam.setBackgroundColor(0x0d0b14);
+    cam.setBackgroundColor(config.background);
     cam.fadeIn(250);
 
     setHudLine("hint", "Walk to the bottom door to leave", { x: 6, y: 42, fontSize: 8, color: "#cccccc" });
