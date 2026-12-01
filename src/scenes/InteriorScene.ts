@@ -24,6 +24,11 @@ export class InteriorScene extends Phaser.Scene {
   private returnX = 0;
   private returnY = 0;
   private transitioning = false;
+  private chest!: Phaser.GameObjects.Image;
+  private claimKey!: Phaser.Input.Keyboard.Key;
+  private claimPrompt!: Phaser.GameObjects.Text;
+  private treasureCount!: Phaser.GameObjects.Text;
+  private chestClaimed = false;
 
   constructor() {
     super("InteriorScene");
@@ -33,6 +38,7 @@ export class InteriorScene extends Phaser.Scene {
     this.returnX = data.returnX;
     this.returnY = data.returnY;
     this.transitioning = false;
+    this.chestClaimed = false;
   }
 
   create() {
@@ -64,8 +70,8 @@ export class InteriorScene extends Phaser.Scene {
       }
     }
 
-    const chest = this.add.image((ROOM_COLS / 2) * TILE, 1.6 * TILE, "tiny-dungeon", TD.chest);
-    chest.setDepth(chest.y);
+    this.chest = this.add.image((ROOM_COLS / 2) * TILE, 1.6 * TILE, "tiny-dungeon", TD.chest);
+    this.chest.setDepth(this.chest.y);
 
     const worldWidth = ROOM_COLS * TILE;
     const worldHeight = ROOM_ROWS * TILE;
@@ -73,6 +79,27 @@ export class InteriorScene extends Phaser.Scene {
 
     this.player = new Player(this, doorCol * TILE + TILE / 2, (ROOM_ROWS - 2) * TILE, { speed: 70, maxHp: 5 });
     this.physics.add.collider(this.player.sprite, this.solids);
+    this.claimKey = this.input.keyboard!.addKey("E");
+    this.treasureCount = this.add
+      .text(6, 6, "Treasure: 0/1", {
+        fontFamily: "monospace",
+        fontSize: "10px",
+        color: "#fff2b3",
+      })
+      .setScrollFactor(0)
+      .setDepth(200000);
+    this.claimPrompt = this.add
+      .text(400, 560, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#fffbe3",
+        backgroundColor: "#263b32",
+        padding: { x: 10, y: 6 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(200000)
+      .setVisible(false);
 
     const exitZone = this.add.zone(doorCol * TILE + TILE / 2, worldHeight - 4, TILE - 4, 8);
     this.physics.add.existing(exitZone, true);
@@ -86,7 +113,7 @@ export class InteriorScene extends Phaser.Scene {
     cam.fadeIn(250);
 
     this.add
-      .text(6, 6, "Press the door to leave", {
+      .text(6, 20, "Walk to the bottom door to leave", {
         fontFamily: "monospace",
         fontSize: "8px",
         color: "#cccccc",
@@ -97,6 +124,23 @@ export class InteriorScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     this.player.update(delta);
+
+    const chestDistance = Phaser.Math.Distance.Between(
+      this.player.x,
+      this.player.y,
+      this.chest.x,
+      this.chest.y,
+    );
+    const nearChest = chestDistance < TILE * 2;
+    this.claimPrompt
+      .setText(this.chestClaimed ? "Chest claimed!" : "E  Claim chest")
+      .setVisible(nearChest);
+
+    if (nearChest && !this.chestClaimed && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
+      this.chestClaimed = true;
+      this.chest.setTint(0x9b8b65).setAlpha(0.7);
+      this.treasureCount.setText("Treasure: 1/1");
+    }
   }
 
   private addSolid(x: number, y: number, width: number, height: number) {

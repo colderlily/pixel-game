@@ -20,6 +20,12 @@ export class Player {
   private cursors: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd: Record<"up" | "down" | "left" | "right", Phaser.Input.Keyboard.Key>;
   private attackKey: Phaser.Input.Keyboard.Key;
+  private swordSprite: Phaser.GameObjects.Image;
+  private pointerAttackRequested = false;
+
+  private readonly onPointerDown = () => {
+    this.pointerAttackRequested = true;
+  };
 
   constructor(scene: Phaser.Scene, x: number, y: number, options: PlayerOptions = {}) {
     this.scene = scene;
@@ -31,6 +37,7 @@ export class Player {
     this.sprite.setCollideWorldBounds(true);
     this.sprite.setSize(10, 10);
     this.sprite.setOffset(3, 5);
+    this.swordSprite = scene.add.image(x, y, "tiny-dungeon", 104).setScale(0.7);
 
     this.cursors = scene.input.keyboard!.createCursorKeys();
     this.wasd = {
@@ -40,6 +47,10 @@ export class Player {
       right: scene.input.keyboard!.addKey("D"),
     };
     this.attackKey = scene.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    scene.input.on(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      scene.input.off(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
+    });
   }
 
   get x() {
@@ -105,8 +116,20 @@ export class Player {
     }
 
     this.sprite.setDepth(this.sprite.y);
+    const swordDirections: Record<Facing, { dx: number; dy: number; angle: number }> = {
+      up: { dx: 0, dy: -9, angle: 0 },
+      down: { dx: 0, dy: 9, angle: 180 },
+      left: { dx: -9, dy: 0, angle: -90 },
+      right: { dx: 9, dy: 0, angle: 90 },
+    };
+    const sword = swordDirections[this.facing];
+    this.swordSprite
+      .setPosition(this.sprite.x + sword.dx, this.sprite.y + sword.dy)
+      .setAngle(sword.angle)
+      .setDepth(this.sprite.y + 2);
 
-    const attacking = Phaser.Input.Keyboard.JustDown(this.attackKey);
+    const attacking = Phaser.Input.Keyboard.JustDown(this.attackKey) || this.pointerAttackRequested;
+    this.pointerAttackRequested = false;
     return { attacking };
   }
 

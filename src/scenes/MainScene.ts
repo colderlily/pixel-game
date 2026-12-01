@@ -52,28 +52,82 @@ const TD = {
 type BuildingBlueprint = number[][];
 type BuildingVariant = "wood" | "red" | "stone";
 
+interface BuildingDoor {
+  x: number;
+  y: number;
+  solid: Phaser.GameObjects.Rectangle;
+  image: Phaser.GameObjects.Image;
+  open: boolean;
+}
+
 const BUILDING_WOOD: BuildingBlueprint = [
-  [TT.roofBlueL, TT.roofBlueWindow, TT.roofBlueR],
-  [TT.roofBluePeakL, TT.roofBluePeak, TT.roofBluePeakR],
-  [TT.wallWoodL, TT.doorWood, TT.wallWoodR],
+  [TT.roofBlueL, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueR],
+  [TT.roofBluePeakL, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeakR],
+  [TT.wallWoodL, TT.wallWoodL, TT.wallWoodL, TT.wallWoodL, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR],
+  [TT.wallWoodL, TT.wallWoodL, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR],
+  [TT.wallWoodL, TT.wallWoodL, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR],
+  [TT.wallWoodL, TT.wallWoodL, TT.wallWoodR, TT.wallWoodR, TT.doorWood, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR, TT.wallWoodR],
 ];
 
 const BUILDING_RED: BuildingBlueprint = [
-  [TT.roofRedL, TT.roofRedWindow, TT.roofRedR],
-  [TT.roofRedPeakL, TT.roofRedPeak, TT.roofRedPeakR],
-  [TT.wallRed, TT.doorSimple, TT.wallRed],
+  [TT.roofRedL, TT.roofRedWindow, TT.roofRedWindow, TT.roofRedWindow, TT.roofRedWindow, TT.roofRedWindow, TT.roofRedWindow, TT.roofRedWindow, TT.roofRedR],
+  [TT.roofRedPeakL, TT.roofRedPeak, TT.roofRedPeak, TT.roofRedPeak, TT.roofRedPeak, TT.roofRedPeak, TT.roofRedPeak, TT.roofRedPeak, TT.roofRedPeakR],
+  [TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed],
+  [TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed],
+  [TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed],
+  [TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed, TT.doorSimple, TT.wallRed, TT.wallRed, TT.wallRed, TT.wallRed],
 ];
 
 const BUILDING_STONE: BuildingBlueprint = [
-  [TT.roofBlueL, TT.roofBlueWindow, TT.roofBlueR],
-  [TT.roofBluePeakL, TT.roofBluePeak, TT.roofBluePeakR],
-  [TT.wallStoneL, TT.doorStone, TT.wallStoneR],
+  [TT.roofBlueL, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueWindow, TT.roofBlueR],
+  [TT.roofBluePeakL, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeak, TT.roofBluePeakR],
+  [TT.wallStoneL, TT.wallStoneL, TT.wallStoneL, TT.wallStoneL, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR],
+  [TT.wallStoneL, TT.wallStoneL, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR],
+  [TT.wallStoneL, TT.wallStoneL, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR],
+  [TT.wallStoneL, TT.wallStoneL, TT.wallStoneR, TT.wallStoneR, TT.doorStone, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR, TT.wallStoneR],
 ];
 
 interface MainSceneData {
   spawnX?: number;
   spawnY?: number;
 }
+
+function enlargeBuilding(blueprint: BuildingBlueprint): BuildingBlueprint {
+  const width = 13;
+  const height = 8;
+  const center = Math.floor(width / 2);
+  const doorFrames = new Set([TT.doorWood, TT.doorSimple, TT.doorStone]);
+
+  return Array.from({ length: height }, (_, row) => {
+    const sourceRow =
+      row < 2
+        ? blueprint[row]
+        : row === height - 1
+          ? blueprint[blueprint.length - 1]
+          : blueprint[Math.min(row, blueprint.length - 2)];
+    const expanded = Array.from({ length: width }, (_, col) => {
+      if (col === 0) return sourceRow[0];
+      if (col === width - 1) return sourceRow[sourceRow.length - 1];
+      const sourceCol = 1 + Math.round(((col - 1) * (sourceRow.length - 3)) / (width - 3));
+      return sourceRow[sourceCol];
+    });
+
+    if (row === height - 1) {
+      const door = sourceRow.find((frame) => doorFrames.has(frame));
+      if (door !== undefined) {
+        expanded[center - 1] = -1;
+        expanded[center] = door;
+        expanded[center + 1] = -1;
+      }
+    }
+
+    return expanded;
+  });
+}
+
+const LARGE_BUILDING_WOOD = enlargeBuilding(BUILDING_WOOD);
+const LARGE_BUILDING_RED = enlargeBuilding(BUILDING_RED);
+const LARGE_BUILDING_STONE = enlargeBuilding(BUILDING_STONE);
 
 export class MainScene extends Phaser.Scene {
   private player!: Player;
@@ -84,11 +138,27 @@ export class MainScene extends Phaser.Scene {
   private transitioning = false;
   private spawnX?: number;
   private spawnY?: number;
+  private townspeople: Array<{
+    sprite: Phaser.Physics.Arcade.Sprite;
+    homeX: number;
+    homeY: number;
+    nextMove: number;
+    name: string;
+    dialogue: string[];
+  }> = [];
+  private talkKey!: Phaser.Input.Keyboard.Key;
+  private retryKey!: Phaser.Input.Keyboard.Key;
+  private dialogueText!: Phaser.GameObjects.Text;
+  private promptText!: Phaser.GameObjects.Text;
+  private greenOutfit!: Phaser.GameObjects.Graphics;
+  private brownHair!: Phaser.GameObjects.Graphics;
+  private doors: BuildingDoor[] = [];
   private doorZones: Array<{
     zone: Phaser.GameObjects.Zone;
     variant: BuildingVariant;
     doorX: number;
     returnY: number;
+    door: BuildingDoor;
   }> = [];
 
   constructor() {
@@ -100,6 +170,8 @@ export class MainScene extends Phaser.Scene {
     this.spawnY = data?.spawnY;
     this.transitioning = false;
     this.enemies = [];
+    this.townspeople = [];
+    this.doors = [];
     this.doorZones = [];
   }
 
@@ -118,16 +190,21 @@ export class MainScene extends Phaser.Scene {
     this.solids = this.physics.add.staticGroup();
 
     this.buildGround();
-    this.buildTrees();
-
     const buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }> = [
-      { x: 14, y: 10, type: BUILDING_WOOD, variant: "wood" },
-      { x: 30, y: 8, type: BUILDING_RED, variant: "red" },
-      { x: 50, y: 14, type: BUILDING_STONE, variant: "stone" },
-      { x: 20, y: 32, type: BUILDING_RED, variant: "red" },
-      { x: 44, y: 36, type: BUILDING_WOOD, variant: "wood" },
-      { x: 62, y: 28, type: BUILDING_STONE, variant: "stone" },
+      { x: 12, y: 8, type: LARGE_BUILDING_WOOD, variant: "wood" },
+      { x: 28, y: 8, type: LARGE_BUILDING_RED, variant: "red" },
+      { x: 44, y: 8, type: LARGE_BUILDING_STONE, variant: "stone" },
+      { x: 60, y: 10, type: LARGE_BUILDING_RED, variant: "red" },
+      { x: 12, y: 24, type: LARGE_BUILDING_RED, variant: "red" },
+      { x: 28, y: 24, type: LARGE_BUILDING_WOOD, variant: "wood" },
+      { x: 44, y: 24, type: LARGE_BUILDING_STONE, variant: "stone" },
+      { x: 60, y: 24, type: LARGE_BUILDING_WOOD, variant: "wood" },
+      { x: 12, y: 42, type: LARGE_BUILDING_STONE, variant: "stone" },
+      { x: 28, y: 42, type: LARGE_BUILDING_RED, variant: "red" },
+      { x: 44, y: 42, type: LARGE_BUILDING_WOOD, variant: "wood" },
+      { x: 60, y: 42, type: LARGE_BUILDING_STONE, variant: "stone" },
     ];
+    this.buildTrees(buildingSpots);
     for (const spot of buildingSpots) {
       this.buildBuilding(spot.x, spot.y, spot.type, spot.variant);
     }
@@ -140,12 +217,65 @@ export class MainScene extends Phaser.Scene {
     this.physics.add.collider(this.player.sprite, this.solids);
     this.wireDoorOverlaps();
 
-    this.spawnNpc(TILE * 16, TILE * 13, TD.wizard);
-    this.spawnNpc(TILE * 32, TILE * 11, TD.elder);
-    this.spawnNpc(TILE * 22, TILE * 35, TD.girl);
-    this.spawnNpc(TILE * 46, TILE * 39, TD.villagerA);
+    this.greenOutfit = this.add.graphics();
+    this.greenOutfit.fillStyle(0x58c96b);
+    this.greenOutfit.fillRect(-5, 2, 10, 8);
+    this.greenOutfit.setDepth(this.player.y - 1);
+
+    this.brownHair = this.add.graphics();
+    this.brownHair.fillStyle(0x8a4f35);
+    this.brownHair.fillRect(-2, -10, 4, 1);
+    this.brownHair.fillRect(-1, -11, 2, 1);
+    this.brownHair.setDepth(this.player.y + 1);
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncPlayerAppearance, this);
+
+    this.spawnNpc(TILE * 6, TILE * 20, TD.wizard);
+    this.spawnNpc(TILE * 20, TILE * 20, TD.elder);
+    this.spawnNpc(TILE * 36, TILE * 20, TD.girl);
+    this.spawnNpc(TILE * 52, TILE * 20, TD.villagerA);
+    this.spawnNpc(TILE * 68, TILE * 20, TD.villagerB);
+    this.spawnNpc(TILE * 6, TILE * 36, TD.girl);
+    this.spawnNpc(TILE * 20, TILE * 36, TD.elder);
+    this.spawnNpc(TILE * 36, TILE * 36, TD.villagerA);
+    this.spawnNpc(TILE * 52, TILE * 36, TD.wizard);
+    this.spawnNpc(TILE * 68, TILE * 36, TD.villagerB);
+    this.spawnNpc(TILE * 6, TILE * 55, TD.girl);
+    this.spawnNpc(TILE * 36, TILE * 55, TD.villagerA);
 
     this.spawnEnemies();
+    for (const townsperson of this.townspeople) {
+      this.physics.add.collider(townsperson.sprite, this.solids);
+      this.physics.add.collider(townsperson.sprite, this.player.sprite);
+    }
+
+    this.talkKey = this.input.keyboard!.addKey("E");
+    this.retryKey = this.input.keyboard!.addKey("R");
+    this.promptText = this.add
+      .text(400, 540, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#fffbe3",
+        backgroundColor: "#263b32",
+        padding: { x: 10, y: 6 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(100001)
+      .setVisible(false);
+    this.dialogueText = this.add
+      .text(400, 570, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#fff",
+        backgroundColor: "#1d2924",
+        padding: { x: 12, y: 8 },
+        align: "center",
+        wordWrap: { width: 620 },
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(100002)
+      .setVisible(false);
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
@@ -164,7 +294,7 @@ export class MainScene extends Phaser.Scene {
       enemy.update(delta, this.player.x, this.player.y);
       if (!enemy.dead && !this.player.isInvulnerable) {
         const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, enemy.sprite.x, enemy.sprite.y);
-        if (dist < 9) {
+        if (dist < 14) {
           this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y);
         }
       }
@@ -177,9 +307,25 @@ export class MainScene extends Phaser.Scene {
 
     this.hpText.setText(`HP: ${this.player.hp}/${this.player.maxHp}`);
 
-    if (this.player.isDead && this.hintText.text !== "You died...") {
-      this.hintText.setText("You died...").setColor("#ff6666");
+    if (this.player.isDead) {
+      if (this.hintText.text !== "You died... Press R to retry") {
+        this.hintText.setText("You died... Press R to retry").setColor("#ff6666");
+      }
+      if (Phaser.Input.Keyboard.JustDown(this.retryKey)) {
+        this.scene.restart();
+        return;
+      }
     }
+    this.updateTownspeople();
+    this.updateConversation();
+    this.syncPlayerAppearance();
+  }
+
+  private syncPlayerAppearance() {
+    this.greenOutfit.setPosition(this.player.x, this.player.y);
+    this.brownHair.setPosition(this.player.x, this.player.y);
+    this.greenOutfit.setDepth(this.player.y - 1);
+    this.brownHair.setDepth(this.player.y + 1);
   }
 
   private performSwordSwing() {
@@ -221,6 +367,7 @@ export class MainScene extends Phaser.Scene {
       const kind = Phaser.Utils.Array.GetRandom(kinds);
       const enemy = new Enemy(this, x, y, kind);
       this.physics.add.collider(enemy.sprite, this.solids);
+      this.physics.add.collider(enemy.sprite, this.player.sprite);
       this.enemies.push(enemy);
     }
   }
@@ -245,17 +392,28 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private buildTrees() {
+  private buildTrees(buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }>) {
     const rng = new Phaser.Math.RandomDataGenerator(["tree-seed"]);
     const types = [TT.treeGreen, TT.treeGreen, TT.treeAutumn, TT.bush];
     for (let i = 0; i < 90; i++) {
-      const x = rng.between(1, WORLD_COLS - 2) * TILE + TILE / 2;
-      const y = rng.between(1, WORLD_ROWS - 2) * TILE + TILE / 2;
+      const tileX = rng.between(1, WORLD_COLS - 2);
+      const tileY = rng.between(1, WORLD_ROWS - 2);
+      const overlapsBuilding = buildingSpots.some(
+        (spot) =>
+          tileX >= spot.x - 1 &&
+          tileX <= spot.x + spot.type[0].length &&
+          tileY >= spot.y - 1 &&
+          tileY <= spot.y + spot.type.length,
+      );
+      if (overlapsBuilding) continue;
+
+      const x = tileX * TILE + TILE / 2;
+      const y = tileY * TILE + TILE / 2;
       const frame = Phaser.Utils.Array.GetRandom(types);
       const tree = this.add.image(x, y, "tiny-town", frame);
       tree.setOrigin(0.5, 0.85);
       tree.setDepth(y);
-      this.addSolid(x, y + 4, 10, 6);
+      this.addSolid(x, y - 6, TILE - 2, TILE - 2);
     }
   }
 
@@ -269,43 +427,198 @@ export class MainScene extends Phaser.Scene {
     const tileset = map.addTilesetImage("tiny-town", "tiny-town", TILE, TILE, 0, 0)!;
     const layer = map.createBlankLayer("building", tileset, tileX * TILE, tileY * TILE)!;
 
+    const doorFrames = new Set([TT.doorWood, TT.doorSimple, TT.doorStone]);
     for (let row = 0; row < blueprint.length; row++) {
       for (let col = 0; col < blueprint[row].length; col++) {
-        layer.putTileAt(blueprint[row][col], col, row);
+        const frame = blueprint[row][col];
+        if (frame >= 0 && !doorFrames.has(frame)) layer.putTileAt(frame, col, row);
       }
     }
     layer.setDepth(tileY * TILE);
 
-    const width = blueprint[0].length * TILE;
-    const wallRowY = tileY * TILE + (blueprint.length - 0.5) * TILE;
-    this.addSolid(tileX * TILE + width / 2, wallRowY, width - 4, TILE - 2);
+    this.addSolid(
+      tileX * TILE + (blueprint[0].length * TILE) / 2,
+      tileY * TILE + TILE * 1.5,
+      blueprint[0].length * TILE - 2,
+      TILE * 3 - 2,
+    );
 
-    // Door trigger sits just outside the doorway (door is the center column,
-    // bottom row of the blueprint).
-    const doorCol = Math.floor(blueprint[0].length / 2);
-    const doorWorldX = tileX * TILE + doorCol * TILE + TILE / 2;
-    const doorWorldY = tileY * TILE + blueprint.length * TILE;
-    const returnY = doorWorldY + TILE * 0.75;
+    for (let row = 2; row < blueprint.length; row++) {
+      for (let col = 0; col < blueprint[row].length; col++) {
+        const frame = blueprint[row][col];
+        const x = tileX * TILE + col * TILE + TILE / 2;
+        const y = tileY * TILE + row * TILE + TILE / 2;
+        if (doorFrames.has(frame)) {
+          const solid = this.addSolid(x, y, TILE * 2 - 2, TILE - 2);
+          const image = this.add
+            .image(x, y, "tiny-town", frame)
+            .setDisplaySize(TILE * 2, TILE * 2)
+            .setDepth(y + 1);
+          const door = { x, y, solid, image, open: false };
+          this.doors.push(door);
 
-    const zone = this.add.zone(doorWorldX, doorWorldY + 2, TILE - 4, 8);
-    this.physics.add.existing(zone, true);
-    this.doorZones.push({ zone, variant, doorX: doorWorldX, returnY });
+          const doorWorldY = tileY * TILE + blueprint.length * TILE;
+          const zone = this.add.zone(x, doorWorldY + 2, TILE * 2 - 4, 12);
+          this.physics.add.existing(zone, true);
+          this.doorZones.push({
+            zone,
+            variant,
+            doorX: x,
+            returnY: doorWorldY + TILE * 0.75,
+            door,
+          });
+          continue;
+        }
+        if (frame < 0) continue;
+
+        const isOuterWall =
+          col === 0 ||
+          col === blueprint[row].length - 1 ||
+          row === 2 ||
+          row === blueprint.length - 1;
+        if (isOuterWall) {
+          this.addSolid(x, y, TILE - 2, TILE - 2);
+        }
+      }
+
+    }
   }
 
-  // Buildings (and their door zones) are constructed before the player
-  // exists, so overlaps are wired up afterwards in a single pass.
+  // Buildings and door zones are created before the player, so wire overlaps
+  // after constructing the player.
   private wireDoorOverlaps() {
     for (const door of this.doorZones) {
       this.physics.add.overlap(this.player.sprite, door.zone, () => {
-        this.enterBuilding(door.variant, door.doorX, door.returnY);
+        if (door.door.open) this.enterBuilding(door.variant, door.doorX, door.returnY);
       });
     }
   }
 
   private spawnNpc(x: number, y: number, frame: number) {
-    const npc = this.add.image(x, y, "tiny-dungeon", frame);
+    const npc = this.physics.add.sprite(x, y, "tiny-dungeon", frame);
+    npc.setCollideWorldBounds(true);
+    npc.setSize(8, 8);
+    npc.setOffset(4, 6);
     npc.setDepth(y);
-    this.addSolid(x, y + 4, 8, 6);
+    this.townspeople.push({
+      sprite: npc,
+      homeX: x,
+      homeY: y,
+      nextMove: this.time.now + Phaser.Math.Between(500, 2500),
+      name: frame === TD.elder ? "Elder Moss" : frame === TD.wizard ? "Green Seer" : frame === TD.girl ? "Mira" : "Rowan",
+      dialogue: this.getNpcDialogue(frame),
+    });
+  }
+
+  private getNpcDialogue(frame: number) {
+    if (frame === TD.wizard) {
+      return ["The old forest is awake today.", "Stay on the village paths and you will be welcome."];
+    }
+    if (frame === TD.elder) {
+      return ["Good to see a young traveler.", "There are many warm houses beyond the green."];
+    }
+    if (frame === TD.girl) {
+      return ["Hello! I am gathering flowers for the village.", "You can come inside the houses through their doors."];
+    }
+    return ["Welcome to Greenmeadow.", "The market is quiet, but the village is friendly."];
+  }
+
+  private updateTownspeople() {
+    for (const townsperson of this.townspeople) {
+      const npc = townsperson.sprite;
+
+      if (this.time.now >= townsperson.nextMove) {
+        const distanceFromHome = Phaser.Math.Distance.Between(
+          npc.x,
+          npc.y,
+          townsperson.homeX,
+          townsperson.homeY,
+        );
+
+        if (distanceFromHome > TILE * 5) {
+          const angle = Phaser.Math.Angle.Between(npc.x, npc.y, townsperson.homeX, townsperson.homeY);
+          npc.setVelocity(Math.cos(angle) * 18, Math.sin(angle) * 18);
+        } else if (Phaser.Math.FloatBetween(0, 1) < 0.3) {
+          npc.setVelocity(0, 0);
+        } else {
+          const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
+          npc.setVelocity(Math.cos(angle) * 18, Math.sin(angle) * 18);
+        }
+
+        townsperson.nextMove = this.time.now + Phaser.Math.Between(1200, 3600);
+      }
+
+      if (npc.body!.velocity.x < 0) npc.setFlipX(true);
+      else if (npc.body!.velocity.x > 0) npc.setFlipX(false);
+
+      npc.setDepth(npc.y);
+    }
+  }
+
+  private updateConversation() {
+    let nearbyDoor: (typeof this.doors)[number] | undefined;
+    let nearestDoorDistance = 30;
+    for (const door of this.doors) {
+      const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, door.x, door.y);
+      if (distance < nearestDoorDistance) {
+        nearestDoorDistance = distance;
+        nearbyDoor = door;
+      }
+    }
+
+    if (nearbyDoor) {
+      this.promptText
+        .setText(nearbyDoor.open ? "Door is open — walk in" : "E  Open door")
+        .setVisible(true);
+      if (!nearbyDoor.open && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
+        nearbyDoor.open = true;
+        nearbyDoor.image.setVisible(false);
+        const body = nearbyDoor.solid.body;
+        if (body instanceof Phaser.Physics.Arcade.StaticBody) body.enable = false;
+      }
+      this.dialogueText.setVisible(false);
+      return;
+    }
+
+    let nearby:
+      | {
+          sprite: Phaser.Physics.Arcade.Sprite;
+          name: string;
+          dialogue: string[];
+        }
+      | undefined;
+
+    let nearestDistance = 30;
+    for (const townsperson of this.townspeople) {
+      const distance = Phaser.Math.Distance.Between(
+        this.player.x,
+        this.player.y,
+        townsperson.sprite.x,
+        townsperson.sprite.y,
+      );
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearby = townsperson;
+      }
+    }
+
+    if (!nearby) {
+      this.promptText.setVisible(false);
+      this.dialogueText.setVisible(false);
+      return;
+    }
+
+    this.promptText.setText(`E  Talk to ${nearby.name}`).setVisible(true);
+
+    if (Phaser.Input.Keyboard.JustDown(this.talkKey)) {
+      const line = Phaser.Utils.Array.GetRandom(nearby.dialogue);
+      this.dialogueText
+        .setText(`${nearby.name}: ${line}`)
+        .setVisible(true);
+      this.time.delayedCall(4200, () => {
+        this.dialogueText.setVisible(false);
+      });
+    }
   }
 
   private addSolid(x: number, y: number, width: number, height: number) {
@@ -313,6 +626,7 @@ export class MainScene extends Phaser.Scene {
     rect.setVisible(false);
     this.physics.add.existing(rect, true);
     this.solids.add(rect);
+    return rect;
   }
 
   private enterBuilding(variant: BuildingVariant, returnX: number, returnY: number) {
