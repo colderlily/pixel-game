@@ -1,7 +1,7 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
-import { updateHud } from "../hud";
+import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
 
 const TILE = 16;
 const WORLD_COLS = 80;
@@ -136,7 +136,6 @@ export class MainScene extends Phaser.Scene {
   private player!: Player;
   private solids!: Phaser.Physics.Arcade.StaticGroup;
   private enemies: Enemy[] = [];
-  private hintText!: Phaser.GameObjects.Text;
   private transitioning = false;
   private spawnX?: number;
   private spawnY?: number;
@@ -152,8 +151,6 @@ export class MainScene extends Phaser.Scene {
   }> = [];
   private talkKey!: Phaser.Input.Keyboard.Key;
   private retryKey!: Phaser.Input.Keyboard.Key;
-  private dialogueText!: Phaser.GameObjects.Text;
-  private promptText!: Phaser.GameObjects.Text;
   private greenOutfit!: Phaser.GameObjects.Graphics;
   private brownHair!: Phaser.GameObjects.Graphics;
   private doors: BuildingDoor[] = [];
@@ -193,6 +190,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   create() {
+    resetTransientHudLines();
     this.solids = this.physics.add.staticGroup();
 
     this.buildGround();
@@ -256,32 +254,6 @@ export class MainScene extends Phaser.Scene {
 
     this.talkKey = this.input.keyboard!.addKey("E");
     this.retryKey = this.input.keyboard!.addKey("R");
-    this.promptText = this.add
-      .text(400, 540, "", {
-        fontFamily: "monospace",
-        fontSize: "12px",
-        color: "#fffbe3",
-        backgroundColor: "#263b32",
-        padding: { x: 10, y: 6 },
-      })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(100001)
-      .setVisible(false);
-    this.dialogueText = this.add
-      .text(400, 570, "", {
-        fontFamily: "monospace",
-        fontSize: "12px",
-        color: "#fff",
-        backgroundColor: "#1d2924",
-        padding: { x: 12, y: 8 },
-        align: "center",
-        wordWrap: { width: 620 },
-      })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(100002)
-      .setVisible(false);
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
@@ -290,7 +262,6 @@ export class MainScene extends Phaser.Scene {
     cam.fadeIn(250);
 
     this.addAtmosphere();
-    this.buildHud();
   }
 
   update(_time: number, delta: number) {
@@ -312,11 +283,13 @@ export class MainScene extends Phaser.Scene {
     }
 
     updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
+    setHudLine(
+      "hint",
+      this.player.isDead ? "You died... Press R to retry" : "WASD/Arrows move · SPACE attack",
+      { x: 6, y: 30, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
+    );
 
     if (this.player.isDead) {
-      if (this.hintText.text !== "You died... Press R to retry") {
-        this.hintText.setText("You died... Press R to retry").setColor("#ff6666");
-      }
       if (Phaser.Input.Keyboard.JustDown(this.retryKey)) {
         this.scene.restart();
         return;
@@ -574,16 +547,23 @@ export class MainScene extends Phaser.Scene {
     }
 
     if (nearbyDoor) {
-      this.promptText
-        .setText(nearbyDoor.open ? "Door is open — walk in" : "E  Open door")
-        .setVisible(true);
+      setHudLine("prompt", nearbyDoor.open ? "Door is open — walk in" : "E  Open door", {
+        x: 400,
+        y: 540,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 12,
+        color: "#fffbe3",
+        background: "#263b32",
+        padding: 6,
+      });
       if (!nearbyDoor.open && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
         nearbyDoor.open = true;
         nearbyDoor.image.setVisible(false);
         const body = nearbyDoor.solid.body;
         if (body instanceof Phaser.Physics.Arcade.StaticBody) body.enable = false;
       }
-      this.dialogueText.setVisible(false);
+      setHudLineVisible("dialogue", false);
       return;
     }
 
@@ -610,20 +590,38 @@ export class MainScene extends Phaser.Scene {
     }
 
     if (!nearby) {
-      this.promptText.setVisible(false);
-      this.dialogueText.setVisible(false);
+      setHudLineVisible("prompt", false);
+      setHudLineVisible("dialogue", false);
       return;
     }
 
-    this.promptText.setText(`E  Talk to ${nearby.name}`).setVisible(true);
+    setHudLine("prompt", `E  Talk to ${nearby.name}`, {
+      x: 400,
+      y: 540,
+      originX: 0.5,
+        originY: 0.5,
+      fontSize: 12,
+      color: "#fffbe3",
+      background: "#263b32",
+      padding: 6,
+    });
 
     if (Phaser.Input.Keyboard.JustDown(this.talkKey)) {
       const line = Phaser.Utils.Array.GetRandom(nearby.dialogue);
-      this.dialogueText
-        .setText(`${nearby.name}: ${line}`)
-        .setVisible(true);
+      setHudLine("dialogue", `${nearby.name}: ${line}`, {
+        x: 400,
+        y: 570,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 12,
+        color: "#ffffff",
+        background: "#1d2924",
+        padding: 8,
+        maxWidth: 620,
+        align: "center",
+      });
       this.time.delayedCall(4200, () => {
-        this.dialogueText.setVisible(false);
+        setHudLineVisible("dialogue", false);
       });
     }
   }
@@ -643,20 +641,6 @@ export class MainScene extends Phaser.Scene {
     this.cameras.main.once("camerafadeoutcomplete", () => {
       this.scene.start("InteriorScene", { variant, returnX, returnY, hp: this.player.hp, kills: this.kills });
     });
-  }
-
-  private buildHud() {
-    // HP/Kills are rendered via the DOM overlay in hud.ts (see updateHud calls
-    // below) — Phaser's WebGL Text objects don't render in some environments,
-    // so the DOM overlay is the reliable source of truth for that readout.
-    this.hintText = this.add
-      .text(6, 30, "WASD/Arrows move · SPACE attack", {
-        fontFamily: "monospace",
-        fontSize: "8px",
-        color: "#cccccc",
-      })
-      .setScrollFactor(0)
-      .setDepth(200000);
   }
 
   private addAtmosphere() {

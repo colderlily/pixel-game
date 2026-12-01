@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
-import { updateHud } from "../hud";
+import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
 
 const TILE = 16;
 const ROOM_COLS = 9;
@@ -31,8 +31,6 @@ export class InteriorScene extends Phaser.Scene {
   private transitioning = false;
   private chest!: Phaser.GameObjects.Image;
   private claimKey!: Phaser.Input.Keyboard.Key;
-  private claimPrompt!: Phaser.GameObjects.Text;
-  private treasureCount!: Phaser.GameObjects.Text;
   private chestClaimed = false;
 
   constructor() {
@@ -49,6 +47,7 @@ export class InteriorScene extends Phaser.Scene {
   }
 
   create() {
+    resetTransientHudLines();
     this.solids = this.physics.add.staticGroup();
 
     const map = this.make.tilemap({
@@ -91,29 +90,9 @@ export class InteriorScene extends Phaser.Scene {
     });
     this.physics.add.collider(this.player.sprite, this.solids);
     this.claimKey = this.input.keyboard!.addKey("E");
-    // HP/Kills are rendered via the DOM overlay in hud.ts (see updateHud in
-    // update() below) — Phaser's WebGL Text objects don't render reliably in
-    // some environments.
-    this.treasureCount = this.add
-      .text(6, 30, "Treasure: 0/1", {
-        fontFamily: "monospace",
-        fontSize: "10px",
-        color: "#fff2b3",
-      })
-      .setScrollFactor(0)
-      .setDepth(200000);
-    this.claimPrompt = this.add
-      .text(400, 560, "", {
-        fontFamily: "monospace",
-        fontSize: "12px",
-        color: "#fffbe3",
-        backgroundColor: "#263b32",
-        padding: { x: 10, y: 6 },
-      })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(200000)
-      .setVisible(false);
+    // HP/Kills/Treasure/hints are rendered via the DOM overlay in hud.ts —
+    // Phaser's WebGL Text objects don't render reliably in some environments.
+    setHudLine("treasure", "Treasure: 0/1", { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
 
     const exitZone = this.add.zone(doorCol * TILE + TILE / 2, worldHeight - 4, TILE - 4, 8);
     this.physics.add.existing(exitZone, true);
@@ -126,14 +105,7 @@ export class InteriorScene extends Phaser.Scene {
     cam.setBackgroundColor(0x0d0b14);
     cam.fadeIn(250);
 
-    this.add
-      .text(6, 42, "Walk to the bottom door to leave", {
-        fontFamily: "monospace",
-        fontSize: "8px",
-        color: "#cccccc",
-      })
-      .setScrollFactor(0)
-      .setDepth(200000);
+    setHudLine("hint", "Walk to the bottom door to leave", { x: 6, y: 42, fontSize: 8, color: "#cccccc" });
   }
 
   update(_time: number, delta: number) {
@@ -147,14 +119,25 @@ export class InteriorScene extends Phaser.Scene {
       this.chest.y,
     );
     const nearChest = chestDistance < TILE * 2;
-    this.claimPrompt
-      .setText(this.chestClaimed ? "Chest claimed!" : "E  Claim chest")
-      .setVisible(nearChest);
+    if (nearChest) {
+      setHudLine("prompt", this.chestClaimed ? "Chest claimed!" : "E  Claim chest", {
+        x: 400,
+        y: 560,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 12,
+        color: "#fffbe3",
+        background: "#263b32",
+        padding: 6,
+      });
+    } else {
+      setHudLineVisible("prompt", false);
+    }
 
     if (nearChest && !this.chestClaimed && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
       this.chestClaimed = true;
       this.chest.setTint(0x9b8b65).setAlpha(0.7);
-      this.treasureCount.setText("Treasure: 1/1");
+      setHudLine("treasure", "Treasure: 1/1", { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
     }
   }
 
