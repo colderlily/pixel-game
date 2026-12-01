@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { playPlayerHurt, playDeath } from "../sound";
 
 export type Facing = "up" | "down" | "left" | "right";
 
@@ -143,6 +144,8 @@ export class Player {
 
     this.hp = Math.max(0, this.hp - amount);
     this.invulnerableUntil = this.scene.time.now + 900;
+    if (this.hp <= 0) playDeath();
+    else playPlayerHurt();
 
     const angle = Phaser.Math.Angle.Between(fromX, fromY, this.sprite.x, this.sprite.y);
     this.sprite.setVelocity(Math.cos(angle) * 160, Math.sin(angle) * 160);

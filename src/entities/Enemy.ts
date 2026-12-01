@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { playHit, playEnemyDeath } from "../sound";
 
 export type EnemyKind = "slime" | "crab" | "mushroom";
 
@@ -118,11 +119,13 @@ export class Enemy {
     });
 
     if (this.hp <= 0) this.die();
+    else playHit();
     return true;
   }
 
   private die() {
     this.dead = true;
+    playEnemyDeath();
     if (this.sprite.body) this.sprite.body.enable = false;
     this.scene.tweens.add({
       targets: this.sprite,

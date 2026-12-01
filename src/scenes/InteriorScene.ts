@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
 import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT, getMaxHp } from "../gameState";
+import { playChestOpen } from "../sound";
 
 const TILE = 16;
 const ROOM_COLS = 9;
@@ -148,6 +149,7 @@ export class InteriorScene extends Phaser.Scene {
       this.chestClaimed = true;
       claimChest(this.buildingId);
       this.player.heal(this.player.maxHp);
+      playChestOpen();
       this.chest.setTint(0x9b8b65).setAlpha(0.7);
       setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
         x: 6,

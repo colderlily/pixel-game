@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
 import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
+import { playSwing, playHeal, playDoorOpen, playQuestComplete } from "../sound";
 import {
   treasureFound,
   BUILDING_COUNT,
@@ -332,6 +333,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   private performSwordSwing() {
+    playSwing();
     const offsets: Record<string, { dx: number; dy: number; angle: number }> = {
       up: { dx: 0, dy: -SWORD_REACH, angle: 0 },
       down: { dx: 0, dy: SWORD_REACH, angle: 180 },
@@ -386,6 +388,7 @@ export class MainScene extends Phaser.Scene {
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, heart.x, heart.y);
       if (dist < 10) {
         this.player.heal(HEART_HEAL_AMOUNT);
+        playHeal();
         heart.destroy();
         return false;
       }
@@ -582,6 +585,7 @@ export class MainScene extends Phaser.Scene {
       addBonusMaxHp(1);
       this.player.maxHp += 1;
       this.player.heal(1);
+      playQuestComplete();
       return "Wonderful, you've done it! Here — take this, it will serve you well. (+1 max HP)";
     }
 
@@ -644,6 +648,7 @@ export class MainScene extends Phaser.Scene {
       });
       if (!nearbyDoor.open && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
         nearbyDoor.open = true;
+        playDoorOpen();
         nearbyDoor.image.setVisible(false);
         const body = nearbyDoor.solid.body;
         if (body instanceof Phaser.Physics.Arcade.StaticBody) body.enable = false;
