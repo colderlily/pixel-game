@@ -49,7 +49,11 @@ const TD = {
   elder: 100,
   girl: 99,
   sword: 104,
+  heart: 115,
 };
+
+const HEART_DROP_CHANCE = 0.35;
+const HEART_HEAL_AMOUNT = 1;
 
 type BuildingBlueprint = number[][];
 type BuildingVariant = "wood" | "red" | "stone";
@@ -137,6 +141,7 @@ export class MainScene extends Phaser.Scene {
   private player!: Player;
   private solids!: Phaser.Physics.Arcade.StaticGroup;
   private enemies: Enemy[] = [];
+  private hearts: Phaser.GameObjects.Image[] = [];
   private transitioning = false;
   private spawnX?: number;
   private spawnY?: number;
@@ -175,6 +180,7 @@ export class MainScene extends Phaser.Scene {
     this.kills = data?.kills ?? 0;
     this.transitioning = false;
     this.enemies = [];
+    this.hearts = [];
     this.townspeople = [];
     this.doors = [];
     this.doorZones = [];
@@ -305,6 +311,7 @@ export class MainScene extends Phaser.Scene {
     }
     this.updateTownspeople();
     this.updateConversation();
+    this.updateHeartPickups();
     this.syncPlayerAppearance();
   }
 
@@ -341,9 +348,40 @@ export class MainScene extends Phaser.Scene {
       const dist = Phaser.Math.Distance.Between(hitX, hitY, enemy.sprite.x, enemy.sprite.y);
       if (dist < SWORD_RANGE) {
         enemy.takeDamage(1, this.player.x, this.player.y);
-        if (enemy.dead) this.kills++;
+        if (enemy.dead) {
+          this.kills++;
+          if (Math.random() < HEART_DROP_CHANCE) {
+            this.spawnHeartPickup(enemy.sprite.x, enemy.sprite.y);
+          }
+        }
       }
     }
+  }
+
+  private spawnHeartPickup(x: number, y: number) {
+    const pickup = this.add.image(x, y, "tiny-dungeon", TD.heart).setScale(0.85);
+    pickup.setDepth(y);
+    this.tweens.add({
+      targets: pickup,
+      y: y - 3,
+      duration: 500,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
+    this.hearts.push(pickup);
+  }
+
+  private updateHeartPickups() {
+    this.hearts = this.hearts.filter((heart) => {
+      const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, heart.x, heart.y);
+      if (dist < 10) {
+        this.player.heal(HEART_HEAL_AMOUNT);
+        heart.destroy();
+        return false;
+      }
+      return true;
+    });
   }
 
   private spawnEnemies() {

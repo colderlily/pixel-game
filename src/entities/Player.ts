@@ -134,6 +134,10 @@ export class Player {
     return { attacking };
   }
 
+  heal(amount: number) {
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+  }
+
   takeDamage(amount: number, fromX: number, fromY: number): boolean {
     if (this.isDead || this.isInvulnerable) return false;
 

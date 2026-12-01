@@ -147,6 +147,7 @@ export class InteriorScene extends Phaser.Scene {
     if (nearChest && !this.chestClaimed && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
       this.chestClaimed = true;
       claimChest(this.buildingId);
+      this.player.heal(this.player.maxHp);
       this.chest.setTint(0x9b8b65).setAlpha(0.7);
       setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
         x: 6,
