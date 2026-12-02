@@ -2,6 +2,8 @@ import Phaser from "phaser";
 import { playPlayerHurt, playDeath } from "../sound";
 import type { InventoryItemId } from "../inventory";
 
+export const PLAYER_SCALE = 1.2;
+
 export type Facing = "up" | "down" | "left" | "right";
 
 export interface PlayerOptions {
@@ -47,9 +49,13 @@ export class Player {
     this.sprite.setCollideWorldBounds(true);
     this.sprite.setSize(10, 10);
     this.sprite.setOffset(3, 5);
+    this.sprite.setScale(PLAYER_SCALE);
     this.heldItemGraphics = scene.add.graphics().setVisible(false);
     this.armorGraphics = scene.add.graphics().setVisible(false);
     this.shieldGraphics = scene.add.graphics().setVisible(false);
+    this.heldItemGraphics.setScale(PLAYER_SCALE);
+    this.armorGraphics.setScale(PLAYER_SCALE);
+    this.shieldGraphics.setScale(PLAYER_SCALE);
 
     this.cursors = scene.input.keyboard!.createCursorKeys();
     this.wasd = {
@@ -166,11 +172,11 @@ export class Player {
       const stride = this.walkTime * 0.012;
       const squash = Math.sin(stride) * 0.08;
       const waddle = Math.sin(stride) * 4;
-      this.sprite.setScale(1 - squash * 0.5, 1 + squash);
+      this.sprite.setScale(PLAYER_SCALE * (1 - squash * 0.5), PLAYER_SCALE * (1 + squash));
       this.sprite.setAngle(waddle);
     } else {
       this.walkTime = 0;
-      this.sprite.setScale(1, 1);
+      this.sprite.setScale(PLAYER_SCALE);
       this.sprite.setAngle(0);
     }
 
@@ -262,7 +268,7 @@ export class Player {
   private drawHeldItem(offsetX: number, offsetY: number, angle: number) {
     const graphics = this.heldItemGraphics;
     graphics.clear();
-    graphics.setPosition(this.sprite.x + offsetX, this.sprite.y + offsetY);
+    graphics.setPosition(this.sprite.x + offsetX * PLAYER_SCALE, this.sprite.y + offsetY * PLAYER_SCALE);
     graphics.setRotation(Phaser.Math.DegToRad(this.heldItem === "shield" ? 0 : angle));
     graphics.setDepth(this.sprite.y + (this.heldItem === "axe" ? 3 : this.facing === "up" ? -1 : 2));
 
@@ -356,9 +362,7 @@ export class Player {
 
   private updateHeldItemVisibility() {
     this.heldItemGraphics.setVisible(
-      this.heldItem !== "armor" &&
-        this.heldItem !== "wood" &&
-        !(this.heldItem === "shield" && this.shieldRaised),
+      this.heldItem !== "armor" && !(this.heldItem === "shield" && this.shieldRaised),
     );
   }
 
@@ -388,7 +392,10 @@ export class Player {
     const offset = offsets[this.facing];
     const graphics = this.shieldGraphics;
     graphics.clear();
-    graphics.setPosition(this.sprite.x + offset.x, this.sprite.y + offset.y);
+    graphics.setPosition(
+      this.sprite.x + offset.x * PLAYER_SCALE,
+      this.sprite.y + offset.y * PLAYER_SCALE,
+    );
     graphics.setDepth(this.sprite.y + (this.facing === "up" ? -1 : 3));
     graphics.fillStyle(0x315d7b).fillRect(-5, -6, 10, 8);
     graphics.fillTriangle(-5, 2, 5, 2, 0, 8);

@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { Player } from "../entities/Player";
+import { Player, PLAYER_SCALE } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
 import {
   updateHud,
@@ -235,7 +235,7 @@ export class MainScene extends Phaser.Scene {
   private inventoryCloseKey!: Phaser.Input.Keyboard.Key;
   private shopSellKey!: Phaser.Input.Keyboard.Key;
   private selectItemKeys: Phaser.Input.Keyboard.Key[] = [];
-  private selectedItemIndex = 3;
+  private selectedItemIndex = 1;
   private inventoryOpen = false;
   private inventoryPage: "equipment" | "save" = "equipment";
   private saveStatus = "No saved game yet.";
@@ -305,7 +305,7 @@ export class MainScene extends Phaser.Scene {
       savedItemIndex >= 0 &&
       savedItemIndex < INVENTORY_ITEMS.length
         ? savedItemIndex
-        : 3;
+        : 1;
     this.registry.set("selectedItemIndex", this.selectedItemIndex);
     this.transitioning = false;
     this.enemies = [];
@@ -463,6 +463,7 @@ export class MainScene extends Phaser.Scene {
     this.greenOutfit.fillStyle(0xd3a35b).fillRect(-4, 5, 8, 2);
     this.greenOutfit.fillStyle(0x50331f).fillRect(-4, 7, 3, 2);
     this.greenOutfit.fillRect(1, 7, 3, 2);
+    this.greenOutfit.setScale(PLAYER_SCALE);
     this.greenOutfit.setDepth(this.player.y - 1);
 
     this.brownHair = this.add.graphics();
@@ -472,6 +473,7 @@ export class MainScene extends Phaser.Scene {
     this.brownHair.fillRect(2, -8, 2, 2);
     this.brownHair.fillStyle(0xa66b3c).fillRect(-2, -11, 4, 2);
     this.brownHair.fillStyle(0xc28b52).fillRect(-1, -11, 2, 1);
+    this.brownHair.setScale(PLAYER_SCALE);
     this.brownHair.setDepth(this.player.y + 1);
     this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncPlayerAppearance, this);
 

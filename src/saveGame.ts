@@ -91,7 +91,7 @@ export function loadSavedGame(
         selectedItemIndex >= 0 &&
         selectedItemIndex < INVENTORY_ITEMS.length
         ? selectedItemIndex
-        : 3,
+        : 1,
     );
     registry.set("armorEquipped", parsed.armorEquipped === true);
     registry.set("shieldRaised", parsed.shieldRaised === true);

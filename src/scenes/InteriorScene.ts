@@ -107,7 +107,7 @@ export class InteriorScene extends Phaser.Scene {
   private chestCoins = 0;
   private claimMessage = "";
   private claimMessageUntil = 0;
-  private selectedItemIndex = 0;
+  private selectedItemIndex = 1;
   private inventoryOpen = false;
   private inventoryPage: "equipment" | "save" = "equipment";
   private saveStatus = "No saved game yet.";
@@ -156,7 +156,7 @@ export class InteriorScene extends Phaser.Scene {
       savedItemIndex >= 0 &&
       savedItemIndex < INVENTORY_ITEMS.length
         ? savedItemIndex
-        : 3;
+        : 1;
   }
 
   create() {
