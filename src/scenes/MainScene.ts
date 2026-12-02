@@ -1,7 +1,16 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
-import { updateHud, setHudLine, setHudLineVisible, resetTransientHudLines } from "../hud";
+import {
+  updateHud,
+  updateInventoryBar,
+  setInventorySelectHandler,
+  updateInventoryModal,
+  setInventoryModalHandlers,
+  setHudLine,
+  setHudLineVisible,
+  resetTransientHudLines,
+} from "../hud";
 import { playSwing, playHeal, playDoorOpen, playQuestComplete } from "../sound";
 import {
   treasureFound,
@@ -12,17 +21,77 @@ import {
   markElderQuestCompleted,
   addBonusMaxHp,
   QUEST_KILL_TARGET,
+  getSideQuest,
+  markSideQuestGiven,
+  markSideQuestCompleted,
+  type SideQuestId,
 } from "../gameState";
-import { addInventoryItem, formatInventory, readInventory, removeInventoryItem } from "../inventory";
+import { loadSavedGame, saveGame } from "../saveGame";
+import { getCoins, changeCoins } from "../economy";
+import {
+  addInventoryItem,
+  isHandEquipment,
+  INVENTORY_ITEMS,
+  readInventory,
+  removeInventoryItem,
+  swapEquippedItem,
+} from "../inventory";
 
 const TILE = 16;
-const WORLD_COLS = 80;
-const WORLD_ROWS = 60;
+const WORLD_COLS = 200;
+const WORLD_ROWS = 160;
 const WORLD_WIDTH = WORLD_COLS * TILE;
 const WORLD_HEIGHT = WORLD_ROWS * TILE;
 const PLAYER_SPEED = 90;
 const SWORD_RANGE = 14;
 const SWORD_REACH = 10;
+
+const OCEAN = { x: 80, y: 50, width: 112, height: 90 };
+const ISLANDS = [
+  { x: 106, y: 91, radiusX: 11, radiusY: 8 },
+  { x: 136, y: 75, radiusX: 10, radiusY: 8 },
+  { x: 164, y: 98, radiusX: 13, radiusY: 9 },
+  { x: 149, y: 123, radiusX: 13, radiusY: 9 },
+];
+const BRIDGES = [
+  { fromX: 77, fromY: 91, toX: 96, toY: 91 },
+  { fromX: 116, fromY: 86, toX: 128, toY: 78 },
+  { fromX: 142, fromY: 79, toX: 155, toY: 94 },
+  { fromX: 163, fromY: 106, toX: 155, toY: 116 },
+];
+
+function isIslandTile(tileX: number, tileY: number): boolean {
+  return ISLANDS.some((island) => {
+    const dx = (tileX + 0.5 - island.x) / island.radiusX;
+    const dy = (tileY + 0.5 - island.y) / island.radiusY;
+    return dx * dx + dy * dy <= 1;
+  });
+}
+
+function isBridgeTile(tileX: number, tileY: number): boolean {
+  return BRIDGES.some(({ fromX, fromY, toX, toY }) => {
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    const lengthSquared = dx * dx + dy * dy;
+    const progress = Phaser.Math.Clamp(
+      ((tileX - fromX) * dx + (tileY - fromY) * dy) / lengthSquared,
+      0,
+      1,
+    );
+    const nearestX = fromX + progress * dx;
+    const nearestY = fromY + progress * dy;
+    return Math.hypot(tileX - nearestX, tileY - nearestY) <= 1.6;
+  });
+}
+
+function isWaterTile(tileX: number, tileY: number): boolean {
+  const insideOcean =
+    tileX >= OCEAN.x &&
+    tileX < OCEAN.x + OCEAN.width &&
+    tileY >= OCEAN.y &&
+    tileY < OCEAN.y + OCEAN.height;
+  return insideOcean && !isIslandTile(tileX, tileY) && !isBridgeTile(tileX, tileY);
+}
 
 // tiny-town.png tile indices (12 cols x 11 rows, 16px, 0 spacing)
 const TT = {
@@ -68,6 +137,13 @@ const HEART_HEAL_AMOUNT = 1;
 
 type BuildingBlueprint = number[][];
 type BuildingVariant = "wood" | "red" | "stone";
+
+interface VillagePath {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 interface BuildingDoor {
   x: number;
@@ -123,6 +199,11 @@ interface TreeResource {
   hits: number;
 }
 
+interface RockResource {
+  sprite: Phaser.GameObjects.Ellipse;
+  thrown: boolean;
+}
+
 export class MainScene extends Phaser.Scene {
   private player!: Player;
   private solids!: Phaser.Physics.Arcade.StaticGroup;
@@ -140,20 +221,34 @@ export class MainScene extends Phaser.Scene {
     nextMove: number;
     name: string;
     dialogue: string[];
+    activity: "wander" | "fishing" | "chopping" | "shopkeeper";
+    questId?: SideQuestId;
+    activityGraphics?: Phaser.GameObjects.Graphics;
+    propGraphics?: Phaser.GameObjects.Graphics;
   }> = [];
   private talkKey!: Phaser.Input.Keyboard.Key;
   private retryKey!: Phaser.Input.Keyboard.Key;
   private inventoryKey!: Phaser.Input.Keyboard.Key;
-  private mapKey!: Phaser.Input.Keyboard.Key;
+  private shieldKey!: Phaser.Input.Keyboard.Key;
+  private inventoryLeftKey!: Phaser.Input.Keyboard.Key;
+  private inventoryRightKey!: Phaser.Input.Keyboard.Key;
+  private inventoryCloseKey!: Phaser.Input.Keyboard.Key;
+  private shopSellKey!: Phaser.Input.Keyboard.Key;
+  private selectItemKeys: Phaser.Input.Keyboard.Key[] = [];
+  private selectedItemIndex = 3;
+  private inventoryOpen = false;
+  private inventoryPage: "equipment" | "save" = "equipment";
+  private saveStatus = "No saved game yet.";
+  private uiCamera!: Phaser.Cameras.Scene2D.Camera;
   private dialogueText!: Phaser.GameObjects.Text;
   private promptText!: Phaser.GameObjects.Text;
-  private inventoryPanel!: Phaser.GameObjects.Text;
   private mapPanel!: Phaser.GameObjects.Graphics;
   private mapLabel!: Phaser.GameObjects.Text;
   private mapMarker!: Phaser.GameObjects.Graphics;
   private greenOutfit!: Phaser.GameObjects.Graphics;
   private brownHair!: Phaser.GameObjects.Graphics;
   private trees: TreeResource[] = [];
+  private rocks: RockResource[] = [];
   private pondX = 0;
   private pondY = 0;
   private pondWidth = 0;
@@ -163,6 +258,12 @@ export class MainScene extends Phaser.Scene {
   private interactionMessage = "";
   private interactionMessageUntil = 0;
   private nextFishAt = 0;
+  private nextFishBubblesAt = 0;
+  private fishBubblesUntil = 0;
+  private fishSpot?: { x: number; y: number };
+  private fishBubbles: Phaser.GameObjects.Arc[] = [];
+  private coinPickups: Array<{ sprite: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text; amount: number }> = [];
+  private woodPickups: Phaser.GameObjects.Graphics[] = [];
   private doors: BuildingDoor[] = [];
   private doorZones: Array<{
     zone: Phaser.GameObjects.Zone;
@@ -179,10 +280,33 @@ export class MainScene extends Phaser.Scene {
   }
 
   init(data: MainSceneData) {
-    this.spawnX = data?.spawnX;
-    this.spawnY = data?.spawnY;
-    this.spawnHp = data?.hp;
-    this.kills = data?.kills ?? 0;
+    let savedPlayer: { x: number; y: number; hp: number; kills: number } | null = null;
+    const firstLoad = this.registry.get("saveLoaded") !== true;
+    if (firstLoad) {
+      const savedGame = loadSavedGame(this.registry);
+      savedPlayer = savedGame.player;
+      this.saveStatus = savedGame.status;
+      this.registry.set("saveLoaded", true);
+      this.registry.set("saveStatus", this.saveStatus);
+    }
+    this.saveStatus = this.registry.get("saveStatus") ?? this.saveStatus;
+    this.spawnX = data?.spawnX ?? savedPlayer?.x;
+    this.spawnY = data?.spawnY ?? savedPlayer?.y;
+    const savedHp = data?.hp ?? savedPlayer?.hp;
+    this.spawnHp = savedHp !== undefined && savedHp > 0 ? savedHp : undefined;
+    this.kills = data?.kills ?? savedPlayer?.kills ?? 0;
+    this.inventoryOpen = false;
+    this.inventoryPage = "equipment";
+    const savedItemIndex = this.registry.get("selectedItemIndex");
+    this.selectedItemIndex =
+      !firstLoad &&
+      typeof savedItemIndex === "number" &&
+      Number.isInteger(savedItemIndex) &&
+      savedItemIndex >= 0 &&
+      savedItemIndex < INVENTORY_ITEMS.length
+        ? savedItemIndex
+        : 3;
+    this.registry.set("selectedItemIndex", this.selectedItemIndex);
     this.transitioning = false;
     this.enemies = [];
     this.hearts = [];
@@ -190,8 +314,15 @@ export class MainScene extends Phaser.Scene {
     this.doors = [];
     this.doorZones = [];
     this.trees = [];
+    this.rocks = [];
     this.interactionMessageUntil = 0;
     this.nextFishAt = 0;
+    this.nextFishBubblesAt = 0;
+    this.fishBubblesUntil = 0;
+    this.fishSpot = undefined;
+    this.fishBubbles = [];
+    this.coinPickups = [];
+    this.woodPickups = [];
   }
 
   preload() {
@@ -210,6 +341,7 @@ export class MainScene extends Phaser.Scene {
     this.solids = this.physics.add.staticGroup();
 
     this.buildGround();
+    this.buildOceanAndIslands();
     const buildingSpots: Array<{ id: string; x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }> = [
       { id: "north-wood", x: 12, y: 8, type: SMALL_BUILDING_WOOD, variant: "wood" },
       { id: "north-red", x: 28, y: 8, type: SMALL_BUILDING_RED, variant: "red" },
@@ -224,8 +356,17 @@ export class MainScene extends Phaser.Scene {
       { id: "south-wood", x: 44, y: 42, type: SMALL_BUILDING_WOOD, variant: "wood" },
       { id: "southeast-stone", x: 60, y: 42, type: SMALL_BUILDING_STONE, variant: "stone" },
     ];
+    const islandBuildingSpots: Array<{ id: string; x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }> = [
+      { id: "island-wood", x: 102, y: 87, type: SMALL_BUILDING_WOOD, variant: "wood" },
+      { id: "island-red", x: 132, y: 70, type: SMALL_BUILDING_RED, variant: "red" },
+      { id: "island-stone", x: 160, y: 92, type: SMALL_BUILDING_STONE, variant: "stone" },
+      { id: "south-island-wood", x: 145, y: 117, type: SMALL_BUILDING_WOOD, variant: "wood" },
+    ];
+    const allBuildingSpots = [...buildingSpots, ...islandBuildingSpots];
     const pondSpot = { x: 4, y: 35, width: 8, height: 5 };
     const craftingTableSpot = { x: 14, y: 37 };
+    const marketSpot = { x: 32, y: 19 };
+    const villagePaths = this.getVillagePaths(buildingSpots);
     const pondExclusion = {
       x: pondSpot.x - 1,
       y: pondSpot.y - 1,
@@ -238,12 +379,27 @@ export class MainScene extends Phaser.Scene {
       width: 4,
       height: 4,
     };
-    this.buildTrees(buildingSpots, [pondExclusion, craftingTableExclusion]);
+    const marketExclusion = { x: marketSpot.x - 1, y: marketSpot.y - 1, width: 7, height: 5 };
+    this.buildVillagePaths(villagePaths);
+    this.buildTrees(allBuildingSpots, [
+      pondExclusion,
+      craftingTableExclusion,
+      marketExclusion,
+      { x: 12, y: 32, width: 4, height: 5 },
+      { x: 74, y: 53, width: 5, height: 5 },
+      ...villagePaths,
+    ]);
+    this.buildRocks();
     buildingSpots.forEach((spot, buildingId) => {
       this.buildBuilding(spot.id, spot.x, spot.y, spot.type, spot.variant, buildingId);
     });
+    islandBuildingSpots.forEach((spot, index) => {
+      this.buildBuilding(spot.id, spot.x, spot.y, spot.type, spot.variant, buildingSpots.length + index);
+    });
     this.buildPond(pondSpot);
+    this.nextFishBubblesAt = this.time.now + Phaser.Math.Between(2500, 4500);
     this.buildCraftingTable(craftingTableSpot.x, craftingTableSpot.y);
+    this.buildMarket(marketSpot.x, marketSpot.y);
 
     this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
@@ -256,29 +412,72 @@ export class MainScene extends Phaser.Scene {
       this.registry.set("inventory", inventory);
       this.registry.set("starterToolsGranted", true);
     }
+    if (this.registry.get("starterSwordGranted") !== true) {
+      const inventory = addInventoryItem(readInventory(this.registry.get("inventory")), "sword");
+      this.registry.set("inventory", inventory);
+      this.registry.set("starterSwordGranted", true);
+    }
+    if (this.registry.get("starterShieldGranted") !== true) {
+      let inventory = readInventory(this.registry.get("inventory"));
+      if (inventory.shield === 0) inventory = addInventoryItem(inventory, "shield");
+      this.registry.set("inventory", inventory);
+      this.registry.set("starterShieldGranted", true);
+    }
+    if (this.registry.get("equipmentInventoryMigrated") !== true) {
+      let inventory = readInventory(this.registry.get("inventory"));
+      const selectedItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
+      if (isHandEquipment(selectedItem) && inventory[selectedItem] > 0) {
+        inventory = removeInventoryItem(inventory, selectedItem);
+      }
+      if (this.registry.get("armorEquipped") === true && inventory.armor > 0) {
+        inventory = removeInventoryItem(inventory, "armor");
+      }
+      this.registry.set("inventory", inventory);
+      this.registry.set("equipmentInventoryMigrated", true);
+    }
+    updateInventoryBar(this.selectedItemIndex);
     this.player = new Player(this, spawnX, spawnY, {
       speed: PLAYER_SPEED,
       maxHp: getMaxHp(),
       hp: this.spawnHp,
     });
+    this.player.setHeldItem(INVENTORY_ITEMS[this.selectedItemIndex].id);
+    setInventorySelectHandler((index) => this.selectInventoryItem(index));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => setInventorySelectHandler(null));
+    const inventory = readInventory(this.registry.get("inventory"));
+    const armorEquipped = this.registry.get("armorEquipped") === true;
+    this.player.setWearingArmor(armorEquipped);
+    this.registry.set("armorEquipped", armorEquipped);
+    const selectedItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
+    const shieldRaised = this.registry.get("shieldRaised") === true &&
+      (inventory.shield > 0 || selectedItem === "shield");
+    this.player.setShieldRaised(shieldRaised);
+    this.registry.set("shieldRaised", shieldRaised);
     this.physics.add.collider(this.player.sprite, this.solids);
+    for (const rock of this.rocks) this.physics.add.collider(this.player.sprite, rock.sprite);
     this.wireDoorOverlaps();
 
     this.greenOutfit = this.add.graphics();
-    this.greenOutfit.fillStyle(0x58c96b);
-    this.greenOutfit.fillRect(-5, 2, 10, 8);
+    this.greenOutfit.fillStyle(0x58c96b).fillRect(-5, -1, 10, 6);
+    this.greenOutfit.fillStyle(0xf0d49a).fillRect(-2, -1, 4, 2);
+    this.greenOutfit.fillStyle(0xd3a35b).fillRect(-4, 5, 8, 2);
+    this.greenOutfit.fillStyle(0x50331f).fillRect(-4, 7, 3, 2);
+    this.greenOutfit.fillRect(1, 7, 3, 2);
     this.greenOutfit.setDepth(this.player.y - 1);
 
     this.brownHair = this.add.graphics();
-    this.brownHair.fillStyle(0x8a4f35);
-    this.brownHair.fillRect(-2, -10, 4, 1);
-    this.brownHair.fillRect(-1, -11, 2, 1);
+    this.brownHair.fillStyle(0x704126);
+    this.brownHair.fillRect(-3, -10, 6, 2);
+    this.brownHair.fillRect(-4, -8, 2, 2);
+    this.brownHair.fillRect(2, -8, 2, 2);
+    this.brownHair.fillStyle(0xa66b3c).fillRect(-2, -11, 4, 2);
+    this.brownHair.fillStyle(0xc28b52).fillRect(-1, -11, 2, 1);
     this.brownHair.setDepth(this.player.y + 1);
     this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncPlayerAppearance, this);
 
     this.spawnNpc(TILE * 6, TILE * 20, TD.wizard);
     this.spawnNpc(TILE * 20, TILE * 20, TD.elder);
-    this.spawnNpc(TILE * 36, TILE * 20, TD.girl);
+    this.spawnNpc(TILE * 35, TILE * 23, TD.girl, "Market Keeper");
     this.spawnNpc(TILE * 52, TILE * 20, TD.villagerA);
     this.spawnNpc(TILE * 68, TILE * 20, TD.villagerB);
     this.spawnNpc(TILE * 30, TILE * 36, TD.girl);
@@ -288,6 +487,12 @@ export class MainScene extends Phaser.Scene {
     this.spawnNpc(TILE * 68, TILE * 36, TD.villagerB);
     this.spawnNpc(TILE * 6, TILE * 55, TD.girl);
     this.spawnNpc(TILE * 36, TILE * 55, TD.villagerA);
+    this.spawnNpc(TILE * 14, TILE * 34, TD.villagerB, undefined, "fishing");
+    this.spawnNpc(TILE * 76, TILE * 55, TD.villagerA, "Meadow Guide", "chopping", "meadowWood");
+    this.spawnNpc(TILE * 106, TILE * 95, TD.girl, "Island Gardener");
+    this.spawnNpc(TILE * 136, TILE * 79, TD.villagerA, "Tidewatch Fisher", "wander", "islandFish");
+    this.spawnNpc(TILE * 165, TILE * 101, TD.villagerB, "Bridge Warden");
+    this.spawnNpc(TILE * 149, TILE * 126, TD.elder, "Lighthouse Keeper", "wander", "lighthouseWood");
 
     this.spawnEnemies();
     for (const townsperson of this.townspeople) {
@@ -296,9 +501,16 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.talkKey = this.input.keyboard!.addKey("E");
+    this.shopSellKey = this.input.keyboard!.addKey("F");
     this.retryKey = this.input.keyboard!.addKey("R");
-    this.inventoryKey = this.input.keyboard!.addKey("I");
-    this.mapKey = this.input.keyboard!.addKey("M");
+    this.inventoryKey = this.input.keyboard!.addKey("P");
+    this.shieldKey = this.input.keyboard!.addKey("C");
+    this.inventoryLeftKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT);
+    this.inventoryRightKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT);
+    this.inventoryCloseKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    this.selectItemKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"].map((key) =>
+      this.input.keyboard!.addKey(key),
+    );
     this.promptText = this.add
       .text(400, 540, "", {
         fontFamily: "monospace",
@@ -333,29 +545,74 @@ export class MainScene extends Phaser.Scene {
     cam.fadeIn(250);
 
     this.addAtmosphere();
+    this.uiCamera = this.cameras.add();
+    this.uiCamera.setScroll(0, 0);
+    this.uiCamera.ignore(
+      this.children.list.filter((child) => child !== this.promptText && child !== this.dialogueText),
+    );
+    this.cameras.main.ignore([this.promptText, this.dialogueText]);
     this.buildHud();
-    this.buildMiniMap(buildingSpots, pondSpot, craftingTableSpot);
+    setInventoryModalHandlers(
+      () => this.saveCurrentGame(),
+      () => this.closeInventory(),
+    );
+    this.buildMiniMap(allBuildingSpots, pondSpot, craftingTableSpot, marketSpot, villagePaths);
   }
 
   update(_time: number, delta: number) {
+    if (this.updateInventoryScreen()) return;
+
     const { attacking } = this.player.update(delta);
+    for (let index = 0; index < this.selectItemKeys.length; index++) {
+      if (Phaser.Input.Keyboard.JustDown(this.selectItemKeys[index])) {
+        this.selectInventoryItem(index);
+      }
+    }
+
+    if (Phaser.Input.Keyboard.JustDown(this.shieldKey)) {
+      const hasShield =
+        readInventory(this.registry.get("inventory")).shield > 0 ||
+        INVENTORY_ITEMS[this.selectedItemIndex].id === "shield";
+      if (this.player.isShieldRaised) {
+        this.player.setShieldRaised(false);
+        this.registry.set("shieldRaised", false);
+      } else if (hasShield) {
+        this.player.setShieldRaised(true);
+        this.registry.set("shieldRaised", true);
+      }
+    }
 
     for (const enemy of this.enemies) {
       enemy.update(delta, this.player.x, this.player.y);
       if (!enemy.dead && !this.player.isInvulnerable) {
         const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, enemy.sprite.x, enemy.sprite.y);
         if (dist < 14) {
-          this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y);
+          if (this.player.isShieldRaised) {
+            if (this.player.blockDamage(enemy.sprite.x, enemy.sprite.y)) {
+              this.setInteractionMessage("You blocked the hit with your shield!");
+            }
+          } else {
+            this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y);
+          }
         }
       }
     }
     this.enemies = this.enemies.filter((e) => !e.dead || e.sprite.active);
 
     if (attacking && !this.player.isDead) {
-      this.performSwordSwing();
+      const selectedItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
+      if (selectedItem === "sword") this.performSwordSwing();
+      else if (selectedItem === "axe") this.chopNearbyTree();
+      else if (selectedItem === "rock") this.throwRock();
     }
 
-    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
+    updateHud({
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      kills: this.kills,
+      coins: getCoins(this.registry.get("coins")),
+    });
+    updateInventoryBar(this.selectedItemIndex);
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
       x: 6,
       y: 30,
@@ -364,7 +621,9 @@ export class MainScene extends Phaser.Scene {
     });
     setHudLine(
       "hint",
-      this.player.isDead ? "You died... Press R to retry" : "WASD/Arrows move · SPACE attack",
+      this.player.isDead
+        ? "You died... Press R to retry"
+        : "WASD/arrows/click move · 1-0/- select · SPACE use · C shield · P inventory",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
 
@@ -374,23 +633,58 @@ export class MainScene extends Phaser.Scene {
         return;
       }
     }
-    if (Phaser.Input.Keyboard.JustDown(this.inventoryKey)) {
-      this.inventoryPanel.setVisible(!this.inventoryPanel.visible);
-    }
-    if (Phaser.Input.Keyboard.JustDown(this.mapKey)) {
-      const visible = !this.mapPanel.visible;
-      this.mapPanel.setVisible(visible);
-      this.mapLabel.setVisible(visible);
-      this.mapMarker.setVisible(visible);
-    }
-    if (this.inventoryPanel.visible) {
-      this.inventoryPanel.setText(formatInventory(readInventory(this.registry.get("inventory"))));
-    }
     if (this.mapMarker.visible) this.updateMiniMapMarker();
+    this.updateFishBubbles();
     this.updateTownspeople();
     this.updateConversation();
     this.updateHeartPickups();
+    this.updateCoinPickups();
+    this.updateWoodPickups();
     this.syncPlayerAppearance();
+  }
+
+  private selectInventoryItem(index: number) {
+    if (index === this.selectedItemIndex) return;
+    const currentItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
+    const nextItem = INVENTORY_ITEMS[index].id;
+    let inventory = readInventory(this.registry.get("inventory"));
+    if (nextItem === "armor" && this.registry.get("armorEquipped") !== true && inventory.armor === 0) {
+      this.showEquipmentMessage("You don't have armor to equip.");
+      return;
+    }
+    const updatedInventory = swapEquippedItem(inventory, currentItem, nextItem);
+    if (!updatedInventory) {
+      this.showEquipmentMessage(`You don't have a ${INVENTORY_ITEMS[index].label} to equip.`);
+      return;
+    }
+    inventory = updatedInventory;
+    if (nextItem === "armor" && this.registry.get("armorEquipped") !== true) {
+      inventory = removeInventoryItem(inventory, "armor");
+      this.player.setWearingArmor(true);
+      this.registry.set("armorEquipped", true);
+    }
+    if (currentItem === "shield" && nextItem !== "shield") {
+      this.player.setShieldRaised(false);
+      this.registry.set("shieldRaised", false);
+    }
+    this.registry.set("inventory", inventory);
+    this.selectedItemIndex = index;
+    this.registry.set("selectedItemIndex", index);
+    this.player.setHeldItem(INVENTORY_ITEMS[index].id);
+  }
+
+  private showEquipmentMessage(message: string) {
+    setHudLine("equipMessage", message, {
+      x: 400,
+      y: 510,
+      originX: 0.5,
+      originY: 0.5,
+      fontSize: 11,
+      color: "#fff2b3",
+      background: "#1d2924",
+      padding: 5,
+    });
+    this.time.delayedCall(1800, () => setHudLineVisible("equipMessage", false));
   }
 
   private syncPlayerAppearance() {
@@ -432,16 +726,15 @@ export class MainScene extends Phaser.Scene {
           if (Math.random() < HEART_DROP_CHANCE) {
             this.spawnHeartPickup(enemy.sprite.x, enemy.sprite.y);
           }
+          this.spawnCoinPickup(enemy.sprite.x, enemy.sprite.y, Phaser.Math.Between(2, 6));
         }
       }
     }
 
-    this.chopNearbyTree();
   }
 
   private chopNearbyTree() {
-    const inventory = readInventory(this.registry.get("inventory"));
-    if (inventory.axe === 0) return;
+    if (INVENTORY_ITEMS[this.selectedItemIndex].id !== "axe") return;
 
     const tree = this.trees
       .map((candidate) => {
@@ -472,10 +765,10 @@ export class MainScene extends Phaser.Scene {
     stump.setDepth(tree.y);
     this.trees = this.trees.filter((candidate) => candidate !== tree);
 
-    let updated = readInventory(this.registry.get("inventory"));
-    for (let wood = 0; wood < 3; wood++) updated = addInventoryItem(updated, "wood");
-    this.registry.set("inventory", updated);
-    this.setInteractionMessage("Tree chopped! You got 3 wood.");
+    for (let wood = 0; wood < 3; wood++) {
+      this.spawnWoodPickup(tree.x + (wood - 1) * 8, tree.y - 5 + (wood % 2) * 4);
+    }
+    this.setInteractionMessage("Tree chopped! Pick up the 3 wood nearby.");
   }
 
   private spawnHeartPickup(x: number, y: number) {
@@ -490,6 +783,72 @@ export class MainScene extends Phaser.Scene {
       ease: "Sine.easeInOut",
     });
     this.hearts.push(pickup);
+  }
+
+  private spawnCoinPickup(x: number, y: number, amount: number) {
+    const sprite = this.add.graphics();
+    sprite.fillStyle(0xd6a832).fillCircle(0, 0, 5);
+    sprite.lineStyle(1, 0xffe184).strokeCircle(0, 0, 5);
+    sprite.fillStyle(0xffe184).fillRect(-1, -3, 2, 6);
+    sprite.setPosition(x, y).setDepth(y + 1);
+    const label = this.add
+      .text(x, y - 10, String(amount), {
+        fontFamily: "monospace",
+        fontSize: "7px",
+        color: "#ffe08a",
+        stroke: "#202018",
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(y + 2);
+    this.coinPickups.push({ sprite, label, amount });
+  }
+
+  private updateCoinPickups() {
+    this.coinPickups = this.coinPickups.filter((pickup) => {
+      if (Phaser.Math.Distance.Between(this.player.x, this.player.y, pickup.sprite.x, pickup.sprite.y) >= 14) {
+        return true;
+      }
+
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), pickup.amount));
+      pickup.sprite.destroy();
+      pickup.label.destroy();
+      setHudLine("moneyPickup", `+${pickup.amount} coins`, {
+        x: 400,
+        y: 510,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 12,
+        color: "#ffe08a",
+        background: "#1d2924",
+        padding: 5,
+      });
+      this.time.delayedCall(1400, () => setHudLineVisible("moneyPickup", false));
+      return false;
+    });
+  }
+
+  private spawnWoodPickup(x: number, y: number) {
+    const sprite = this.add.graphics();
+    sprite.fillStyle(0x885230).fillRect(-5, -2, 10, 4);
+    sprite.fillStyle(0xc28b52).fillCircle(5, 0, 2);
+    sprite.lineStyle(1, 0x704126).strokeCircle(5, 0, 1);
+    sprite.setPosition(x, y).setDepth(y + 1);
+    this.woodPickups.push(sprite);
+  }
+
+  private updateWoodPickups() {
+    this.woodPickups = this.woodPickups.filter((pickup) => {
+      if (Phaser.Math.Distance.Between(this.player.x, this.player.y, pickup.x, pickup.y) >= 12) {
+        return true;
+      }
+
+      const inventory = readInventory(this.registry.get("inventory"));
+      this.registry.set("inventory", addInventoryItem(inventory, "wood"));
+      pickup.destroy();
+      this.setInteractionMessage("Picked up 1 wood.");
+      return false;
+    });
   }
 
   private updateHeartPickups() {
@@ -508,9 +867,16 @@ export class MainScene extends Phaser.Scene {
   private spawnEnemies() {
     const rng = new Phaser.Math.RandomDataGenerator(["enemy-seed"]);
     const kinds: EnemyKind[] = ["slime", "crab", "mushroom"];
-    for (let i = 0; i < 10; i++) {
-      const x = rng.between(4, WORLD_COLS - 4) * TILE;
-      const y = rng.between(4, WORLD_ROWS - 4) * TILE;
+    for (let i = 0; i < 24; i++) {
+      let tileX = 0;
+      let tileY = 0;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        tileX = rng.between(4, WORLD_COLS - 4);
+        tileY = rng.between(4, WORLD_ROWS - 4);
+        if (!isWaterTile(tileX, tileY) && !isBridgeTile(tileX, tileY)) break;
+      }
+      const x = tileX * TILE;
+      const y = tileY * TILE;
       const kind = Phaser.Utils.Array.GetRandom(kinds);
       const enemy = new Enemy(this, x, y, kind);
       this.physics.add.collider(enemy.sprite, this.solids);
@@ -539,15 +905,138 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private buildOceanAndIslands() {
+    const water = this.add.graphics().setDepth(0.2);
+    const oceanX = OCEAN.x * TILE;
+    const oceanY = OCEAN.y * TILE;
+    const oceanWidth = OCEAN.width * TILE;
+    const oceanHeight = OCEAN.height * TILE;
+    water.fillStyle(0x16465b).fillRect(oceanX, oceanY, oceanWidth, oceanHeight);
+    water.fillStyle(0x22647a, 0.75);
+    for (let row = 1; row < OCEAN.height; row += 5) {
+      water.fillRect(oceanX + TILE, oceanY + row * TILE, oceanWidth - TILE * 2, 2);
+    }
+
+    const land = this.add.graphics().setDepth(1);
+    for (const island of ISLANDS) {
+      const centerX = (island.x + 0.5) * TILE;
+      const centerY = (island.y + 0.5) * TILE;
+      land.fillStyle(0x755339).fillEllipse(
+        centerX,
+        centerY + 2,
+        (island.radiusX * 2 + 3) * TILE,
+        (island.radiusY * 2 + 3) * TILE,
+      );
+      land.fillStyle(0xc5a66c).fillEllipse(
+        centerX,
+        centerY,
+        (island.radiusX * 2 + 1) * TILE,
+        (island.radiusY * 2 + 1) * TILE,
+      );
+      land.fillStyle(0x47724b).fillEllipse(
+        centerX,
+        centerY - 1,
+        (island.radiusX * 2 - 3) * TILE,
+        (island.radiusY * 2 - 3) * TILE,
+      );
+    }
+
+    for (const bridge of BRIDGES) {
+      const fromX = (bridge.fromX + 0.5) * TILE;
+      const fromY = (bridge.fromY + 0.5) * TILE;
+      const toX = (bridge.toX + 0.5) * TILE;
+      const toY = (bridge.toY + 0.5) * TILE;
+      const dx = toX - fromX;
+      const dy = toY - fromY;
+      const length = Math.hypot(dx, dy);
+      const normalX = (-dy / length) * TILE * 1.4;
+      const normalY = (dx / length) * TILE * 1.4;
+      const bridgeGraphics = this.add.graphics().setDepth(Math.min(fromY, toY) - TILE);
+      bridgeGraphics.lineStyle(TILE * 3, 0x50331f, 1).lineBetween(fromX, fromY, toX, toY);
+      bridgeGraphics.lineStyle(TILE * 2.45, 0x98633b, 1).lineBetween(fromX, fromY, toX, toY);
+      bridgeGraphics.lineStyle(2, 0xd8ad68, 0.9);
+      for (let progress = 0.08; progress < 1; progress += 0.12) {
+        const x = Phaser.Math.Linear(fromX, toX, progress);
+        const y = Phaser.Math.Linear(fromY, toY, progress);
+        bridgeGraphics.lineBetween(x - normalX, y - normalY, x + normalX, y + normalY);
+      }
+    }
+
+    for (let tileY = OCEAN.y; tileY < OCEAN.y + OCEAN.height; tileY++) {
+      let runStart = -1;
+      for (let tileX = OCEAN.x; tileX <= OCEAN.x + OCEAN.width; tileX++) {
+        const isWater = tileX < OCEAN.x + OCEAN.width && isWaterTile(tileX, tileY);
+        if (isWater && runStart < 0) runStart = tileX;
+        if ((!isWater || tileX === OCEAN.x + OCEAN.width) && runStart >= 0) {
+          const width = (tileX - runStart) * TILE;
+          this.addSolid(runStart * TILE + width / 2, (tileY + 0.5) * TILE, width, TILE);
+          runStart = -1;
+        }
+      }
+    }
+  }
+
+  private getVillagePaths(
+    buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }>,
+  ): VillagePath[] {
+    const paths: VillagePath[] = [
+      { x: 5, y: 16, width: 70, height: 2 },
+      { x: 5, y: 32, width: 70, height: 2 },
+      { x: 5, y: 48, width: 70, height: 2 },
+      { x: 73, y: 49, width: 6, height: 8 },
+      { x: 39, y: 16, width: 2, height: 34 },
+      { x: 34, y: 22, width: 3, height: 11 },
+    ];
+
+    for (const spot of buildingSpots) {
+      const doorY = spot.y + spot.type.length - 1;
+      const nextRoadY = [16, 32, 48].find((roadY) => roadY >= doorY) ?? 48;
+      paths.push({
+        x: spot.x + 3,
+        y: doorY,
+        width: 3,
+        height: nextRoadY - doorY + 2,
+      });
+    }
+
+    return paths;
+  }
+
+  private buildVillagePaths(paths: VillagePath[]) {
+    const tiles = new Set<string>();
+    for (const path of paths) {
+      for (let y = path.y; y < path.y + path.height; y++) {
+        for (let x = path.x; x < path.x + path.width; x++) {
+          tiles.add(`${x},${y}`);
+        }
+      }
+    }
+
+    const colors = [0x765034, 0x805a3b, 0x896142, 0x704a30];
+    const rng = new Phaser.Math.RandomDataGenerator(["village-path-seed"]);
+    const ground = this.add.graphics().setDepth(1);
+    for (const tile of tiles) {
+      const [x, y] = tile.split(",").map(Number);
+      ground.fillStyle(colors[rng.between(0, colors.length - 1)], 1);
+      ground.fillRect(x * TILE, y * TILE, TILE, TILE);
+      if (rng.frac() < 0.55) {
+        ground.fillStyle(0x9a704a, 0.7);
+        ground.fillRect(x * TILE + rng.between(3, 11), y * TILE + rng.between(4, 12), 2, 2);
+      }
+    }
+  }
+
   private buildTrees(
     buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }>,
     extraExclusions: Array<{ x: number; y: number; width: number; height: number }> = [],
   ) {
     const rng = new Phaser.Math.RandomDataGenerator(["tree-seed"]);
     const types = [TT.treeGreen, TT.treeGreen, TT.treeAutumn, TT.bush];
-    for (let i = 0; i < 90; i++) {
+    const treeCount = Math.floor(WORLD_COLS * WORLD_ROWS * 0.01875);
+    for (let i = 0; i < treeCount; i++) {
       const tileX = rng.between(1, WORLD_COLS - 2);
       const tileY = rng.between(1, WORLD_ROWS - 2);
+      if (isWaterTile(tileX, tileY) || isBridgeTile(tileX, tileY)) continue;
       const overlapsBuilding = buildingSpots.some(
         (spot) =>
           tileX >= spot.x - 1 &&
@@ -571,6 +1060,35 @@ export class MainScene extends Phaser.Scene {
       tree.setDepth(y);
       const solid = this.addSolid(x, y - TILE * 0.35, TILE, TILE);
       this.trees.push({ image: tree, solid, x, y, hits: 0 });
+    }
+  }
+
+  private buildRocks() {
+    const placements = [
+      { x: 7, y: 58 },
+      { x: 72, y: 60 },
+      { x: 76, y: 68 },
+      { x: 101, y: 94 },
+      { x: 136, y: 82 },
+      { x: 171, y: 100 },
+      { x: 149, y: 131 },
+      { x: 154, y: 125 },
+    ];
+
+    for (const { x, y } of placements) {
+      if (isWaterTile(x, y) || isBridgeTile(x, y)) continue;
+      const worldX = (x + 0.5) * TILE;
+      const worldY = (y + 0.5) * TILE;
+      if (this.trees.some((tree) => Phaser.Math.Distance.Between(worldX, worldY, tree.x, tree.y) < TILE * 1.5)) {
+        continue;
+      }
+
+      const sprite = this.add
+        .ellipse(worldX, worldY, 11, 9, 0x727978)
+        .setStrokeStyle(1, 0x41494b)
+        .setDepth(worldY);
+      this.physics.add.existing(sprite, true);
+      this.rocks.push({ sprite, thrown: false });
     }
   }
 
@@ -688,6 +1206,52 @@ export class MainScene extends Phaser.Scene {
     for (let index = 0; index < bonfires; index++) this.drawBonfire(index);
   }
 
+  private buildMarket(tileX: number, tileY: number) {
+    const x = tileX * TILE;
+    const y = tileY * TILE;
+    const stall = this.add.graphics();
+
+    stall.fillStyle(0x51341f, 1).fillRect(x + 21, y - 8, 38, 11);
+    stall.lineStyle(1, 0xd7b779, 1).strokeRect(x + 21, y - 8, 38, 11);
+    stall.fillStyle(0x51341f, 1).fillRect(x + 5, y + 20, 70, 23);
+    stall.fillStyle(0x684329, 1).fillRect(x + 9, y + 22, 62, 18);
+
+    for (let stripe = 0; stripe < 5; stripe++) {
+      stall.fillStyle(stripe % 2 === 0 ? 0xb64c3c : 0xf0d49a, 1);
+      stall.fillRect(x + 4 + stripe * 15, y + 1, 15, 19);
+    }
+
+    stall.fillStyle(0x5a3925, 1);
+    stall.fillRect(x + 2, y + 18, 76, 4);
+    stall.fillRect(x + 8, y + 18, 4, 25);
+    stall.fillRect(x + 68, y + 18, 4, 25);
+    stall.fillStyle(0xb17a45, 1).fillRect(x + 8, y + 27, 64, 5);
+    stall.fillStyle(0x75492d, 1).fillRect(x + 9, y + 32, 62, 10);
+
+    const produce = [
+      { x: 18, color: 0xc94435 },
+      { x: 28, color: 0xe7bd4c },
+      { x: 40, color: 0x72954c },
+      { x: 52, color: 0xc94435 },
+      { x: 62, color: 0xe7bd4c },
+    ];
+    for (const item of produce) {
+      stall.fillStyle(0x49301f, 1).fillRect(x + item.x - 4, y + 23, 8, 5);
+      stall.fillStyle(item.color, 1).fillCircle(x + item.x, y + 22, 3);
+    }
+
+    stall.setDepth(y + 43);
+    this.add
+      .text(x + TILE * 2.5, y - 7, "MARKET", {
+        fontFamily: "monospace",
+        fontSize: "7px",
+        color: "#fff2b3",
+      })
+      .setOrigin(0.5, 0)
+      .setDepth(y + 44);
+    this.addSolid(x + TILE * 2.5, y + 37, 62, 12);
+  }
+
   private drawBonfire(index: number) {
     const x = this.craftingTableX + TILE * 2 + index * 24;
     const y = this.craftingTableY + TILE;
@@ -716,19 +1280,64 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private spawnNpc(x: number, y: number, frame: number) {
+  private spawnNpc(
+    x: number,
+    y: number,
+    frame: number,
+    name?: string,
+    activity: "wander" | "fishing" | "chopping" = "wander",
+    questId?: SideQuestId,
+  ) {
     const npc = this.physics.add.sprite(x, y, "tiny-dungeon", frame);
     npc.setCollideWorldBounds(true);
     npc.setSize(8, 8);
     npc.setOffset(4, 6);
     npc.setDepth(y);
+    const role = name === "Market Keeper" ? "shopkeeper" : activity;
+    let activityGraphics: Phaser.GameObjects.Graphics | undefined;
+    let propGraphics: Phaser.GameObjects.Graphics | undefined;
+
+    if (role === "fishing") {
+      activityGraphics = this.add.graphics().setPosition(x + 5, y + 1).setDepth(y + 2);
+      activityGraphics.lineStyle(2, 0x80502e).lineBetween(0, 0, 11, -9);
+      activityGraphics.lineStyle(1, 0xd9d3be).lineBetween(11, -9, 14, 8);
+      propGraphics = this.add.graphics().setPosition(x + 18, y + 11).setDepth(y + 1);
+      propGraphics.lineStyle(1, 0x8bc4c0, 0.9).strokeEllipse(0, 0, 10, 4);
+    } else if (role === "chopping") {
+      propGraphics = this.add.graphics().setPosition(x + 12, y + 8).setDepth(y + 2);
+      propGraphics.fillStyle(0x75492d).fillRect(-7, -3, 14, 6);
+      propGraphics.fillStyle(0xc28b52).fillCircle(-6, 0, 3);
+      activityGraphics = this.add.graphics().setPosition(x + 7, y - 2).setDepth(y + 3);
+      activityGraphics.lineStyle(3, 0x80502e).lineBetween(0, -6, 3, 7);
+      activityGraphics.fillStyle(0xc8d4d8).fillTriangle(-3, -7, 5, -8, 2, -2);
+    }
+
     this.townspeople.push({
       sprite: npc,
       homeX: x,
       homeY: y,
-      nextMove: this.time.now + Phaser.Math.Between(500, 2500),
-      name: frame === TD.elder ? "Elder Moss" : frame === TD.wizard ? "Green Seer" : frame === TD.girl ? "Mira" : "Rowan",
-      dialogue: this.getNpcDialogue(frame),
+      nextMove: role === "wander" ? this.time.now + Phaser.Math.Between(500, 2500) : Number.POSITIVE_INFINITY,
+      name:
+        name ??
+        (frame === TD.elder
+          ? "Elder Moss"
+          : frame === TD.wizard
+            ? "Green Seer"
+            : frame === TD.girl
+              ? "Mira"
+              : "Rowan"),
+      dialogue:
+        name === "Market Keeper"
+          ? ["Welcome to the Greenmeadow market!", "Press E to buy food or F to sell a fish."]
+          : role === "fishing"
+            ? ["The fish are biting today!", "I only fish for fun — these fish are yours to catch."]
+            : role === "chopping"
+              ? ["I am practicing on this log.", "Don't worry, I never chop the village trees."]
+              : this.getNpcDialogue(frame),
+      activity: role,
+      questId,
+      activityGraphics,
+      propGraphics,
     });
   }
 
@@ -742,7 +1351,7 @@ export class MainScene extends Phaser.Scene {
     if (frame === TD.girl) {
       return ["Hello! I am gathering flowers for the village.", "You can come inside the houses through their doors."];
     }
-    return ["Welcome to Greenmeadow.", "The market is quiet, but the village is friendly."];
+    return ["Welcome to Greenmeadow.", "The market stalls are open; stop by for a visit."];
   }
 
   private getElderMossLine(): string {
@@ -769,11 +1378,80 @@ export class MainScene extends Phaser.Scene {
     return `You've cleared ${this.kills} of ${QUEST_KILL_TARGET} so far. Keep at it!`;
   }
 
+  private getSideQuestLine(questId: SideQuestId): string {
+    const quest = getSideQuest(questId);
+    const details: Record<
+      SideQuestId,
+      {
+        item: "fish" | "wood";
+        needed: number;
+        reward: number;
+        completed: string;
+        given: string;
+        waiting: (count: number) => string;
+      }
+    > = {
+      islandFish: {
+        item: "fish",
+        needed: 2,
+        reward: 12,
+        completed: "Thank you for the fish! The island pantry is full again.",
+        given: "Could you bring me 2 fish for the island pantry? I'll pay you 12 coins.",
+        waiting: (count) => `The pantry still needs fish. You have ${count} of 2.`,
+      },
+      lighthouseWood: {
+        item: "wood",
+        needed: 4,
+        reward: 10,
+        completed: "The lighthouse is shining bright again. Thanks for the timber!",
+        given: "The lighthouse needs repairs. Bring me 4 wood and I'll pay you 10 coins.",
+        waiting: (count) => `The lighthouse still needs timber. You have ${count} of 4 wood.`,
+      },
+      meadowWood: {
+        item: "wood",
+        needed: 3,
+        reward: 8,
+        completed: "The meadow trail is clear now. Thanks for bringing the wood!",
+        given: "Help me clear the meadow trail. Bring me 3 wood and I'll pay you 8 coins.",
+        waiting: (count) => `The trail still needs wood. You have ${count} of 3.`,
+      },
+    };
+    const questDetails = details[questId];
+    if (quest.completed) return questDetails.completed;
+
+    const inventory = readInventory(this.registry.get("inventory"));
+    const itemCount = inventory[questDetails.item];
+    if (!quest.given) {
+      markSideQuestGiven(questId);
+      return questDetails.given;
+    }
+
+    if (itemCount < questDetails.needed) return questDetails.waiting(itemCount);
+
+    this.registry.set("inventory", {
+      ...inventory,
+      [questDetails.item]: itemCount - questDetails.needed,
+    });
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), questDetails.reward));
+    markSideQuestCompleted(questId);
+    playQuestComplete();
+    return `Wonderful! Here are ${questDetails.reward} coins for your help.`;
+  }
+
   private updateTownspeople() {
     for (const townsperson of this.townspeople) {
       const npc = townsperson.sprite;
 
-      if (this.time.now >= townsperson.nextMove) {
+      if (townsperson.activity === "shopkeeper") {
+        npc.setVelocity(0, 0);
+      } else if (townsperson.activity === "fishing" || townsperson.activity === "chopping") {
+        npc.setVelocity(0, 0);
+        const phase = this.time.now / (townsperson.activity === "fishing" ? 600 : 240);
+        townsperson.activityGraphics?.setRotation(
+          townsperson.activity === "fishing" ? Math.sin(phase) * 0.08 : Math.max(0, Math.sin(phase)) * 0.7,
+        );
+        townsperson.propGraphics?.setAlpha(0.65 + Math.abs(Math.sin(phase)) * 0.35);
+      } else if (this.time.now >= townsperson.nextMove) {
         const distanceFromHome = Phaser.Math.Distance.Between(
           npc.x,
           npc.y,
@@ -783,15 +1461,15 @@ export class MainScene extends Phaser.Scene {
 
         if (distanceFromHome > TILE * 5) {
           const angle = Phaser.Math.Angle.Between(npc.x, npc.y, townsperson.homeX, townsperson.homeY);
-          npc.setVelocity(Math.cos(angle) * 18, Math.sin(angle) * 18);
+          npc.setVelocity(Math.cos(angle) * 26, Math.sin(angle) * 26);
         } else if (Phaser.Math.FloatBetween(0, 1) < 0.3) {
           npc.setVelocity(0, 0);
         } else {
           const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
-          npc.setVelocity(Math.cos(angle) * 18, Math.sin(angle) * 18);
+          npc.setVelocity(Math.cos(angle) * 26, Math.sin(angle) * 26);
         }
 
-        townsperson.nextMove = this.time.now + Phaser.Math.Between(1200, 3600);
+        townsperson.nextMove = this.time.now + Phaser.Math.Between(900, 2600);
       }
 
       if (npc.body!.velocity.x < 0) npc.setFlipX(true);
@@ -859,18 +1537,32 @@ export class MainScene extends Phaser.Scene {
       Phaser.Math.Distance.Between(this.player.x, this.player.y, nearestPondX, nearestPondY) < TILE * 2;
     if (nearPond) {
       const showingMessage = this.time.now < this.interactionMessageUntil;
-      const hasRod = readInventory(this.registry.get("inventory")).fishingRod > 0;
+      const rodSelected = INVENTORY_ITEMS[this.selectedItemIndex].id === "fishingRod";
+      const hasRod =
+        readInventory(this.registry.get("inventory")).fishingRod > 0 || rodSelected;
+      const fishBiting = this.fishSpot !== undefined;
       this.promptText
         .setText(
           showingMessage
             ? this.interactionMessage
-            : hasRod
-              ? "E  Fish at the pond"
-              : "You need a fishing rod to fish",
+            : !hasRod
+              ? "You need a fishing rod to fish"
+              : !rodSelected
+                ? "Select your fishing rod to fish"
+              : fishBiting
+                ? "Bubbles! Press E to catch a fish"
+                : "Wait for bubbles to fish",
         )
         .setVisible(true);
       this.dialogueText.setVisible(false);
-      if (!showingMessage && hasRod && !this.player.isDead && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
+      if (
+        !showingMessage &&
+        hasRod &&
+        rodSelected &&
+        fishBiting &&
+        !this.player.isDead &&
+        Phaser.Input.Keyboard.JustDown(this.talkKey)
+      ) {
         this.fishAtPond();
       }
       return;
@@ -879,10 +1571,30 @@ export class MainScene extends Phaser.Scene {
     const nearbyTree = this.trees.find(
       (tree) => Phaser.Math.Distance.Between(this.player.x, this.player.y, tree.x, tree.y) < TILE * 2,
     );
+    const nearbyRock = this.rocks.find(
+      (rock) =>
+        !rock.thrown &&
+        rock.sprite.active &&
+        Phaser.Math.Distance.Between(this.player.x, this.player.y, rock.sprite.x, rock.sprite.y) < TILE * 1.5,
+    );
+    if (nearbyRock) {
+      this.promptText.setText("E  Pick up rock").setVisible(true);
+      this.dialogueText.setVisible(false);
+      if (!this.player.isDead && Phaser.Input.Keyboard.JustDown(this.talkKey)) {
+        this.rocks = this.rocks.filter((rock) => rock !== nearbyRock);
+        nearbyRock.sprite.destroy();
+        const inventory = addInventoryItem(readInventory(this.registry.get("inventory")), "rock");
+        this.registry.set("inventory", inventory);
+        this.setInteractionMessage("Rock picked up! Select Rock with - and press SPACE to throw it.");
+      }
+      return;
+    }
+
     if (nearbyTree) {
-      const hasAxe = readInventory(this.registry.get("inventory")).axe > 0;
+      const axeSelected = INVENTORY_ITEMS[this.selectedItemIndex].id === "axe";
+      const hasAxe = readInventory(this.registry.get("inventory")).axe > 0 || axeSelected;
       this.promptText
-        .setText(hasAxe ? "SPACE / click  Chop tree" : "You need an axe to chop trees")
+        .setText(!hasAxe ? "You need an axe to chop trees" : axeSelected ? "SPACE / click  Chop tree" : "Select your axe to chop trees")
         .setVisible(true);
       this.dialogueText.setVisible(false);
       return;
@@ -893,6 +1605,7 @@ export class MainScene extends Phaser.Scene {
           sprite: Phaser.Physics.Arcade.Sprite;
           name: string;
           dialogue: string[];
+          questId?: SideQuestId;
         }
       | undefined;
 
@@ -916,6 +1629,24 @@ export class MainScene extends Phaser.Scene {
       return;
     }
 
+    if (nearby.name === "Market Keeper") {
+      const coins = getCoins(this.registry.get("coins"));
+      setHudLine("prompt", `E Buy Food (5 coins) · F Sell Fish (4 coins) · You have ${coins}`, {
+        x: 400,
+        y: 540,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 11,
+        color: "#fffbe3",
+        background: "#263b32",
+        padding: 6,
+      });
+      setHudLineVisible("dialogue", false);
+      if (Phaser.Input.Keyboard.JustDown(this.talkKey)) this.buyMarketFood();
+      if (Phaser.Input.Keyboard.JustDown(this.shopSellKey)) this.sellMarketFish();
+      return;
+    }
+
     setHudLine("prompt", `E  Talk to ${nearby.name}`, {
       x: 400,
       y: 540,
@@ -929,7 +1660,11 @@ export class MainScene extends Phaser.Scene {
 
     if (Phaser.Input.Keyboard.JustDown(this.talkKey)) {
       const line =
-        nearby.name === "Elder Moss" ? this.getElderMossLine() : Phaser.Utils.Array.GetRandom(nearby.dialogue);
+        nearby.questId
+          ? this.getSideQuestLine(nearby.questId)
+          : nearby.name === "Elder Moss"
+            ? this.getElderMossLine()
+            : Phaser.Utils.Array.GetRandom(nearby.dialogue);
       setHudLine("dialogue", `${nearby.name}: ${line}`, {
         x: 400,
         y: 570,
@@ -948,7 +1683,134 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private buyMarketFood() {
+    const coins = getCoins(this.registry.get("coins"));
+    if (coins < 5) {
+      this.showMarketMessage("You need 5 coins to buy food.");
+      return;
+    }
+    this.registry.set("coins", changeCoins(coins, -5));
+    const inventory = addInventoryItem(readInventory(this.registry.get("inventory")), "food");
+    this.registry.set("inventory", inventory);
+    this.showMarketMessage("You bought food for 5 coins.");
+  }
+
+  private sellMarketFish() {
+    const inventory = readInventory(this.registry.get("inventory"));
+    if (inventory.fish < 1) {
+      this.showMarketMessage("Bring me a fish and I'll pay 4 coins.");
+      return;
+    }
+    this.registry.set("inventory", removeInventoryItem(inventory, "fish"));
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), 4));
+    this.showMarketMessage("You sold a fish for 4 coins.");
+  }
+
+  private throwRock() {
+    const inventory = readInventory(this.registry.get("inventory"));
+    if (inventory.rock === 0) {
+      this.setInteractionMessage("Pick up a rock first.");
+      return;
+    }
+
+    const directions: Record<string, { x: number; y: number }> = {
+      up: { x: 0, y: -1 },
+      down: { x: 0, y: 1 },
+      left: { x: -1, y: 0 },
+      right: { x: 1, y: 0 },
+    };
+    const direction = directions[this.player.facing];
+    const x = this.player.x + direction.x * 12;
+    const y = this.player.y + direction.y * 12;
+    const sprite = this.add
+      .ellipse(x, y, 11, 9, 0x727978)
+      .setStrokeStyle(1, 0x41494b)
+      .setDepth(y + 1);
+    const rock: RockResource = { sprite, thrown: true };
+    this.rocks.push(rock);
+    this.physics.add.existing(sprite);
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    body.setAllowGravity(false);
+    body.setCollideWorldBounds(true);
+    body.setVelocity(direction.x * 190, direction.y * 190);
+    this.physics.add.collider(sprite, this.solids, () => {
+      body.setVelocity(0, 0);
+      rock.thrown = false;
+    });
+    this.time.delayedCall(700, () => {
+      if (!sprite.active) return;
+      body.setVelocity(0, 0);
+      rock.thrown = false;
+    });
+
+    this.registry.set("inventory", removeInventoryItem(inventory, "rock"));
+    this.setInteractionMessage("Rock thrown! You can pick it up again after it lands.");
+  }
+
+  private showMarketMessage(message: string) {
+    setHudLine("dialogue", `Market Keeper: ${message}`, {
+      x: 400,
+      y: 570,
+      originX: 0.5,
+      originY: 0.5,
+      fontSize: 12,
+      color: "#ffffff",
+      background: "#1d2924",
+      padding: 8,
+      maxWidth: 620,
+      align: "center",
+    });
+    this.time.delayedCall(2400, () => setHudLineVisible("dialogue", false));
+  }
+
+  private updateFishBubbles() {
+    if (this.fishSpot) {
+      if (this.time.now < this.fishBubblesUntil) return;
+      this.clearFishBubbles();
+      this.nextFishBubblesAt = this.time.now + Phaser.Math.Between(2500, 5000);
+      return;
+    }
+
+    if (this.time.now < Math.max(this.nextFishAt, this.nextFishBubblesAt)) return;
+
+    const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
+    const radius = Math.sqrt(Phaser.Math.FloatBetween(0, 1));
+    const fishSpot = {
+      x: this.pondX + Math.cos(angle) * this.pondWidth * 0.3 * radius,
+      y: this.pondY + Math.sin(angle) * this.pondHeight * 0.28 * radius,
+    };
+    this.fishSpot = fishSpot;
+
+    const offsets = [{ x: -5, y: 1 }, { x: 2, y: -3 }, { x: 7, y: 4 }];
+    this.fishBubbles = offsets.map((offset) => {
+      const bubble = this.add
+        .circle(fishSpot.x + offset.x, fishSpot.y + offset.y, 2, 0xb9f1f1, 0.85)
+        .setDepth(this.pondY + 1);
+      this.tweens.add({
+        targets: bubble,
+        y: bubble.y - 7,
+        alpha: 0.2,
+        duration: Phaser.Math.Between(450, 750),
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut",
+      });
+      return bubble;
+    });
+    this.fishBubblesUntil = this.time.now + 6000;
+  }
+
+  private clearFishBubbles() {
+    for (const bubble of this.fishBubbles) bubble.destroy();
+    this.fishBubbles = [];
+    this.fishSpot = undefined;
+  }
+
   private fishAtPond() {
+    if (!this.fishSpot) {
+      this.setInteractionMessage("Wait for bubbles; they mean fish are biting.");
+      return;
+    }
     if (this.time.now < this.nextFishAt) {
       this.setInteractionMessage("Wait a moment before fishing again.");
       return;
@@ -956,6 +1818,8 @@ export class MainScene extends Phaser.Scene {
     const inventory = addInventoryItem(readInventory(this.registry.get("inventory")), "fish");
     this.registry.set("inventory", inventory);
     this.nextFishAt = this.time.now + 1800;
+    this.clearFishBubbles();
+    this.nextFishBubblesAt = this.nextFishAt + Phaser.Math.Between(2000, 4500);
     this.setInteractionMessage("You caught a fish!");
   }
 
@@ -1014,6 +1878,8 @@ export class MainScene extends Phaser.Scene {
     buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint; variant: BuildingVariant }>,
     pondSpot: { x: number; y: number; width: number; height: number },
     craftingTableSpot: { x: number; y: number },
+    marketSpot: { x: number; y: number },
+    villagePaths: VillagePath[],
   ) {
     const panelX = 8;
     const panelY = 40;
@@ -1029,6 +1895,46 @@ export class MainScene extends Phaser.Scene {
     this.mapPanel.lineStyle(2, 0xd7c994, 1).strokeRect(panelX, panelY, panelWidth, panelHeight);
     this.mapPanel.fillStyle(0x47724b, 1).fillRect(mapX, mapY, mapWidth, mapHeight);
     this.mapPanel.lineStyle(1, 0x9cad70, 0.7).strokeRect(mapX, mapY, mapWidth, mapHeight);
+
+    this.mapPanel.fillStyle(0x16465b, 1).fillRect(
+      mapX + (OCEAN.x / WORLD_COLS) * mapWidth,
+      mapY + (OCEAN.y / WORLD_ROWS) * mapHeight,
+      (OCEAN.width / WORLD_COLS) * mapWidth,
+      (OCEAN.height / WORLD_ROWS) * mapHeight,
+    );
+    for (const island of ISLANDS) {
+      this.mapPanel.fillStyle(0xc5a66c, 1).fillEllipse(
+        mapX + (island.x / WORLD_COLS) * mapWidth,
+        mapY + (island.y / WORLD_ROWS) * mapHeight,
+        ((island.radiusX * 2) / WORLD_COLS) * mapWidth,
+        ((island.radiusY * 2) / WORLD_ROWS) * mapHeight,
+      );
+      this.mapPanel.fillStyle(0x47724b, 1).fillEllipse(
+        mapX + (island.x / WORLD_COLS) * mapWidth,
+        mapY + (island.y / WORLD_ROWS) * mapHeight,
+        ((island.radiusX * 1.5) / WORLD_COLS) * mapWidth,
+        ((island.radiusY * 1.5) / WORLD_ROWS) * mapHeight,
+      );
+    }
+    this.mapPanel.lineStyle(2, 0x98633b, 1);
+    for (const bridge of BRIDGES) {
+      this.mapPanel.lineBetween(
+        mapX + (bridge.fromX / WORLD_COLS) * mapWidth,
+        mapY + (bridge.fromY / WORLD_ROWS) * mapHeight,
+        mapX + (bridge.toX / WORLD_COLS) * mapWidth,
+        mapY + (bridge.toY / WORLD_ROWS) * mapHeight,
+      );
+    }
+
+    this.mapPanel.fillStyle(0x805a3b, 1);
+    for (const path of villagePaths) {
+      this.mapPanel.fillRect(
+        mapX + (path.x / WORLD_COLS) * mapWidth,
+        mapY + (path.y / WORLD_ROWS) * mapHeight,
+        (path.width / WORLD_COLS) * mapWidth,
+        (path.height / WORLD_ROWS) * mapHeight,
+      );
+    }
 
     const houseColors: Record<BuildingVariant, number> = {
       wood: 0xb77b4a,
@@ -1056,10 +1962,16 @@ export class MainScene extends Phaser.Scene {
       4,
       4,
     );
+    this.mapPanel.fillStyle(0xf0d49a, 1).fillRect(
+      mapX + (marketSpot.x / WORLD_COLS) * mapWidth,
+      mapY + (marketSpot.y / WORLD_ROWS) * mapHeight,
+      6,
+      4,
+    );
     this.mapPanel.setScrollFactor(0).setDepth(200010).setVisible(true);
 
     this.mapLabel = this.add
-      .text(panelX + 7, panelY + 4, "VILLAGE MAP  [M]", {
+      .text(panelX + 7, panelY + 4, "WORLD MAP", {
         fontFamily: "monospace",
         fontSize: "9px",
         color: "#fff2b3",
@@ -1070,6 +1982,7 @@ export class MainScene extends Phaser.Scene {
 
     this.mapMarker = this.add.graphics().setScrollFactor(0).setDepth(200012).setVisible(true);
     this.updateMiniMapMarker(mapX, mapY, mapWidth, mapHeight);
+    this.cameras.main.ignore([this.mapPanel, this.mapLabel, this.mapMarker]);
   }
 
   private updateMiniMapMarker(
@@ -1088,19 +2001,82 @@ export class MainScene extends Phaser.Scene {
   }
 
   private buildHud() {
-    this.inventoryPanel = this.add
-      .text(794, 34, formatInventory(readInventory(this.registry.get("inventory"))), {
-        fontFamily: "monospace",
-        fontSize: "9px",
-        color: "#fff2b3",
-        backgroundColor: "#1d2924",
-        padding: { x: 8, y: 6 },
-        lineSpacing: 4,
-      })
-      .setOrigin(1, 0)
-      .setScrollFactor(0)
-      .setDepth(200001)
-      .setVisible(false);
+    updateInventoryModal({
+      visible: false,
+      page: this.inventoryPage,
+      inventory: readInventory(this.registry.get("inventory")),
+      coins: getCoins(this.registry.get("coins")),
+      selectedIndex: this.selectedItemIndex,
+      armorEquipped: this.registry.get("armorEquipped") === true,
+      shieldRaised: this.player.isShieldRaised,
+      saveStatus: this.saveStatus,
+    });
+  }
+
+  private updateInventoryScreen(): boolean {
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryKey)) {
+      if (this.inventoryOpen) {
+        this.closeInventory();
+      } else {
+        this.inventoryOpen = true;
+        this.inventoryPage = "equipment";
+        this.player.sprite.setVelocity(0, 0);
+        this.player.clearAttackRequest();
+        this.physics.world.pause();
+      }
+    }
+
+    if (!this.inventoryOpen) return false;
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryCloseKey)) {
+      this.closeInventory();
+      return true;
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryLeftKey)) {
+      this.inventoryPage = "equipment";
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryRightKey)) {
+      this.inventoryPage = "save";
+    }
+
+    updateInventoryModal({
+      visible: true,
+      page: this.inventoryPage,
+      inventory: readInventory(this.registry.get("inventory")),
+      coins: getCoins(this.registry.get("coins")),
+      selectedIndex: this.selectedItemIndex,
+      armorEquipped: this.registry.get("armorEquipped") === true,
+      shieldRaised: this.player.isShieldRaised,
+      saveStatus: this.saveStatus,
+    });
+    return true;
+  }
+
+  private closeInventory() {
+    if (!this.inventoryOpen) return;
+    this.inventoryOpen = false;
+    this.physics.world.resume();
+    this.player.clearAttackRequest();
+    updateInventoryModal({
+      visible: false,
+      page: this.inventoryPage,
+      inventory: readInventory(this.registry.get("inventory")),
+      coins: getCoins(this.registry.get("coins")),
+      selectedIndex: this.selectedItemIndex,
+      armorEquipped: this.registry.get("armorEquipped") === true,
+      shieldRaised: this.player.isShieldRaised,
+      saveStatus: this.saveStatus,
+    });
+  }
+
+  private saveCurrentGame(): string {
+    this.saveStatus = saveGame(this.registry, {
+      x: this.player.x,
+      y: this.player.y,
+      hp: this.player.hp,
+      kills: this.kills,
+    });
+    this.registry.set("saveStatus", this.saveStatus);
+    return this.saveStatus;
   }
 
   private addAtmosphere() {

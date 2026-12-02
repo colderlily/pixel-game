@@ -1,15 +1,26 @@
 import Phaser from "phaser";
 import { Player } from "../entities/Player";
-import { updateHud, setHudLine, resetTransientHudLines } from "../hud";
+import {
+  updateHud,
+  updateInventoryBar,
+  setInventorySelectHandler,
+  updateInventoryModal,
+  setInventoryModalHandlers,
+  setHudLine,
+  setHudLineVisible,
+  resetTransientHudLines,
+} from "../hud";
 import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT, getMaxHp } from "../gameState";
 import { playChestOpen } from "../sound";
+import { saveGame } from "../saveGame";
+import { changeCoins, getCoins } from "../economy";
 import {
   addInventoryItem,
-  formatInventory,
   getItemLabel,
   INVENTORY_ITEMS,
   removeInventoryItem,
   readInventory,
+  swapEquippedItem,
   type InventoryItemId,
   type Inventory,
 } from "../inventory";
@@ -71,6 +82,7 @@ function readStorageMap(value: unknown): Record<string, Inventory> {
 export class InteriorScene extends Phaser.Scene {
   private player!: Player;
   private solids!: Phaser.Physics.Arcade.StaticGroup;
+  private uiCamera!: Phaser.Cameras.Scene2D.Camera;
   private returnX = 0;
   private returnY = 0;
   private spawnHp?: number;
@@ -82,16 +94,23 @@ export class InteriorScene extends Phaser.Scene {
   private chest!: Phaser.GameObjects.Image;
   private claimKey!: Phaser.Input.Keyboard.Key;
   private inventoryKey!: Phaser.Input.Keyboard.Key;
+  private shieldKey!: Phaser.Input.Keyboard.Key;
+  private inventoryLeftKey!: Phaser.Input.Keyboard.Key;
+  private inventoryRightKey!: Phaser.Input.Keyboard.Key;
+  private inventoryCloseKey!: Phaser.Input.Keyboard.Key;
   private claimPrompt!: Phaser.GameObjects.Text;
-  private inventoryPanel!: Phaser.GameObjects.Text;
   private storageText!: Phaser.GameObjects.Text;
   private chestClaimed = false;
   private chestOpen = false;
   private storage: Inventory = readInventory(undefined);
   private lootItems: InventoryItemId[] = [];
+  private chestCoins = 0;
   private claimMessage = "";
   private claimMessageUntil = 0;
   private selectedItemIndex = 0;
+  private inventoryOpen = false;
+  private inventoryPage: "equipment" | "save" = "equipment";
+  private saveStatus = "No saved game yet.";
   private selectItemKeys: Phaser.Input.Keyboard.Key[] = [];
   private storeKey!: Phaser.Input.Keyboard.Key;
   private takeKey!: Phaser.Input.Keyboard.Key;
@@ -112,6 +131,9 @@ export class InteriorScene extends Phaser.Scene {
     this.transitioning = false;
     this.houseId = data.houseId;
     this.claimMessageUntil = 0;
+    this.inventoryOpen = false;
+    this.inventoryPage = "equipment";
+    this.saveStatus = this.registry.get("saveStatus") ?? "No saved game yet.";
 
     const rng = new Phaser.Math.RandomDataGenerator([this.houseId]);
     const weapons: InventoryItemId[] = ["sword", "bow", "axe"];
@@ -121,12 +143,20 @@ export class InteriorScene extends Phaser.Scene {
       weapons[rng.between(0, weapons.length - 1)],
       armor[rng.between(0, armor.length - 1)],
     ];
+    this.chestCoins = rng.between(6, 14);
     this.chestClaimed =
       isChestClaimed(this.buildingId) ||
       readClaimedChests(this.registry.get("claimedChests")).includes(this.houseId);
     this.chestOpen = this.chestClaimed;
     this.storage = readStorageMap(this.registry.get("houseStorage"))[this.houseId] ?? readInventory(undefined);
-    this.selectedItemIndex = 0;
+    const savedItemIndex = this.registry.get("selectedItemIndex");
+    this.selectedItemIndex =
+      typeof savedItemIndex === "number" &&
+      Number.isInteger(savedItemIndex) &&
+      savedItemIndex >= 0 &&
+      savedItemIndex < INVENTORY_ITEMS.length
+        ? savedItemIndex
+        : 3;
   }
 
   create() {
@@ -188,6 +218,18 @@ export class InteriorScene extends Phaser.Scene {
       maxHp: getMaxHp(),
       hp: this.spawnHp,
     });
+    this.player.setHeldItem(INVENTORY_ITEMS[this.selectedItemIndex].id);
+    setInventorySelectHandler((index) => this.selectInventoryItem(index));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => setInventorySelectHandler(null));
+    const inventory = readInventory(this.registry.get("inventory"));
+    const armorEquipped = this.registry.get("armorEquipped") === true;
+    this.player.setWearingArmor(armorEquipped);
+    this.registry.set("armorEquipped", armorEquipped);
+    const selectedItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
+    const shieldRaised = this.registry.get("shieldRaised") === true &&
+      (inventory.shield > 0 || selectedItem === "shield");
+    this.player.setShieldRaised(shieldRaised);
+    this.registry.set("shieldRaised", shieldRaised);
     this.physics.add.collider(this.player.sprite, this.solids);
     this.claimKey = this.input.keyboard!.addKey("E");
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
@@ -196,25 +238,16 @@ export class InteriorScene extends Phaser.Scene {
       fontSize: 10,
       color: "#fff2b3",
     });
-    this.inventoryKey = this.input.keyboard!.addKey("I");
-    this.selectItemKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map((key) =>
+    this.inventoryKey = this.input.keyboard!.addKey("P");
+    this.shieldKey = this.input.keyboard!.addKey("C");
+    this.inventoryLeftKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT);
+    this.inventoryRightKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT);
+    this.inventoryCloseKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    this.selectItemKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"].map((key) =>
       this.input.keyboard!.addKey(key),
     );
     this.storeKey = this.input.keyboard!.addKey("F");
     this.takeKey = this.input.keyboard!.addKey("G");
-    this.inventoryPanel = this.add
-      .text(794, 6, formatInventory(readInventory(this.registry.get("inventory"))), {
-        fontFamily: "monospace",
-        fontSize: "9px",
-        color: "#fff2b3",
-        backgroundColor: "#1d2924",
-        padding: { x: 8, y: 6 },
-        lineSpacing: 4,
-      })
-      .setOrigin(1, 0)
-      .setScrollFactor(0)
-      .setDepth(200000)
-      .setVisible(false);
     this.storageText = this.add
       .text(400, 532, "", {
         fontFamily: "monospace",
@@ -251,23 +284,66 @@ export class InteriorScene extends Phaser.Scene {
     cam.setBackgroundColor(config.background);
     cam.fadeIn(250);
 
-    setHudLine("hint", "Walk to the bottom door to leave", { x: 6, y: 42, fontSize: 8, color: "#cccccc" });
+    this.uiCamera = this.cameras.add();
+    this.uiCamera.setScroll(0, 0);
+    this.uiCamera.ignore(
+      this.children.list.filter(
+        (child) =>
+          child !== this.storageText &&
+          child !== this.claimPrompt,
+      ),
+    );
+    this.cameras.main.ignore([this.storageText, this.claimPrompt]);
+
+    setHudLine("hint", "Walk to the bottom door to leave · C shield · P inventory", {
+      x: 6,
+      y: 42,
+      fontSize: 8,
+      color: "#cccccc",
+    });
+    updateInventoryModal({
+      visible: false,
+      page: this.inventoryPage,
+      inventory: readInventory(this.registry.get("inventory")),
+      coins: getCoins(this.registry.get("coins")),
+      selectedIndex: this.selectedItemIndex,
+      armorEquipped,
+      shieldRaised: this.player.isShieldRaised,
+      saveStatus: this.saveStatus,
+    });
+    setInventoryModalHandlers(
+      () => this.saveCurrentGame(),
+      () => this.closeInventory(),
+    );
   }
 
   update(_time: number, delta: number) {
-    this.player.update(delta);
-    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills });
+    if (this.updateInventoryScreen()) return;
 
-    if (Phaser.Input.Keyboard.JustDown(this.inventoryKey)) {
-      this.inventoryPanel.setVisible(!this.inventoryPanel.visible);
-    }
-    if (this.inventoryPanel.visible) {
-      this.inventoryPanel.setText(formatInventory(readInventory(this.registry.get("inventory"))));
-    }
+    this.player.update(delta);
+    updateHud({
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      kills: this.kills,
+      coins: getCoins(this.registry.get("coins")),
+    });
+    updateInventoryBar(this.selectedItemIndex);
 
     for (let index = 0; index < this.selectItemKeys.length; index++) {
       if (Phaser.Input.Keyboard.JustDown(this.selectItemKeys[index])) {
-        this.selectedItemIndex = index;
+        this.selectInventoryItem(index);
+      }
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.shieldKey)) {
+      const hasShield =
+        readInventory(this.registry.get("inventory")).shield > 0 ||
+        INVENTORY_ITEMS[this.selectedItemIndex].id === "shield";
+      if (this.player.isShieldRaised) {
+        this.player.setShieldRaised(false);
+        this.registry.set("shieldRaised", false);
+      } else if (hasShield) {
+        this.player.setShieldRaised(true);
+        this.registry.set("shieldRaised", true);
       }
     }
 
@@ -291,8 +367,8 @@ export class InteriorScene extends Phaser.Scene {
         );
         const contents = INVENTORY_ITEMS
           .filter((item) => this.storage[item.id] > 0)
-          .map((item) => `${item.label} ${this.storage[item.id]}`);
-        this.storageText.setText(`In chest: ${contents.join(", ") || "empty"}`);
+          .map((item) => `${item.label} x${this.storage[item.id]}`);
+        this.storageText.setText(`Chest: ${contents.join(", ") || "empty"}`);
 
         if (Phaser.Input.Keyboard.JustDown(this.storeKey)) this.transferSelectedItem(true);
         if (Phaser.Input.Keyboard.JustDown(this.takeKey)) this.transferSelectedItem(false);
@@ -321,6 +397,116 @@ export class InteriorScene extends Phaser.Scene {
     this.claimPrompt.setVisible(false);
   }
 
+  private selectInventoryItem(index: number) {
+    if (index === this.selectedItemIndex) return;
+    const currentItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
+    const nextItem = INVENTORY_ITEMS[index].id;
+    let inventory = readInventory(this.registry.get("inventory"));
+    if (nextItem === "armor" && this.registry.get("armorEquipped") !== true && inventory.armor === 0) {
+      this.showEquipmentMessage("You don't have armor to equip.");
+      return;
+    }
+    let updatedInventory = swapEquippedItem(inventory, currentItem, nextItem);
+    if (!updatedInventory) {
+      this.showEquipmentMessage(`You don't have a ${INVENTORY_ITEMS[index].label} to equip.`);
+      return;
+    }
+    inventory = updatedInventory;
+    if (nextItem === "armor" && this.registry.get("armorEquipped") !== true) {
+      inventory = removeInventoryItem(inventory, "armor");
+      this.player.setWearingArmor(true);
+      this.registry.set("armorEquipped", true);
+    }
+    if (currentItem === "shield" && nextItem !== "shield") {
+      this.player.setShieldRaised(false);
+      this.registry.set("shieldRaised", false);
+    }
+    this.registry.set("inventory", inventory);
+    this.selectedItemIndex = index;
+    this.registry.set("selectedItemIndex", index);
+    this.player.setHeldItem(INVENTORY_ITEMS[index].id);
+  }
+
+  private showEquipmentMessage(message: string) {
+    setHudLine("equipMessage", message, {
+      x: 400,
+      y: 510,
+      originX: 0.5,
+      originY: 0.5,
+      fontSize: 11,
+      color: "#fff2b3",
+      background: "#1d2924",
+      padding: 5,
+    });
+    this.time.delayedCall(1800, () => setHudLineVisible("equipMessage", false));
+  }
+
+  private updateInventoryScreen(): boolean {
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryKey)) {
+      if (this.inventoryOpen) {
+        this.closeInventory();
+      } else {
+        this.inventoryOpen = true;
+        this.inventoryPage = "equipment";
+        this.player.sprite.setVelocity(0, 0);
+        this.player.clearAttackRequest();
+        this.physics.world.pause();
+      }
+    }
+
+    if (!this.inventoryOpen) return false;
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryCloseKey)) {
+      this.closeInventory();
+      return true;
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryLeftKey)) {
+      this.inventoryPage = "equipment";
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.inventoryRightKey)) {
+      this.inventoryPage = "save";
+    }
+
+    updateInventoryModal({
+      visible: true,
+      page: this.inventoryPage,
+      inventory: readInventory(this.registry.get("inventory")),
+      coins: getCoins(this.registry.get("coins")),
+      selectedIndex: this.selectedItemIndex,
+      armorEquipped: this.registry.get("armorEquipped") === true,
+      shieldRaised: this.player.isShieldRaised,
+      saveStatus: this.saveStatus,
+    });
+    return true;
+  }
+
+  private closeInventory() {
+    if (!this.inventoryOpen) return;
+    this.inventoryOpen = false;
+    this.physics.world.resume();
+    this.player.clearAttackRequest();
+    updateInventoryModal({
+      visible: false,
+      page: this.inventoryPage,
+      inventory: readInventory(this.registry.get("inventory")),
+      coins: getCoins(this.registry.get("coins")),
+      selectedIndex: this.selectedItemIndex,
+      armorEquipped: this.registry.get("armorEquipped") === true,
+      shieldRaised: this.player.isShieldRaised,
+      saveStatus: this.saveStatus,
+    });
+  }
+
+  private saveCurrentGame(): string {
+    this.saveStatus = saveGame(this.registry, {
+      x: this.returnX,
+      y: this.returnY,
+      hp: this.player.hp,
+      kills: this.kills,
+    });
+    this.registry.set("saveStatus", this.saveStatus);
+    return this.saveStatus;
+  }
+
   private openChest() {
     this.chestOpen = true;
     this.chest.setTint(0x9b8b65).setAlpha(0.7);
@@ -330,14 +516,16 @@ export class InteriorScene extends Phaser.Scene {
       claimChest(this.buildingId);
       this.player.heal(this.player.maxHp);
       playChestOpen();
-      let inventory = readInventory(this.registry.get("inventory"));
-      for (const item of this.lootItems) inventory = addInventoryItem(inventory, item);
-      this.registry.set("inventory", inventory);
+      for (const item of this.lootItems) this.storage = addInventoryItem(this.storage, item);
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), this.chestCoins));
 
       const claimedChests = readClaimedChests(this.registry.get("claimedChests"));
       claimedChests.push(this.houseId);
       this.registry.set("claimedChests", claimedChests);
-      this.claimMessage = `Found ${this.lootItems.map(getItemLabel).join(", ")}!`;
+      const storageMap = readStorageMap(this.registry.get("houseStorage"));
+      storageMap[this.houseId] = this.storage;
+      this.registry.set("houseStorage", storageMap);
+      this.claimMessage = `Chest contains ${this.lootItems.map(getItemLabel).join(", ")} and ${this.chestCoins} coins!`;
       setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
         x: 6,
         y: 30,

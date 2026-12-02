@@ -1,9 +1,24 @@
 import Phaser from "phaser";
+import { INVENTORY_ITEMS, type Inventory } from "./inventory";
 
 export interface HudState {
   hp: number;
   maxHp: number;
   kills: number;
+  coins?: number;
+}
+
+export type InventoryModalPage = "equipment" | "save";
+
+export interface InventoryModalState {
+  visible: boolean;
+  page: InventoryModalPage;
+  inventory: Inventory;
+  coins: number;
+  selectedIndex: number;
+  armorEquipped: boolean;
+  shieldRaised: boolean;
+  saveStatus: string;
 }
 
 export interface HudLineOptions {
@@ -40,6 +55,21 @@ const DEFAULTS: Required<HudLineOptions> = {
 let root: HTMLDivElement | null = null;
 let currentGame: Phaser.Game | null = null;
 const lines = new Map<string, LineEntry>();
+let inventoryBar: HTMLDivElement | null = null;
+let inventorySlots: HTMLDivElement[] = [];
+let inventoryKeys: HTMLSpanElement[] = [];
+let inventoryLabels: HTMLSpanElement[] = [];
+let inventorySelectHandler: ((index: number) => void) | null = null;
+let inventoryModal: HTMLDivElement | null = null;
+let modalPanel: HTMLDivElement | null = null;
+let modalTitle: HTMLHeadingElement | null = null;
+let modalContent: HTMLDivElement | null = null;
+let modalFooter: HTMLDivElement | null = null;
+let modalSaveButton: HTMLButtonElement | null = null;
+let modalSaveStatus: HTMLDivElement | null = null;
+let modalSaveHandler: (() => string) | null = null;
+let modalCloseHandler: (() => void) | null = null;
+let hudSuppressed = false;
 
 export function initHud(game: Phaser.Game) {
   if (root) return;
@@ -54,6 +84,8 @@ export function initHud(game: Phaser.Game) {
     fontFamily: "monospace",
   });
   document.body.appendChild(root);
+  createInventoryBar();
+  createInventoryModal();
 
   window.addEventListener("resize", syncLayout);
   game.scale.on(Phaser.Scale.Events.RESIZE, syncLayout);
@@ -77,6 +109,265 @@ function syncLayout() {
 
   const scale = getScale();
   for (const entry of lines.values()) applyLine(entry, scale);
+  if (inventoryBar) {
+    Object.assign(inventoryBar.style, {
+      left: `${8 * scale}px`,
+      right: `${8 * scale}px`,
+      bottom: `${8 * scale}px`,
+      height: `${46 * scale}px`,
+      gap: `${3 * scale}px`,
+      padding: `${3 * scale}px`,
+    });
+    for (const label of inventoryLabels) {
+      label.style.fontSize = `${Math.max(7, 8 * scale)}px`;
+    }
+    for (const key of inventoryKeys) {
+      key.style.fontSize = `${Math.max(6, 6 * scale)}px`;
+    }
+  }
+  if (modalTitle) modalTitle.style.fontSize = `${Math.max(18, 24 * scale)}px`;
+  if (modalContent) modalContent.style.fontSize = `${Math.max(12, 16 * scale)}px`;
+  if (modalFooter) modalFooter.style.fontSize = `${Math.max(10, 12 * scale)}px`;
+  if (modalSaveButton) modalSaveButton.style.fontSize = `${Math.max(12, 16 * scale)}px`;
+}
+
+function createInventoryBar() {
+  if (!root || inventoryBar) return;
+
+  inventoryBar = document.createElement("div");
+  inventoryBar.setAttribute("aria-label", "Inventory items");
+  Object.assign(inventoryBar.style, {
+    position: "absolute",
+    boxSizing: "border-box",
+    display: "grid",
+    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.length}, minmax(0, 1fr))`,
+    background: "rgba(18, 15, 26, 0.96)",
+    border: "1px solid #d7c994",
+    borderRadius: "4px",
+    pointerEvents: "auto",
+  });
+
+  inventorySlots = [];
+  inventoryKeys = [];
+  inventoryLabels = [];
+  for (const [index, item] of INVENTORY_ITEMS.entries()) {
+    const slot = document.createElement("div");
+    Object.assign(slot.style, {
+      minWidth: "0",
+      position: "relative",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "center",
+      border: "1px solid #756447",
+      borderRadius: "2px",
+      color: "#fff2b3",
+      fontFamily: "monospace",
+      lineHeight: "1.2",
+      overflow: "hidden",
+      cursor: "pointer",
+    });
+    slot.tabIndex = 0;
+    slot.setAttribute("role", "button");
+    slot.setAttribute("aria-label", `Select ${item.label} with ${index === 9 ? "0" : index === 10 ? "-" : index + 1}`);
+    slot.addEventListener("click", () => inventorySelectHandler?.(index));
+    slot.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        inventorySelectHandler?.(index);
+      }
+    });
+
+    const key = document.createElement("span");
+    key.textContent = index === 9 ? "0" : index === 10 ? "-" : String(index + 1);
+    Object.assign(key.style, {
+      position: "absolute",
+      left: "2px",
+      top: "1px",
+      color: "#b8aa87",
+      fontSize: "6px",
+    });
+
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    Object.assign(label.style, {
+      maxWidth: "100%",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+    });
+
+    slot.append(key, label);
+    inventoryBar.appendChild(slot);
+    inventorySlots.push(slot);
+    inventoryKeys.push(key);
+    inventoryLabels.push(label);
+  }
+
+  root.appendChild(inventoryBar);
+}
+
+export function updateInventoryBar(selectedIndex: number) {
+  if (!inventoryBar) return;
+  inventorySlots.forEach((slot, index) => {
+    slot.style.borderColor = index === selectedIndex ? "#ffe08a" : "#756447";
+    slot.style.background = index === selectedIndex ? "#3d3825" : "transparent";
+  });
+}
+
+export function setInventorySelectHandler(handler: ((index: number) => void) | null) {
+  inventorySelectHandler = handler;
+}
+
+function createInventoryModal() {
+  if (!root || inventoryModal) return;
+
+  inventoryModal = document.createElement("div");
+  Object.assign(inventoryModal.style, {
+    position: "absolute",
+    inset: "0",
+    display: "none",
+    alignItems: "center",
+    justifyContent: "center",
+    boxSizing: "border-box",
+    padding: "4%",
+    background: "rgba(8, 12, 16, 0.96)",
+    color: "#fff2b3",
+    pointerEvents: "auto",
+    zIndex: "2",
+    fontFamily: "monospace",
+  });
+
+  modalPanel = document.createElement("div");
+  Object.assign(modalPanel.style, {
+    width: "min(100%, 720px)",
+    height: "min(100%, 500px)",
+    boxSizing: "border-box",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    padding: "4%",
+    gap: "4%",
+    background: "#1d2924",
+    border: "3px solid #d7c994",
+    borderRadius: "8px",
+    boxShadow: "0 0 0 3px #10151a",
+    textAlign: "center",
+  });
+
+  modalTitle = document.createElement("h1");
+  Object.assign(modalTitle.style, {
+    margin: "0",
+    color: "#ffe08a",
+  });
+
+  modalContent = document.createElement("div");
+  Object.assign(modalContent.style, {
+    width: "100%",
+    flex: "1",
+    overflow: "auto",
+    whiteSpace: "pre-line",
+    lineHeight: "1.8",
+    color: "#fff2b3",
+  });
+
+  modalSaveButton = document.createElement("button");
+  modalSaveButton.type = "button";
+  modalSaveButton.textContent = "SAVE GAME";
+  Object.assign(modalSaveButton.style, {
+    display: "none",
+    padding: "10px 24px",
+    border: "2px solid #ffe08a",
+    borderRadius: "4px",
+    background: "#4b6b3c",
+    color: "#fffbe3",
+    fontFamily: "monospace",
+    fontWeight: "bold",
+    cursor: "pointer",
+  });
+  modalSaveButton.addEventListener("click", () => {
+    if (modalSaveStatus) {
+      modalSaveStatus.textContent = modalSaveHandler?.() ?? "Saving is unavailable.";
+    }
+  });
+
+  modalSaveStatus = document.createElement("div");
+  modalSaveStatus.style.color = "#d5d4c3";
+
+  modalFooter = document.createElement("div");
+  Object.assign(modalFooter.style, {
+    color: "#c5c6b7",
+  });
+  modalFooter.textContent = "← Armor & Weapons    → Save Game    P close";
+
+  modalPanel.append(modalTitle, modalContent, modalSaveButton, modalSaveStatus, modalFooter);
+  inventoryModal.appendChild(modalPanel);
+  inventoryModal.addEventListener("click", (event) => {
+    if (event.target === inventoryModal) modalCloseHandler?.();
+  });
+  root.appendChild(inventoryModal);
+}
+
+export function setInventoryModalHandlers(onSave: () => string, onClose: () => void) {
+  modalSaveHandler = onSave;
+  modalCloseHandler = onClose;
+}
+
+export function updateInventoryModal(state: InventoryModalState) {
+  if (
+    !inventoryModal ||
+    !modalTitle ||
+    !modalContent ||
+    !modalSaveButton ||
+    !modalSaveStatus
+  ) {
+    return;
+  }
+
+  inventoryModal.style.display = state.visible ? "flex" : "none";
+  if (hudSuppressed !== state.visible) {
+    hudSuppressed = state.visible;
+    for (const entry of lines.values()) entry.el.style.visibility = hudSuppressed ? "hidden" : "visible";
+    if (inventoryBar) inventoryBar.style.visibility = hudSuppressed ? "hidden" : "visible";
+  }
+
+  modalTitle.textContent = state.page === "equipment" ? "ARMOR & WEAPONS" : "SAVE GAME";
+  if (state.page === "equipment") {
+    const equipment = ["sword", "bow", "axe", "armor", "shield", "fishingRod"];
+    const otherItems = INVENTORY_ITEMS.filter((item) => !equipment.includes(item.id));
+    const equippedStatus = state.armorEquipped ? "WORN" : "not worn";
+    const shieldStatus = state.shieldRaised ? "RAISED" : "lowered";
+    const selectedItem = INVENTORY_ITEMS[state.selectedIndex]?.id;
+    const selected = INVENTORY_ITEMS[state.selectedIndex]?.label ?? "None";
+    modalContent.textContent = [
+      `Coins: ${state.coins}`,
+      "",
+      ...INVENTORY_ITEMS.filter((item) => equipment.includes(item.id)).map((item) => {
+        const status =
+          item.id === "armor" && state.armorEquipped
+            ? ` — ${equippedStatus}`
+            : item.id === "shield" && selectedItem === item.id
+              ? ` — EQUIPPED, ${shieldStatus} (C)`
+              : item.id === "shield" && state.inventory.shield > 0
+                ? ` — ${shieldStatus} (C)`
+                : ["sword", "bow", "axe", "fishingRod"].includes(item.id) &&
+                    selectedItem === item.id
+                  ? " — EQUIPPED"
+                  : "";
+        return `${item.label}: ${state.inventory[item.id]}${status}`;
+      }),
+      "",
+      ...otherItems.map((item) => `${item.label}: ${state.inventory[item.id]}`),
+      "",
+      `Selected: ${selected}`,
+    ].join("\n");
+    modalSaveButton.style.display = "none";
+    modalSaveStatus.textContent = "";
+  } else {
+    modalContent.textContent =
+      "Save your items, equipment, health, quests, chests, and village location in this browser.";
+    modalSaveButton.style.display = "inline-block";
+    if (!modalSaveStatus.textContent) modalSaveStatus.textContent = state.saveStatus;
+  }
 }
 
 // Positions via plain left/top (computed from the element's own measured
@@ -159,7 +450,7 @@ export function setHudLineVisible(key: string, visible: boolean) {
  */
 export function resetTransientHudLines() {
   for (const [key, entry] of lines) {
-    if (key === "hp" || key === "kills") continue;
+    if (key === "hp" || key === "kills" || key === "money") continue;
     entry.el.style.display = "none";
     entry.el.textContent = "";
   }
@@ -172,4 +463,11 @@ export function updateHud(state: HudState) {
   syncLayout();
   setHudLine("hp", `HP: ${state.hp}/${state.maxHp}`, { x: 6, y: 6, fontSize: 10 });
   setHudLine("kills", `Kills: ${state.kills}`, { x: 6, y: 18, fontSize: 10 });
+  setHudLine("money", `Coins: ${state.coins ?? 0}`, {
+    x: 794,
+    y: 6,
+    originX: 1,
+    fontSize: 10,
+    color: "#ffe08a",
+  });
 }

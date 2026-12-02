@@ -9,10 +9,17 @@ export const INVENTORY_ITEMS = [
   { id: "fish", label: "Fish" },
   { id: "wood", label: "Wood" },
   { id: "bonfire", label: "Bonfire" },
+  { id: "rock", label: "Rock" },
 ] as const;
 
 export type InventoryItemId = (typeof INVENTORY_ITEMS)[number]["id"];
 export type Inventory = Record<InventoryItemId, number>;
+
+const HAND_EQUIPMENT = new Set<InventoryItemId>(["sword", "bow", "axe", "shield", "fishingRod"]);
+
+export function isHandEquipment(itemId: InventoryItemId): boolean {
+  return HAND_EQUIPMENT.has(itemId);
+}
 
 export function readInventory(value: unknown): Inventory {
   const inventory: Inventory = {
@@ -26,6 +33,7 @@ export function readInventory(value: unknown): Inventory {
     fish: 0,
     wood: 0,
     bonfire: 0,
+    rock: 0,
   };
   if (typeof value !== "object" || value === null) return inventory;
 
@@ -45,6 +53,20 @@ export function addInventoryItem(inventory: Inventory, itemId: InventoryItemId):
 
 export function removeInventoryItem(inventory: Inventory, itemId: InventoryItemId): Inventory {
   return { ...inventory, [itemId]: Math.max(0, inventory[itemId] - 1) };
+}
+
+export function swapEquippedItem(
+  inventory: Inventory,
+  currentItem: InventoryItemId,
+  nextItem: InventoryItemId,
+): Inventory | null {
+  if (currentItem === nextItem) return inventory;
+  if (isHandEquipment(nextItem) && inventory[nextItem] === 0) return null;
+
+  let updated = inventory;
+  if (isHandEquipment(currentItem)) updated = addInventoryItem(updated, currentItem);
+  if (isHandEquipment(nextItem)) updated = removeInventoryItem(updated, nextItem);
+  return updated;
 }
 
 export function formatInventory(inventory: Inventory): string {
