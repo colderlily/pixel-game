@@ -34,6 +34,7 @@ export interface GameProgressSnapshot {
   sideQuests: Record<SideQuestId, QuestState>;
   islandQuests?: Record<SideQuestId, QuestState>;
   bonusMaxHp: number;
+  victoryShown?: boolean;
 }
 
 const elderQuest: QuestState = { given: false, completed: false };
@@ -79,6 +80,36 @@ export function addBonusMaxHp(amount: number): void {
   bonusMaxHp += amount;
 }
 
+// The main goal: restore Greenmeadow by recovering every lost treasure and
+// helping every townsperson who asks (Elder Moss plus the side quests).
+export const QUEST_TOTAL = 1 + 3;
+
+export function questsCompleted(): number {
+  return (
+    (elderQuest.completed ? 1 : 0) +
+    Object.values(sideQuests).filter((quest) => quest.completed).length
+  );
+}
+
+export function isGameComplete(): boolean {
+  return treasureFound() >= BUILDING_COUNT && questsCompleted() >= QUEST_TOTAL;
+}
+
+let victoryShown = false;
+let introShown = false;
+
+export function takeVictoryAnnouncement(): boolean {
+  if (victoryShown || !isGameComplete()) return false;
+  victoryShown = true;
+  return true;
+}
+
+export function takeIntroAnnouncement(): boolean {
+  if (introShown || isGameComplete()) return false;
+  introShown = true;
+  return true;
+}
+
 export function getGameProgressSnapshot(): GameProgressSnapshot {
   return {
     claimedChests: [...claimedChests],
@@ -89,6 +120,7 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
       meadowWood: { ...sideQuests.meadowWood },
     },
     bonusMaxHp,
+    victoryShown,
   };
 }
 
@@ -118,4 +150,5 @@ export function restoreGameProgress(value: unknown): void {
   if (typeof saved.bonusMaxHp === "number" && Number.isFinite(saved.bonusMaxHp)) {
     bonusMaxHp = Math.max(0, Math.floor(saved.bonusMaxHp));
   }
+  victoryShown = saved.victoryShown === true;
 }

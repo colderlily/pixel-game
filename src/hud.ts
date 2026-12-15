@@ -391,7 +391,7 @@ function applyLine(entry: LineEntry, scale: number) {
       options.background === "transparent"
         ? "1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000"
         : "none",
-    whiteSpace: options.maxWidth > 0 ? "normal" : "nowrap",
+    whiteSpace: options.maxWidth > 0 ? "pre-line" : "nowrap",
     maxWidth: options.maxWidth > 0 ? `${options.maxWidth * scale}px` : "none",
   });
 

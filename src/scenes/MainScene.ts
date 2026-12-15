@@ -17,6 +17,11 @@ import {
   BUILDING_COUNT,
   getMaxHp,
   getElderQuest,
+  isGameComplete,
+  questsCompleted,
+  QUEST_TOTAL,
+  takeIntroAnnouncement,
+  takeVictoryAnnouncement,
   markElderQuestGiven,
   markElderQuestCompleted,
   addBonusMaxHp,
@@ -225,6 +230,7 @@ export class MainScene extends Phaser.Scene {
     questId?: SideQuestId;
     activityGraphics?: Phaser.GameObjects.Graphics;
     propGraphics?: Phaser.GameObjects.Graphics;
+    onWater?: boolean;
   }> = [];
   private talkKey!: Phaser.Input.Keyboard.Key;
   private retryKey!: Phaser.Input.Keyboard.Key;
@@ -496,9 +502,18 @@ export class MainScene extends Phaser.Scene {
     this.spawnNpc(TILE * 165, TILE * 101, TD.villagerB, "Bridge Warden");
     this.spawnNpc(TILE * 149, TILE * 126, TD.elder, "Lighthouse Keeper", "wander", "lighthouseWood");
 
+    this.spawnBoatFisher(86, 93, TD.villagerB, "Dock Fisher");
+    this.spawnBoatFisher(122, 108, TD.elder, "Old Gill");
+    this.spawnBoatFisher(178, 66, TD.villagerA, "Sea Fisher");
+    this.spawnBoatFisher(98, 128, TD.girl, "Wren");
+
     this.spawnEnemies();
     for (const townsperson of this.townspeople) {
-      this.physics.add.collider(townsperson.sprite, this.solids);
+      // Immovable so the player bumps into townspeople instead of shoving them.
+      townsperson.sprite.setImmovable(true);
+      townsperson.sprite.setPushable(false);
+      // Boat fishers sit on water tiles, which are solid; colliding would eject them.
+      if (!townsperson.onWater) this.physics.add.collider(townsperson.sprite, this.solids);
       this.physics.add.collider(townsperson.sprite, this.player.sprite);
     }
 
@@ -559,6 +574,7 @@ export class MainScene extends Phaser.Scene {
       () => this.closeInventory(),
     );
     this.buildMiniMap(allBuildingSpots, pondSpot, craftingTableSpot, marketSpot, villagePaths);
+    if (takeIntroAnnouncement()) this.announceGoal();
   }
 
   update(_time: number, delta: number) {
@@ -594,7 +610,10 @@ export class MainScene extends Phaser.Scene {
               this.setInteractionMessage("You blocked the hit with your shield!");
             }
           } else {
-            this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y);
+            if (this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y)) {
+              this.cameras.main.shake(140, 0.006);
+              this.spawnFloatingText(this.player.x, this.player.y - 10, "-1", "#ff6b6b");
+            }
           }
         }
       }
@@ -615,12 +634,14 @@ export class MainScene extends Phaser.Scene {
       coins: getCoins(this.registry.get("coins")),
     });
     updateInventoryBar(this.selectedItemIndex);
-    setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
-      x: 6,
-      y: 30,
-      fontSize: 10,
-      color: "#fff2b3",
-    });
+    setHudLine(
+      "treasure",
+      isGameComplete()
+        ? "Greenmeadow restored! ★"
+        : `Goal: Treasure ${treasureFound()}/${BUILDING_COUNT} · Quests ${questsCompleted()}/${QUEST_TOTAL}`,
+      { x: 6, y: 30, fontSize: 10, color: "#fff2b3" },
+    );
+    if (takeVictoryAnnouncement()) this.celebrateVictory();
     setHudLine(
       "hint",
       this.player.isDead
@@ -722,8 +743,10 @@ export class MainScene extends Phaser.Scene {
       if (enemy.dead) continue;
       const dist = Phaser.Math.Distance.Between(hitX, hitY, enemy.sprite.x, enemy.sprite.y);
       if (dist < SWORD_RANGE) {
-        enemy.takeDamage(1, this.player.x, this.player.y);
+        if (!enemy.takeDamage(1, this.player.x, this.player.y)) continue;
+        this.spawnFloatingText(enemy.sprite.x, enemy.sprite.y - 8, "1", "#ffffff");
         if (enemy.dead) {
+          this.spawnDeathBurst(enemy.sprite.x, enemy.sprite.y);
           this.kills++;
           if (Math.random() < HEART_DROP_CHANCE) {
             this.spawnHeartPickup(enemy.sprite.x, enemy.sprite.y);
@@ -785,6 +808,52 @@ export class MainScene extends Phaser.Scene {
       ease: "Sine.easeInOut",
     });
     this.hearts.push(pickup);
+  }
+
+  // Objects made after create() aren't covered by the uiCamera's initial
+  // ignore list, so short-lived world effects must opt out of it themselves.
+  private spawnFloatingText(x: number, y: number, text: string, color: string) {
+    const label = this.add
+      .text(x + Phaser.Math.Between(-3, 3), y, text, {
+        fontFamily: "monospace",
+        fontSize: "8px",
+        fontStyle: "bold",
+        color,
+        stroke: "#202018",
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(100000);
+    this.uiCamera.ignore(label);
+    this.tweens.add({
+      targets: label,
+      y: y - 14,
+      alpha: 0,
+      duration: 600,
+      ease: "Cubic.easeOut",
+      onComplete: () => label.destroy(),
+    });
+  }
+
+  private spawnDeathBurst(x: number, y: number) {
+    const colors = [0xffffff, 0xffe184, 0xd0e8a0];
+    for (let i = 0; i < 10; i++) {
+      const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.4;
+      const distance = Phaser.Math.Between(8, 16);
+      const bit = this.add
+        .rectangle(x, y, 2, 2, Phaser.Utils.Array.GetRandom(colors))
+        .setDepth(y + 2);
+      this.uiCamera.ignore(bit);
+      this.tweens.add({
+        targets: bit,
+        x: x + Math.cos(angle) * distance,
+        y: y + Math.sin(angle) * distance,
+        alpha: 0,
+        duration: Phaser.Math.Between(300, 450),
+        ease: "Quad.easeOut",
+        onComplete: () => bit.destroy(),
+      });
+    }
   }
 
   private spawnCoinPickup(x: number, y: number, amount: number) {
@@ -1340,6 +1409,86 @@ export class MainScene extends Phaser.Scene {
       questId,
       activityGraphics,
       propGraphics,
+    });
+  }
+
+  private announceGoal() {
+    setHudLine(
+      "goalIntro",
+      "Greenmeadow has lost its treasures and its people need help.\n" +
+        `Find all ${BUILDING_COUNT} treasure chests hidden in the houses and finish all ${QUEST_TOTAL} quests\n` +
+        "(talk to Elder Moss, the Meadow Guide, the Tidewatch Fisher and the Lighthouse Keeper).",
+      {
+        x: 400,
+        y: 300,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 13,
+        color: "#fff2b3",
+        background: "#1d2924",
+        padding: 10,
+        maxWidth: 640,
+        align: "center",
+      },
+    );
+    this.time.delayedCall(8000, () => setHudLineVisible("goalIntro", false));
+  }
+
+  private celebrateVictory() {
+    playQuestComplete();
+    setHudLine(
+      "victory",
+      "★ YOU WIN! ★\nEvery treasure is found and every villager is helped.\nGreenmeadow is restored. Thanks for playing!",
+      {
+        x: 400,
+        y: 260,
+        originX: 0.5,
+        originY: 0.5,
+        fontSize: 18,
+        color: "#ffe08a",
+        background: "#1d2924",
+        padding: 14,
+        maxWidth: 640,
+        align: "center",
+      },
+    );
+    this.time.delayedCall(9000, () => setHudLineVisible("victory", false));
+    for (let i = 0; i < 6; i++) {
+      this.time.delayedCall(i * 250, () =>
+        this.spawnDeathBurst(
+          this.player.x + Phaser.Math.Between(-30, 30),
+          this.player.y + Phaser.Math.Between(-20, 20),
+        ),
+      );
+    }
+    this.saveCurrentGame();
+  }
+
+  private spawnBoatFisher(tileX: number, tileY: number, frame: number, name: string) {
+    const x = (tileX + 0.5) * TILE;
+    const y = (tileY + 0.5) * TILE;
+    this.spawnNpc(x, y, frame, name, "fishing");
+    const fisher = this.townspeople[this.townspeople.length - 1];
+    fisher.onWater = true;
+    fisher.dialogue = [
+      "Best fishing is out here on the open water.",
+      "The big ones never come near the shore.",
+    ];
+
+    const boat = this.add.graphics().setPosition(x, y).setDepth(y + 1);
+    boat.fillStyle(0x50331f).fillRoundedRect(-13, 1, 26, 8, 3);
+    boat.fillStyle(0x98633b).fillRoundedRect(-12, 1, 24, 6, 3);
+    boat.fillStyle(0xd8ad68).fillRect(-11, 2, 22, 1);
+    boat.lineStyle(1, 0x8bc4c0, 0.7).strokeEllipse(0, 9, 32, 5);
+
+    // Gentle bob so the boats feel afloat; the rod and bobber ride along.
+    this.tweens.add({
+      targets: [boat, fisher.sprite, fisher.activityGraphics].filter(Boolean),
+      y: "+=1.5",
+      duration: 900 + Phaser.Math.Between(0, 400),
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
     });
   }
 
