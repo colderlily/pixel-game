@@ -58,15 +58,22 @@ export const ISLANDS: Island[] = [
   { id: "lighthouseSouth", name: "South Light", x: 208, y: 212, radiusX: 16, radiusY: 14, power: 2 },
 ];
 
-/** Bridges from Greenmeadow to each island, plus the fishing pier on Tidewatch. */
-export const BRIDGES = [
-  { fromX: 90, fromY: 62, toX: 58, toY: 48 }, // Hearth Isle
-  { fromX: 159, fromY: 63, toX: 200, toY: 45 }, // North Light
-  { fromX: 86, fromY: 130, toX: 55, toY: 130 }, // Harvest Isle
-  { fromX: 166, fromY: 128, toX: 196, toY: 128 }, // Tidewatch
-  { fromX: 92, fromY: 190, toX: 52, toY: 203 }, // Whisperwood
-  { fromX: 162, fromY: 186, toX: 198, toY: 204 }, // South Light
-  { fromX: 227, fromY: 132, toX: 239, toY: 132 }, // Tidewatch fishing pier
+/**
+ * Bridges from Greenmeadow to each island, plus the fishing pier on Tidewatch.
+ * Each is a straight, three-tile-wide strip; some islands need two strips
+ * joined in an L.
+ */
+export const BRIDGES: TileRect[] = [
+  { x: 54, y: 54, width: 38, height: 3 }, // Hearth Isle
+  { x: 161, y: 44, width: 39, height: 3 }, // North Light
+  { x: 161, y: 44, width: 3, height: 17 },
+  { x: 55, y: 129, width: 32, height: 3 }, // Harvest Isle
+  { x: 166, y: 127, width: 31, height: 3 }, // Tidewatch
+  { x: 43, y: 189, width: 51, height: 3 }, // Whisperwood
+  { x: 43, y: 189, width: 3, height: 11 },
+  { x: 162, y: 185, width: 47, height: 3 }, // South Light
+  { x: 206, y: 185, width: 3, height: 16 },
+  { x: 227, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
 ];
 
 /** How far a point is from an island's centre: under 1 is inside its outline. */
@@ -136,13 +143,7 @@ export function islandAt(x: number, y: number): Island | undefined {
 }
 
 export function isBridgeTile(tileX: number, tileY: number): boolean {
-  return BRIDGES.some(({ fromX, fromY, toX, toY }) => {
-    const dx = toX - fromX;
-    const dy = toY - fromY;
-    const lengthSquared = dx * dx + dy * dy;
-    const progress = Math.min(1, Math.max(0, ((tileX - fromX) * dx + (tileY - fromY) * dy) / lengthSquared));
-    return Math.hypot(tileX - (fromX + progress * dx), tileY - (fromY + progress * dy)) <= 1.6;
-  });
+  return BRIDGES.some((b) => tileX >= b.x && tileX < b.x + b.width && tileY >= b.y && tileY < b.y + b.height);
 }
 
 export function isWaterTile(tileX: number, tileY: number): boolean {
@@ -271,7 +272,9 @@ const ISLAND_PATHS: TileRect[] = [
   { x: 27, y: 39, width: 3, height: 3 },
   { x: 43, y: 37, width: 3, height: 5 },
   { x: 33, y: 53, width: 3, height: 4 },
-  { x: 52, y: 41, width: 4, height: 7 },
+  { x: 52, y: 41, width: 3, height: 15 },
+  { x: 90, y: 54, width: 2, height: 9 }, // Greenmeadow: Hearth bridge down to the road
+  { x: 157, y: 60, width: 7, height: 3 }, // Greenmeadow: road end up to the North Light bridge
   { x: 201, y: 37, width: 2, height: 9 }, // North Light
   { x: 213, y: 45, width: 3, height: 3 },
   { x: 203, y: 46, width: 12, height: 2 },
@@ -282,13 +285,14 @@ const ISLAND_PATHS: TileRect[] = [
   { x: 54, y: 129, width: 2, height: 14 },
   { x: 213, y: 123, width: 3, height: 6 }, // Tidewatch house to the pier
   { x: 197, y: 128, width: 30, height: 2 },
-  { x: 196, y: 204, width: 2, height: 11 }, // South Light
+  { x: 207, y: 200, width: 2, height: 13 }, // South Light
   { x: 201, y: 211, width: 3, height: 3 },
   { x: 196, y: 213, width: 18, height: 2 },
   { x: 37, y: 212, width: 3, height: 8 }, // Whisperwood trail to the tree house
   { x: 34, y: 212, width: 5, height: 2 },
   { x: 34, y: 205, width: 2, height: 9 },
-  { x: 34, y: 205, width: 19, height: 2 },
+  { x: 34, y: 205, width: 12, height: 2 },
+  { x: 43, y: 199, width: 3, height: 7 },
 ];
 
 export interface FarmPlot extends TileRect {

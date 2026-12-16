@@ -90,6 +90,15 @@ const ENEMY_TOUCH = 0.8;
 const HEART_DROP_CHANCE = 0.35;
 const LIGHT_POOL = 8;
 
+// The sun's shadow box is moved in whole shadow-map pixels, so shadows stay
+// still instead of shimmering as the player walks.
+const SHADOW_SIZE = 30;
+const SHADOW_MAP = 2048;
+const SUN_OFFSET = new THREE.Vector3(-21, 32, 28);
+const SUN_DIR = SUN_OFFSET.clone().normalize();
+const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
+
 // Same sky and light values as the rotatable 3D map page.
 const DAY = { sky: new THREE.Color(0x9fd3e6), sun: 2.6, hemi: 1.1, exposure: 1.05 };
 const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure: 1.2 };
@@ -169,7 +178,7 @@ function readStorageMap(value: unknown): Record<string, Inventory> {
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
-  private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400);
+  private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 180);
   private input: Input;
   private registry = new Registry();
   private clock = new THREE.Clock();
@@ -215,6 +224,11 @@ export class Game {
   private zoom = 1;
   private camTarget = new THREE.Vector3();
 
+  // Frame-rate watch: if the first few seconds run slowly, draw less detail.
+  private perfTime = 0;
+  private perfFrames = 0;
+  private lowQuality = false;
+
   // DOM overlays
   private fade: HTMLDivElement;
   private floatLayer: HTMLDivElement;
@@ -227,9 +241,9 @@ export class Game {
 
   constructor(host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = DAY.exposure;
     host.appendChild(this.renderer.domElement);
@@ -367,7 +381,7 @@ export class Game {
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff0d0, DAY.sun);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
     Object.assign(sun.shadow.camera, { left: -shadowSize, right: shadowSize, top: shadowSize, bottom: -shadowSize, near: 1, far: 120 });
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.02;
@@ -381,7 +395,7 @@ export class Game {
     scene.fog = new THREE.Fog(DAY.sky.clone(), 60, 140);
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
-    const { hemi, sun } = this.addSkyLights(scene, 30);
+    const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
     this.sun = sun;
     for (let i = 0; i < LIGHT_POOL; i++) {
@@ -506,8 +520,25 @@ export class Game {
 
   // --- Main loop ----------------------------------------------------------------
 
+  /** After about three seconds, switch to a lighter look if the game runs under ~40 fps. */
+  private watchFrameRate(rawDt: number) {
+    if (this.lowQuality || this.perfTime > 3) return;
+    this.perfTime += rawDt;
+    this.perfFrames++;
+    if (this.perfTime <= 3 || this.perfFrames / this.perfTime >= 40) return;
+    this.lowQuality = true;
+    this.renderer.setPixelRatio(1);
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+    this.resize();
+  }
+
   private frame() {
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
+    this.watchFrameRate(rawDt);
     this.now += dt * 1000;
     const input = this.input;
 
@@ -1312,7 +1343,7 @@ export class Game {
     w.glints.forEach((g, i) => {
       (g.material as THREE.MeshBasicMaterial).opacity = Math.max(0, Math.sin(now / 900 + i * 2.1)) * 0.75;
     });
-    w.water.position.y = -0.32 + Math.sin(now / 1400) * 0.03;
+    w.water.position.y = -0.32 + Math.sin(now / 1400) * 0.012;
     for (const animal of w.animals) {
       if (now >= animal.waitUntil && Math.hypot(animal.tx - animal.x, animal.tz - animal.z) < 0.1) {
         animal.tx = animal.bounds.x + Math.random() * animal.bounds.width;
@@ -1360,8 +1391,14 @@ export class Game {
 
     // Sun follows the player so shadows stay crisp nearby.
     const p = this.player.pos;
-    this.sun.position.set(p.x - 21, 32, p.z + 28);
-    this.sun.target.position.set(p.x, 0, p.z);
+    const texel = (SHADOW_SIZE * 2) / this.sun.shadow.mapSize.x;
+    const ground = new THREE.Vector3(p.x, 0, p.z);
+    const snapped = new THREE.Vector3()
+      .addScaledVector(SUN_RIGHT, Math.round(ground.dot(SUN_RIGHT) / texel) * texel)
+      .addScaledVector(SUN_UP, Math.round(ground.dot(SUN_UP) / texel) * texel)
+      .addScaledVector(SUN_DIR, ground.dot(SUN_DIR));
+    this.sun.target.position.copy(snapped);
+    this.sun.position.copy(snapped).add(SUN_OFFSET);
 
     // Hand the closest lamps and fires the real point lights.
     const lit = night > 0.05;

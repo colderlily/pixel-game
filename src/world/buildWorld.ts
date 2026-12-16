@@ -245,7 +245,7 @@ function buildEdges(batch: Batcher) {
       if (!isWaterTile(x, y)) continue;
       const near = land(x - 1, y) || land(x + 1, y) || land(x, y - 1) || land(x, y + 1);
       if (!near || isOverWaterBridge(x - 1, y) || isOverWaterBridge(x + 1, y) || isOverWaterBridge(x, y - 1) || isOverWaterBridge(x, y + 1)) continue;
-      batch.box(0.55 + rng.frac() * 0.3, 0.05, 0.55 + rng.frac() * 0.3, 0xeaf8f6, x + 0.5, -0.31, y + 0.5, { cast: false });
+      batch.box(0.55 + rng.frac() * 0.3, 0.05, 0.55 + rng.frac() * 0.3, 0xeaf8f6, x + 0.5, -0.3, y + 0.5, { cast: false });
     }
   }
 }
@@ -279,7 +279,7 @@ function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
       const z = OCEAN.y + rng.frac() * OCEAN.height;
       if (!isWaterTile(Math.floor(x), Math.floor(z))) continue;
       positions.push(new THREE.Matrix4().compose(
-        new THREE.Vector3(x, -0.3, z),
+        new THREE.Vector3(x, -0.27, z),
         new THREE.Quaternion(),
         new THREE.Vector3(0.5 + rng.frac() * 0.6, 0.02, 0.07),
       ));
