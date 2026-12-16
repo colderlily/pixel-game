@@ -1,0 +1,155 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+// Shared materials and a batcher that merges static blocks into a few big
+// meshes (grouped by material and by map chunk, so off-screen chunks are
+// skipped by the camera).
+
+export interface MatOptions {
+  emissive?: number;
+  emissiveIntensity?: number;
+  transparent?: boolean;
+  opacity?: number;
+  metalness?: number;
+  roughness?: number;
+}
+
+const materials = new Map<string, THREE.MeshStandardMaterial>();
+
+export function mat(color: number, options: MatOptions = {}): THREE.MeshStandardMaterial {
+  const key = `${color}:${JSON.stringify(options)}`;
+  let material = materials.get(key);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({
+      color,
+      roughness: options.roughness ?? 0.9,
+      metalness: options.metalness ?? 0,
+      flatShading: true,
+      emissive: options.emissive ?? 0x000000,
+      emissiveIntensity: options.emissiveIntensity ?? 1,
+      transparent: options.transparent ?? false,
+      opacity: options.opacity ?? 1,
+    });
+    materials.set(key, material);
+  }
+  return material;
+}
+
+export const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+/** A box mesh standing on y (its bottom), centered on x/z. */
+export function boxMesh(
+  w: number,
+  h: number,
+  d: number,
+  color: number | THREE.Material,
+  x = 0,
+  y = 0,
+  z = 0,
+  options: MatOptions = {},
+): THREE.Mesh {
+  const material = typeof color === "number" ? mat(color, options) : color;
+  const mesh = new THREE.Mesh(unitBox, material);
+  mesh.scale.set(w, h, d);
+  mesh.position.set(x, y + h / 2, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+interface BatchEntry {
+  material: THREE.Material;
+  cast: boolean;
+  geometries: THREE.BufferGeometry[];
+}
+
+export interface BoxOptions extends MatOptions {
+  cast?: boolean;
+  rotY?: number;
+  rotX?: number;
+  rotZ?: number;
+}
+
+const tmpObject = new THREE.Object3D();
+
+export class Batcher {
+  private entries = new Map<string, BatchEntry>();
+  private chunkSize: number;
+
+  constructor(chunkSize = 24) {
+    this.chunkSize = chunkSize;
+  }
+
+  private key(material: THREE.Material, cast: boolean, x: number, z: number) {
+    const cx = Math.floor(x / this.chunkSize);
+    const cz = Math.floor(z / this.chunkSize);
+    return `${material.uuid}|${cast ? 1 : 0}|${cx},${cz}`;
+  }
+
+  /** Box standing on y (its bottom). */
+  box(w: number, h: number, d: number, color: number, x: number, y: number, z: number, options: BoxOptions = {}) {
+    tmpObject.position.set(x, y + h / 2, z);
+    tmpObject.rotation.set(options.rotX ?? 0, options.rotY ?? 0, options.rotZ ?? 0);
+    tmpObject.scale.set(w, h, d);
+    tmpObject.updateMatrix();
+    this.add(unitBox, mat(color, options), tmpObject.matrix, x, z, options.cast ?? true);
+  }
+
+  /** Any geometry, placed with a matrix. */
+  add(geometry: THREE.BufferGeometry, material: THREE.Material, matrix: THREE.Matrix4, x: number, z: number, cast = true) {
+    const key = this.key(material, cast, x, z);
+    let entry = this.entries.get(key);
+    if (!entry) {
+      entry = { material, cast, geometries: [] };
+      this.entries.set(key, entry);
+    }
+    const g = geometry.clone();
+    if (!g.index) {
+      // mergeGeometries needs every part indexed or none; index everything.
+      const count = g.attributes.position.count;
+      g.setIndex(Array.from({ length: count }, (_, i) => i));
+    }
+    g.applyMatrix4(matrix);
+    // Keep only the attributes every batched geometry shares.
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== "position" && name !== "normal") g.deleteAttribute(name);
+    }
+    entry.geometries.push(g);
+  }
+
+  build(parent: THREE.Object3D) {
+    for (const entry of this.entries.values()) {
+      const merged = mergeGeometries(entry.geometries);
+      for (const g of entry.geometries) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, entry.material);
+      mesh.castShadow = entry.cast;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      parent.add(mesh);
+    }
+    this.entries.clear();
+  }
+}
+
+/** A flat sign with pixel-style text, facing the camera's side (+z). */
+export function textSign(text: string, width: number, height: number, background: string, color: string): THREE.Mesh {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = Math.round((256 * height) / width);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = color;
+  ctx.font = `bold ${Math.floor(canvas.height * 0.6)}px monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshStandardMaterial({ map: texture, roughness: 1 }));
+  mesh.castShadow = false;
+  return mesh;
+}

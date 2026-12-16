@@ -1,0 +1,480 @@
+// Where everything in Greenmeadow sits. All positions are in tiles: x runs
+// east, y (the 3D z axis) runs south, and one tile is one 3D unit.
+//
+// The world is an ocean with seven islands: the big Greenmeadow island in the
+// middle (the original village, farm and mine) and six smaller islands around
+// it, each joined to Greenmeadow by a bridge.
+
+export const WORLD_COLS = 250;
+export const WORLD_ROWS = 250;
+
+/** Player positions in save files are still stored in the old 16px units. */
+export const SAVE_SCALE = 16;
+/** Bumped when the map moves things around, so old saves can be moved too. */
+export const MAP_VERSION = 2;
+
+/**
+ * Greenmeadow's contents were designed on a map that started at 0,0. This is
+ * how far they were moved to sit in the middle of the ocean (old saves add it).
+ */
+export const MAIN_OFFSET = { x: 84, y: 46 };
+const OX = MAIN_OFFSET.x;
+const OY = MAIN_OFFSET.y;
+const at = (x: number, y: number) => ({ x: x + OX, y: y + OY });
+const rect = (x: number, y: number, width: number, height: number): TileRect => ({ x: x + OX, y: y + OY, width, height });
+
+export interface TileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The whole map is sea apart from the islands. */
+export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_ROWS };
+
+// --- Islands -------------------------------------------------------------------
+
+export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth";
+
+export interface Island {
+  id: IslandId;
+  name: string;
+  x: number;
+  y: number;
+  radiusX: number;
+  radiusY: number;
+  /** 2 is an oval; higher numbers give a squarer island. */
+  power: number;
+}
+
+export const ISLANDS: Island[] = [
+  { id: "main", name: "Greenmeadow", x: 125, y: 122, radiusX: 48, radiusY: 84, power: 4 },
+  { id: "village", name: "Hearth Isle", x: 38, y: 45, radiusX: 24, radiusY: 19, power: 2 },
+  { id: "lighthouseNorth", name: "North Light", x: 210, y: 40, radiusX: 15, radiusY: 13, power: 2 },
+  { id: "farm", name: "Harvest Isle", x: 36, y: 130, radiusX: 27, radiusY: 23, power: 2 },
+  { id: "fisher", name: "Tidewatch", x: 212, y: 128, radiusX: 19, radiusY: 16, power: 2 },
+  { id: "forest", name: "Whisperwood", x: 42, y: 212, radiusX: 21, radiusY: 17, power: 2 },
+  { id: "lighthouseSouth", name: "South Light", x: 208, y: 212, radiusX: 16, radiusY: 14, power: 2 },
+];
+
+/** Bridges from Greenmeadow to each island, plus the fishing pier on Tidewatch. */
+export const BRIDGES = [
+  { fromX: 90, fromY: 62, toX: 58, toY: 48 }, // Hearth Isle
+  { fromX: 159, fromY: 63, toX: 200, toY: 45 }, // North Light
+  { fromX: 86, fromY: 130, toX: 55, toY: 130 }, // Harvest Isle
+  { fromX: 166, fromY: 128, toX: 196, toY: 128 }, // Tidewatch
+  { fromX: 92, fromY: 190, toX: 52, toY: 203 }, // Whisperwood
+  { fromX: 162, fromY: 186, toX: 198, toY: 204 }, // South Light
+  { fromX: 227, fromY: 132, toX: 239, toY: 132 }, // Tidewatch fishing pier
+];
+
+/** How far a point is from an island's centre: under 1 is inside its outline. */
+function islandShapeDistance(island: Island, px: number, py: number): number {
+  const dx = Math.abs(px - island.x) / island.radiusX;
+  const dy = Math.abs(py - island.y) / island.radiusY;
+  return (dx ** island.power + dy ** island.power) ** (1 / island.power);
+}
+
+/** A wobbly coastline, so the islands don't look like perfect ovals. */
+function coastWobble(island: Island, px: number, py: number): number {
+  const angle = Math.atan2((py - island.y) / island.radiusY, (px - island.x) / island.radiusX);
+  const seed = island.x * 0.37 + island.y * 0.11;
+  return 0.035 * Math.sin(3 * angle + seed) + 0.025 * Math.sin(7 * angle + seed * 2.3);
+}
+
+let landMask: Uint8Array | null = null;
+let coastMask: Uint8Array | null = null;
+
+function masks() {
+  if (landMask && coastMask) return { land: landMask, coast: coastMask };
+  const land = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+  for (let y = 0; y < WORLD_ROWS; y++) {
+    for (let x = 0; x < WORLD_COLS; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      if (ISLANDS.some((island) => islandShapeDistance(island, px, py) <= 1 + coastWobble(island, px, py))) land[y * WORLD_COLS + x] = 1;
+    }
+  }
+  // Sand: land within two tiles of the sea.
+  const coast = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+  const isLand = (x: number, y: number) => x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS && land[y * WORLD_COLS + x] === 1;
+  for (let y = 0; y < WORLD_ROWS; y++) {
+    for (let x = 0; x < WORLD_COLS; x++) {
+      if (!isLand(x, y)) continue;
+      search: for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!isLand(x + dx, y + dy)) {
+            coast[y * WORLD_COLS + x] = 1;
+            break search;
+          }
+        }
+      }
+    }
+  }
+  landMask = land;
+  coastMask = coast;
+  return { land, coast };
+}
+
+function inBounds(tileX: number, tileY: number) {
+  return tileX >= 0 && tileY >= 0 && tileX < WORLD_COLS && tileY < WORLD_ROWS;
+}
+
+export function isIslandTile(tileX: number, tileY: number): boolean {
+  return inBounds(tileX, tileY) && masks().land[tileY * WORLD_COLS + tileX] === 1;
+}
+
+/** Sandy land along the shore. */
+export function isCoastTile(tileX: number, tileY: number): boolean {
+  return inBounds(tileX, tileY) && masks().coast[tileY * WORLD_COLS + tileX] === 1;
+}
+
+/** Which island a point is on, if any (for map labels and NPC chatter). */
+export function islandAt(x: number, y: number): Island | undefined {
+  return ISLANDS.find((island) => islandShapeDistance(island, x, y) <= 1.05);
+}
+
+export function isBridgeTile(tileX: number, tileY: number): boolean {
+  return BRIDGES.some(({ fromX, fromY, toX, toY }) => {
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    const lengthSquared = dx * dx + dy * dy;
+    const progress = Math.min(1, Math.max(0, ((tileX - fromX) * dx + (tileY - fromY) * dy) / lengthSquared));
+    return Math.hypot(tileX - (fromX + progress * dx), tileY - (fromY + progress * dy)) <= 1.6;
+  });
+}
+
+export function isWaterTile(tileX: number, tileY: number): boolean {
+  return inBounds(tileX, tileY) && !isIslandTile(tileX, tileY) && !isBridgeTile(tileX, tileY);
+}
+
+/** Bridge tiles that cross open water (drawn as planks, not grass). */
+export function isOverWaterBridge(tileX: number, tileY: number): boolean {
+  return inBounds(tileX, tileY) && !isIslandTile(tileX, tileY) && isBridgeTile(tileX, tileY);
+}
+
+// --- Buildings ---------------------------------------------------------------
+
+export type BuildingVariant = "wood" | "red" | "stone" | "tree";
+export const BUILDING_WIDTH = 9;
+export const BUILDING_DEPTH = 6;
+/** The door is in the bottom row, this many tiles from the left edge. */
+export const BUILDING_DOOR_COL = 4;
+
+export interface BuildingSpot {
+  id: string;
+  x: number;
+  y: number;
+  variant: BuildingVariant;
+}
+
+const villageSpot = (id: string, x: number, y: number, variant: BuildingVariant): BuildingSpot => ({ id, ...at(x, y), variant });
+
+// Keep these twelve first and in this order: chest progress is saved by index.
+export const VILLAGE_BUILDINGS: BuildingSpot[] = [
+  villageSpot("north-wood", 12, 8, "wood"),
+  villageSpot("north-red", 28, 8, "red"),
+  villageSpot("north-stone", 44, 8, "stone"),
+  villageSpot("northeast-red", 60, 10, "red"),
+  villageSpot("middle-west-red", 12, 24, "red"),
+  villageSpot("middle-wood", 28, 24, "wood"),
+  villageSpot("middle-stone", 44, 24, "stone"),
+  villageSpot("middle-east-wood", 60, 24, "wood"),
+  villageSpot("southwest-stone", 12, 42, "stone"),
+  villageSpot("south-red", 28, 42, "red"),
+  villageSpot("south-wood", 44, 42, "wood"),
+  villageSpot("southeast-stone", 60, 42, "stone"),
+];
+
+export const ISLAND_BUILDINGS: BuildingSpot[] = [
+  { id: "hearth-wood", x: 24, y: 34, variant: "wood" },
+  { id: "hearth-red", x: 40, y: 32, variant: "red" },
+  { id: "hearth-stone", x: 30, y: 48, variant: "stone" },
+  { id: "north-light-cottage", x: 210, y: 40, variant: "stone" },
+  { id: "harvest-farmhouse", x: 24, y: 120, variant: "wood" },
+  { id: "tidewatch-red", x: 210, y: 118, variant: "red" },
+  { id: "south-light-cottage", x: 198, y: 206, variant: "wood" },
+];
+
+export const ALL_BUILDINGS = [...VILLAGE_BUILDINGS, ...ISLAND_BUILDINGS];
+
+// --- Island landmarks ----------------------------------------------------------
+
+/** Tower centres. */
+export const LIGHTHOUSES = [
+  { x: 202, y: 35 },
+  { x: 216, y: 211 },
+];
+
+/** The trunk centre of the tree house on Whisperwood; you climb in from the south. */
+export const TREEHOUSE = { id: "treehouse", x: 38.5, y: 210.5 };
+
+/** Wooden decking where the Tidewatch pier meets the shore. */
+export const DOCK = { x: 224, y: 130 };
+
+// --- Greenmeadow features ------------------------------------------------------
+
+export const POND = rect(4, 35, 8, 5);
+export const POND_CENTER = { x: POND.x + POND.width / 2, y: POND.y + POND.height / 2 };
+export const CRAFTING_TABLE = at(14.5, 37.5);
+/** Just south of the village, beside the road down to the farm. */
+export const MARKET = at(30, 52);
+export const DEFAULT_SPAWN = at(10, 20);
+export const SIGNPOST = at(38, 50);
+
+export function isPondWater(tileX: number, tileY: number): boolean {
+  const dx = (tileX + 0.5 - POND_CENTER.x) / (POND.width / 2);
+  const dy = (tileY + 0.5 - POND_CENTER.y) / (POND.height / 2);
+  return dx * dx + dy * dy <= 1;
+}
+
+const VILLAGE_ROADS_Y = [16, 32, 48];
+
+export function getVillagePaths(): TileRect[] {
+  const paths: TileRect[] = [
+    rect(5, 16, 70, 2),
+    rect(5, 32, 70, 2),
+    rect(5, 48, 70, 2),
+    rect(73, 49, 6, 8),
+    rect(39, 16, 2, 34),
+    rect(32, 56, 8, 2), // market front, joining the farm road
+  ];
+  for (const spot of VILLAGE_BUILDINGS) {
+    const doorY = spot.y - OY + BUILDING_DEPTH - 1;
+    const nextRoadY = VILLAGE_ROADS_Y.find((roadY) => roadY >= doorY) ?? 48;
+    paths.push(rect(spot.x - OX + 3, doorY, 3, nextRoadY - doorY + 2));
+  }
+  return [...paths, ...SOUTH_PATHS, ...BRIDGE_PATHS, ...ISLAND_PATHS];
+}
+
+// --- South district ------------------------------------------------------------
+
+export const SOUTH_PATHS: TileRect[] = [
+  rect(39, 50, 2, 72),
+  rect(8, 120, 62, 2),
+  rect(39, 122, 2, 16),
+];
+
+/** Roads from Greenmeadow's paths out to each bridge. */
+const BRIDGE_PATHS: TileRect[] = [
+  rect(2, 83, 37, 2), // west to Harvest Isle
+  rect(41, 81, 41, 2), // east to Tidewatch
+  rect(8, 122, 2, 23), // south-west to Whisperwood
+  rect(68, 120, 2, 21), // south-east to South Light
+  rect(68, 139, 11, 2),
+];
+
+/** Little paths on the outer islands. */
+const ISLAND_PATHS: TileRect[] = [
+  { x: 22, y: 41, width: 30, height: 2 }, // Hearth Isle main street
+  { x: 27, y: 39, width: 3, height: 3 },
+  { x: 43, y: 37, width: 3, height: 5 },
+  { x: 33, y: 53, width: 3, height: 4 },
+  { x: 52, y: 41, width: 4, height: 7 },
+  { x: 201, y: 37, width: 2, height: 9 }, // North Light
+  { x: 213, y: 45, width: 3, height: 3 },
+  { x: 203, y: 46, width: 12, height: 2 },
+  { x: 27, y: 125, width: 3, height: 8 }, // Harvest Isle farmhouse round the fields
+  { x: 27, y: 131, width: 6, height: 2 },
+  { x: 31, y: 131, width: 2, height: 12 },
+  { x: 31, y: 141, width: 25, height: 2 },
+  { x: 54, y: 129, width: 2, height: 14 },
+  { x: 213, y: 123, width: 3, height: 6 }, // Tidewatch house to the pier
+  { x: 197, y: 128, width: 30, height: 2 },
+  { x: 196, y: 204, width: 2, height: 11 }, // South Light
+  { x: 201, y: 211, width: 3, height: 3 },
+  { x: 196, y: 213, width: 18, height: 2 },
+  { x: 37, y: 212, width: 3, height: 8 }, // Whisperwood trail to the tree house
+  { x: 34, y: 212, width: 5, height: 2 },
+  { x: 34, y: 205, width: 2, height: 9 },
+  { x: 34, y: 205, width: 19, height: 2 },
+];
+
+export interface FarmPlot extends TileRect {
+  crop: "wheat" | "cabbage" | "pumpkin";
+}
+
+export const FIELD_PLOTS: FarmPlot[] = [
+  { ...rect(12, 100, 8, 7), crop: "wheat" },
+  { ...rect(22, 100, 8, 7), crop: "cabbage" },
+  { ...rect(12, 109, 18, 7), crop: "pumpkin" },
+  // Harvest Isle
+  { x: 34, y: 126, width: 7, height: 4, crop: "wheat" },
+  { x: 43, y: 126, width: 8, height: 4, crop: "cabbage" },
+  { x: 34, y: 134, width: 17, height: 5, crop: "pumpkin" },
+];
+
+/** Fenced fields; each has a gate in its bottom fence and a scarecrow. */
+export const FARMS: Array<{ fence: TileRect; gateX: number; scarecrow: { x: number; y: number } }> = [
+  { fence: rect(11, 99, 20, 18), gateX: 20 + OX, scarecrow: at(21, 104) },
+  { fence: { x: 33, y: 125, width: 19, height: 15 }, gateX: 41, scarecrow: { x: 42, y: 128 } },
+];
+export const WINDMILL = at(16, 129);
+export const BARN = rect(44, 92, 9, 6);
+export const PEN = rect(44, 102, 14, 10);
+export const MINE = at(40, 140);
+
+export const ROCK_SPOTS = [
+  at(7, 58),
+  at(72, 60),
+  at(76, 68),
+  at(35, 135),
+  at(45, 134),
+  at(37, 132),
+  at(44, 137),
+  { x: 20, y: 52 },
+  { x: 214, y: 32 },
+  { x: 205, y: 135 },
+  { x: 222, y: 120 },
+  { x: 48, y: 220 },
+  { x: 30, y: 205 },
+  { x: 214, y: 220 },
+  { x: 50, y: 118 },
+];
+
+/** Areas kept clear of trees and flowers. */
+export function getOpenGroundExclusions(): TileRect[] {
+  const [lightN, lightS] = LIGHTHOUSES;
+  return [
+    { x: POND.x - 1, y: POND.y - 1, width: POND.width + 2, height: POND.height + 2 },
+    { x: Math.floor(CRAFTING_TABLE.x) - 1, y: Math.floor(CRAFTING_TABLE.y) - 1, width: 4, height: 4 },
+    { x: MARKET.x - 1, y: MARKET.y - 1, width: 7, height: 6 },
+    rect(12, 32, 4, 5),
+    rect(74, 53, 5, 5),
+    ...FARMS.map(({ fence }) => ({ x: fence.x - 1, y: fence.y - 1, width: fence.width + 3, height: fence.height + 4 })),
+    rect(11, 123, 10, 10),
+    rect(42, 90, 18, 24),
+    rect(28, 131, 24, 21),
+    rect(36, 46, 6, 5),
+    { x: Math.floor(CRAFTING_TABLE.x) + 1, y: Math.floor(CRAFTING_TABLE.y), width: 8, height: 3 }, // bonfires
+    { x: lightN.x - 3, y: lightN.y - 3, width: 7, height: 7 },
+    { x: lightS.x - 3, y: lightS.y - 3, width: 7, height: 7 },
+    { x: Math.floor(TREEHOUSE.x) - 4, y: Math.floor(TREEHOUSE.y) - 4, width: 9, height: 9 },
+    { x: DOCK.x - 2, y: DOCK.y - 2, width: 5, height: 5 },
+    ...getVillagePaths(),
+  ];
+}
+
+export function isOpenGround(tileX: number, tileY: number, exclusions: TileRect[]): boolean {
+  if (!isIslandTile(tileX, tileY) || isCoastTile(tileX, tileY) || isBridgeTile(tileX, tileY)) return false;
+  const nearBuilding = ALL_BUILDINGS.some(
+    (spot) =>
+      tileX >= spot.x - 1 &&
+      tileX <= spot.x + BUILDING_WIDTH &&
+      tileY >= spot.y - 1 &&
+      tileY <= spot.y + BUILDING_DEPTH,
+  );
+  if (nearBuilding) return false;
+  return !exclusions.some(
+    (r) => tileX >= r.x && tileX < r.x + r.width && tileY >= r.y && tileY < r.y + r.height,
+  );
+}
+
+// --- People --------------------------------------------------------------------
+
+export type Look = "wizard" | "villagerA" | "villagerB" | "elder" | "girl";
+export type NpcActivity = "wander" | "fishing" | "chopping" | "idle" | "shopkeeper";
+export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood";
+
+export interface NpcDef {
+  x: number;
+  y: number;
+  look: Look;
+  name?: string;
+  activity?: NpcActivity;
+  questId?: SideQuestKey;
+  lines?: string[];
+}
+
+const villager = (x: number, y: number, def: Omit<NpcDef, "x" | "y">): NpcDef => ({ ...at(x, y), ...def });
+
+export const NPCS: NpcDef[] = [
+  // Greenmeadow
+  villager(6, 20, { look: "wizard" }),
+  villager(20, 20, { look: "elder" }),
+  villager(33, 56, { look: "girl", name: "Market Keeper", activity: "shopkeeper" }),
+  villager(52, 20, { look: "villagerA" }),
+  villager(68, 20, { look: "villagerB" }),
+  villager(30, 36, { look: "girl" }),
+  villager(20, 36, { look: "elder" }),
+  villager(36, 36, { look: "villagerA" }),
+  villager(52, 36, { look: "wizard" }),
+  villager(68, 36, { look: "villagerB" }),
+  villager(6, 55, { look: "girl" }),
+  villager(36, 62, { look: "villagerA" }),
+  { x: POND.x - 0.6, y: POND_CENTER.y - 0.25, look: "villagerB", name: "Finn", activity: "fishing" },
+  { x: POND_CENTER.x - 0.5, y: POND.y - 0.55, look: "elder", name: "Old Brook", activity: "fishing" },
+  villager(76, 55, { look: "villagerA", name: "Meadow Guide", activity: "chopping", questId: "meadowWood" }),
+  villager(33, 108, {
+    look: "villagerA", name: "Farmer Hale", activity: "idle",
+    lines: [
+      "Welcome to the south farm! Wheat, cabbages and pumpkins this year.",
+      "The windmill grinds our flour. Mind the sheep, they wander.",
+    ],
+  }),
+  villager(44, 136, {
+    look: "elder", name: "Miner Dell", activity: "idle",
+    lines: [
+      "This is the old Greenmeadow mine.",
+      "Loose rocks lie all around the entrance. Pick them up, they make fine throwing stones.",
+    ],
+  }),
+  villager(50, 100, {
+    look: "girl", name: "Shepherd Wren", activity: "idle",
+    lines: [
+      "These are my sheep and chickens.",
+      "They're safe inside the fence, but slimes come out after dark.",
+    ],
+  }),
+  villager(44, 80, {
+    look: "wizard", name: "Bridge Sage",
+    lines: [
+      "Six bridges lead from Greenmeadow to the outer islands.",
+      "Press M to see the whole world map.",
+    ],
+  }),
+
+  // Hearth Isle
+  { x: 36, y: 44, look: "girl", name: "Island Gardener", lines: ["Hearth Isle has the best flower beds in the sea.", "The houses here are open; step inside and say hello."] },
+  { x: 47, y: 45, look: "villagerB", name: "Potter Jun", activity: "idle", lines: ["I fire my pots in the stone house kiln.", "Greenmeadow is just over the bridge to the east."] },
+  { x: 22, y: 45, look: "elder", name: "Granny Fern", lines: ["I've lived on Hearth Isle all my life.", "On clear nights you can see both lighthouses from here."] },
+  { x: 44, y: 55, look: "villagerA" },
+
+  // North Light
+  { x: 205, y: 41, look: "elder", name: "Lighthouse Keeper", questId: "lighthouseWood" },
+  { x: 214, y: 50, look: "wizard", name: "Stargazer Nim", lines: ["The North Light guides the boats home.", "Its beam sweeps the sea all night long."] },
+
+  // Harvest Isle
+  { x: 42, y: 142, look: "girl", name: "Farmer Tilly", activity: "idle", lines: ["Harvest Isle feeds half of Greenmeadow!", "Come back at harvest time, the pumpkins get huge."] },
+  { x: 24, y: 133, look: "villagerA", name: "Farmhand Bo", lines: ["Up at dawn, in bed at dusk. That's farm life.", "The farmhouse chest has something for travelers."] },
+
+  // Tidewatch
+  { x: 236, y: 132, look: "villagerA", name: "Tidewatch Fisher", activity: "idle", questId: "islandFish" },
+  { x: 199, y: 131, look: "villagerB", name: "Bridge Warden", lines: ["Welcome to Tidewatch!", "Walk out on the pier and you'll find our fisher."] },
+  { x: 217, y: 136, look: "girl", name: "Net-mender Pia", lines: ["These nets won't fix themselves.", "The sea's calm today. Good fishing weather."] },
+
+  // Whisperwood
+  {
+    x: 41, y: 217, look: "villagerB", name: "Ranger Ash", activity: "idle",
+    lines: [
+      "Welcome to Whisperwood. That's my tree house up there.",
+      "Climb the ladder if you need a rest. There's a bed, and a chest you can keep things in.",
+    ],
+  },
+
+  // South Light
+  { x: 212, y: 216, look: "elder", name: "Keeper Gale", activity: "idle", lines: ["The South Light has burned for a hundred years.", "I keep the lamp lit and the gulls away."] },
+  { x: 205, y: 219, look: "villagerA", name: "Gull Watcher Tam", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
+];
+
+export function defaultNpcName(look: Look): string {
+  return look === "elder" ? "Elder Moss" : look === "wizard" ? "Green Seer" : look === "girl" ? "Mira" : "Rowan";
+}
+
+export function defaultNpcLines(look: Look): string[] {
+  if (look === "wizard") return ["The old forest is awake today.", "Stay on the village paths and you will be welcome."];
+  if (look === "elder") return ["Good to see a young traveler.", "There are many warm houses beyond the green."];
+  if (look === "girl") return ["Hello! I am gathering flowers for the village.", "You can come inside the houses through their doors."];
+  return ["Welcome to Greenmeadow.", "The market stalls are open; stop by for a visit."];
+}

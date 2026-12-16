@@ -1,5 +1,5 @@
-import Phaser from "phaser";
 import { INVENTORY_ITEMS, type Inventory } from "./inventory";
+import { renderItemIcons } from "./render/itemIcons";
 
 export interface HudState {
   hp: number;
@@ -55,7 +55,9 @@ const DEFAULTS: Required<HudLineOptions> = {
 };
 
 let root: HTMLDivElement | null = null;
-let currentGame: Phaser.Game | null = null;
+let currentCanvas: HTMLCanvasElement | null = null;
+const BASE_WIDTH = 800;
+const BASE_HEIGHT = 600;
 const lines = new Map<string, LineEntry>();
 let inventoryBar: HTMLDivElement | null = null;
 let inventorySlots: HTMLDivElement[] = [];
@@ -73,9 +75,9 @@ let modalSaveHandler: (() => string) | null = null;
 let modalCloseHandler: (() => void) | null = null;
 let hudSuppressed = false;
 
-export function initHud(game: Phaser.Game) {
+export function initHud(canvas: HTMLCanvasElement) {
   if (root) return;
-  currentGame = game;
+  currentCanvas = canvas;
 
   root = document.createElement("div");
   root.id = "dom-hud";
@@ -90,26 +92,27 @@ export function initHud(game: Phaser.Game) {
   createInventoryModal();
 
   window.addEventListener("resize", syncLayout);
-  game.scale.on(Phaser.Scale.Events.RESIZE, syncLayout);
   syncLayout();
 }
 
+// The HUD is laid out on an 800x600 page, fitted (and centred) inside the canvas.
 function getScale(): number {
-  if (!currentGame) return 1;
-  const rect = currentGame.canvas.getBoundingClientRect();
-  const gameWidth = typeof currentGame.config.width === "number" ? currentGame.config.width : 800;
-  return rect.width / gameWidth;
+  if (!currentCanvas) return 1;
+  const rect = currentCanvas.getBoundingClientRect();
+  return Math.min(rect.width / BASE_WIDTH, rect.height / BASE_HEIGHT);
 }
 
 function syncLayout() {
-  if (!root || !currentGame) return;
-  const rect = currentGame.canvas.getBoundingClientRect();
-  root.style.left = `${rect.left}px`;
-  root.style.top = `${rect.top}px`;
-  root.style.width = `${rect.width}px`;
-  root.style.height = `${rect.height}px`;
-
+  if (!root || !currentCanvas) return;
+  const rect = currentCanvas.getBoundingClientRect();
   const scale = getScale();
+  const width = BASE_WIDTH * scale;
+  const height = BASE_HEIGHT * scale;
+  root.style.left = `${rect.left + (rect.width - width) / 2}px`;
+  root.style.top = `${rect.top + (rect.height - height) / 2}px`;
+  root.style.width = `${width}px`;
+  root.style.height = `${height}px`;
+
   for (const entry of lines.values()) applyLine(entry, scale);
   if (inventoryBar) {
     Object.assign(inventoryBar.style, {
@@ -152,6 +155,7 @@ function createInventoryBar() {
   inventorySlots = [];
   inventoryKeys = [];
   inventoryLabels = [];
+  const icons = renderItemIcons(INVENTORY_ITEMS.map((item) => item.id));
   for (const [index, item] of INVENTORY_ITEMS.entries()) {
     const slot = document.createElement("div");
     Object.assign(slot.style, {
@@ -198,7 +202,17 @@ function createInventoryBar() {
       overflow: "hidden",
     });
 
-    slot.append(key, label);
+    const iconUrl = icons[item.id];
+    if (iconUrl) {
+      const icon = document.createElement("img");
+      icon.src = iconUrl;
+      icon.alt = "";
+      icon.draggable = false;
+      Object.assign(icon.style, { height: "62%", maxWidth: "90%", objectFit: "contain", pointerEvents: "none" });
+      slot.append(key, icon, label);
+    } else {
+      slot.append(key, label);
+    }
     inventoryBar.appendChild(slot);
     inventorySlots.push(slot);
     inventoryKeys.push(key);

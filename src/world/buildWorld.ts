@@ -1,0 +1,1005 @@
+import * as THREE from "three";
+import { Rng } from "../core/rng";
+import type { Collision, Solid } from "../game/collision";
+import { buildChicken, buildSheep, TreeField, type TreeKind } from "../render/models";
+import { Batcher, boxMesh, mat, textSign } from "../render/voxel";
+import {
+  ALL_BUILDINGS,
+  BARN,
+  BUILDING_DEPTH,
+  BUILDING_DOOR_COL,
+  BUILDING_WIDTH,
+  CRAFTING_TABLE,
+  DOCK,
+  FARMS,
+  FIELD_PLOTS,
+  getOpenGroundExclusions,
+  getVillagePaths,
+  isCoastTile,
+  isIslandTile,
+  ISLANDS,
+  isOpenGround,
+  isOverWaterBridge,
+  isPondWater,
+  isWaterTile,
+  MARKET,
+  MINE,
+  OCEAN,
+  PEN,
+  POND,
+  POND_CENTER,
+  LIGHTHOUSES,
+  ROCK_SPOTS,
+  SIGNPOST,
+  TREEHOUSE,
+  WINDMILL,
+  WORLD_COLS,
+  WORLD_ROWS,
+  type BuildingSpot,
+  type BuildingVariant,
+  type TileRect,
+} from "./layout";
+
+export interface LightSource {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  intensity: number;
+  range: number;
+  flicker?: boolean;
+}
+
+export interface Door {
+  spot: BuildingSpot;
+  buildingId: number;
+  x: number;
+  z: number;
+  open: boolean;
+  mesh: THREE.Object3D;
+  solid: Solid;
+  zone: { minX: number; maxX: number; minZ: number; maxZ: number };
+  returnX: number;
+  returnZ: number;
+  /** Prompt shown before it opens; houses say "Open door". */
+  label?: string;
+}
+
+export interface TreeResource {
+  index: number;
+  x: number;
+  z: number;
+  hits: number;
+  solid: Solid;
+  shakeUntil: number;
+}
+
+export interface RockResource {
+  mesh: THREE.Object3D;
+  solid?: Solid;
+  x: number;
+  z: number;
+  thrown: boolean;
+  vx: number;
+  vz: number;
+  flyUntil: number;
+}
+
+export interface Animal {
+  root: THREE.Group;
+  head: THREE.Object3D;
+  kind: "sheep" | "chicken";
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  waitUntil: number;
+  speed: number;
+  bounds: TileRect;
+}
+
+export interface WorldObjects {
+  doors: Door[];
+  trees: TreeResource[];
+  treeField: TreeField;
+  rocks: RockResource[];
+  lights: LightSource[];
+  windmillSails: THREE.Object3D;
+  /** Lighthouse lamp beams, turned by the game each frame. */
+  beams: THREE.Object3D[];
+  animals: Animal[];
+  glints: THREE.Mesh[];
+  water: THREE.Mesh;
+  pondWater: THREE.Mesh;
+  windowMaterial: THREE.MeshStandardMaterial;
+  stumps: THREE.Group;
+  bonfireGroup: THREE.Group;
+}
+
+// --- Ground ------------------------------------------------------------------------
+
+const GRASS = [0x7cc35a, 0x76bd54, 0x82c960, 0x72b852];
+const PATH = [0x8a6142, 0x805a3b, 0x936a48];
+const SAND = [0xd8bd7f, 0xcfb274];
+
+const Tile = { Land: 0, Ocean: 1, Pond: 2 } as const;
+
+function buildGround(group: THREE.Group, rng: Rng) {
+  const kinds = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+  const colors = new Uint32Array(WORLD_COLS * WORLD_ROWS);
+  const pathTiles = new Set<number>();
+  for (const p of getVillagePaths()) {
+    for (let y = p.y; y < p.y + p.height; y++) for (let x = p.x; x < p.x + p.width; x++) pathTiles.add(y * WORLD_COLS + x);
+  }
+  const fieldTile = (x: number, y: number) =>
+    FIELD_PLOTS.some((p) => x >= p.x && x < p.x + p.width && y >= p.y && y < p.y + p.height);
+
+  for (let y = 0; y < WORLD_ROWS; y++) {
+    for (let x = 0; x < WORLD_COLS; x++) {
+      const i = y * WORLD_COLS + x;
+      if (isWaterTile(x, y)) {
+        kinds[i] = Tile.Ocean;
+        continue;
+      }
+      if (isPondWater(x, y)) {
+        kinds[i] = Tile.Pond;
+        continue;
+      }
+      let color: number;
+      if (isOverWaterBridge(x, y)) color = (x + y) % 2 ? 0xa86f42 : 0x98633b;
+      else if (pathTiles.has(i)) color = rng.pick(PATH);
+      else if (fieldTile(x, y)) color = y % 2 ? 0x6b4a2e : 0x5c3f26;
+      else if (isCoastTile(x, y)) color = rng.pick(SAND);
+      else {
+        const roll = rng.frac();
+        color = roll < 0.55 ? GRASS[0] : roll < 0.75 ? GRASS[1] : roll < 0.9 ? GRASS[2] : GRASS[3];
+      }
+      colors[i] = color;
+    }
+  }
+
+  const isLand = (x: number, y: number) =>
+    x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS && kinds[y * WORLD_COLS + x] === Tile.Land;
+
+  const CHUNK = 25;
+  const c = new THREE.Color();
+  for (let cy = 0; cy < WORLD_ROWS; cy += CHUNK) {
+    for (let cx = 0; cx < WORLD_COLS; cx += CHUNK) {
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const cols: number[] = [];
+      const quad = (pts: number[][], n: number[], color: number, shade = 1) => {
+        c.setHex(color).multiplyScalar(shade);
+        for (const idx of [0, 1, 2, 0, 2, 3]) {
+          positions.push(...pts[idx]);
+          normals.push(...n);
+          cols.push(c.r, c.g, c.b);
+        }
+      };
+      for (let y = cy; y < Math.min(cy + CHUNK, WORLD_ROWS); y++) {
+        for (let x = cx; x < Math.min(cx + CHUNK, WORLD_COLS); x++) {
+          if (!isLand(x, y)) continue;
+          const color = colors[y * WORLD_COLS + x];
+          quad([[x, 0, y], [x, 0, y + 1], [x + 1, 0, y + 1], [x + 1, 0, y]], [0, 1, 0], color);
+          const bridge = isOverWaterBridge(x, y);
+          const side = bridge ? 0x6e4528 : 0x7f5434;
+          const depth = isPondWater(x, y + 1) || isPondWater(x, y - 1) || isPondWater(x + 1, y) || isPondWater(x - 1, y) ? -0.7 : -1.6;
+          if (!isLand(x, y + 1)) quad([[x, 0, y + 1], [x, depth, y + 1], [x + 1, depth, y + 1], [x + 1, 0, y + 1]], [0, 0, 1], side, 0.95);
+          if (!isLand(x, y - 1)) quad([[x + 1, 0, y], [x + 1, depth, y], [x, depth, y], [x, 0, y]], [0, 0, -1], side, 0.8);
+          if (!isLand(x + 1, y)) quad([[x + 1, 0, y + 1], [x + 1, depth, y + 1], [x + 1, depth, y], [x + 1, 0, y]], [1, 0, 0], side, 0.88);
+          if (!isLand(x - 1, y)) quad([[x, 0, y], [x, depth, y], [x, depth, y + 1], [x, 0, y + 1]], [-1, 0, 0], side, 0.88);
+        }
+      }
+      if (positions.length === 0) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+      geometry.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+      geometry.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
+
+  // Cliff skirt round the outside of the map, so it reads as a floating island.
+  const skirt = new THREE.Mesh(
+    new THREE.BoxGeometry(WORLD_COLS, 3, WORLD_ROWS),
+    new THREE.MeshStandardMaterial({ color: 0x6b4429, roughness: 1 }),
+  );
+  skirt.position.set(WORLD_COLS / 2, -3.1, WORLD_ROWS / 2);
+  group.add(skirt);
+}
+
+/** Dark edging along paths and white foam on the shore, like the 3D map page. */
+function buildEdges(batch: Batcher) {
+  const pathTiles = new Set<number>();
+  for (const p of getVillagePaths()) {
+    for (let y = p.y; y < p.y + p.height; y++) for (let x = p.x; x < p.x + p.width; x++) pathTiles.add(y * WORLD_COLS + x);
+  }
+  const isPath = (x: number, y: number) => pathTiles.has(y * WORLD_COLS + x);
+  for (const key of pathTiles) {
+    const x = key % WORLD_COLS;
+    const y = Math.floor(key / WORLD_COLS);
+    if (isWaterTile(x, y) || isPondWater(x, y)) continue;
+    if (!isPath(x, y - 1)) batch.box(1, 0.05, 0.1, 0x5a3b25, x + 0.5, 0, y + 0.05, { cast: false });
+    if (!isPath(x, y + 1)) batch.box(1, 0.05, 0.1, 0x5a3b25, x + 0.5, 0, y + 0.95, { cast: false });
+    if (!isPath(x - 1, y)) batch.box(0.1, 0.05, 1, 0x5a3b25, x + 0.05, 0, y + 0.5, { cast: false });
+    if (!isPath(x + 1, y)) batch.box(0.1, 0.05, 1, 0x5a3b25, x + 0.95, 0, y + 0.5, { cast: false });
+  }
+  // Railing posts along the bridges and the pier.
+  for (let y = 0; y < WORLD_ROWS; y++) {
+    for (let x = 0; x < WORLD_COLS; x++) {
+      if (!isOverWaterBridge(x, y) || (x + y) % 2) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!isWaterTile(x + dx, y + dy)) continue;
+        batch.box(0.16, 0.75, 0.16, 0x6b4226, x + 0.5 + dx * 0.4, 0, y + 0.5 + dy * 0.4);
+      }
+    }
+  }
+
+  const rng = new Rng("foam");
+  const land = (x: number, y: number) => !isWaterTile(x, y) && x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS;
+  for (let y = OCEAN.y; y < OCEAN.y + OCEAN.height; y++) {
+    for (let x = OCEAN.x; x < OCEAN.x + OCEAN.width; x++) {
+      if (!isWaterTile(x, y)) continue;
+      const near = land(x - 1, y) || land(x + 1, y) || land(x, y - 1) || land(x, y + 1);
+      if (!near || isOverWaterBridge(x - 1, y) || isOverWaterBridge(x + 1, y) || isOverWaterBridge(x, y - 1) || isOverWaterBridge(x, y + 1)) continue;
+      batch.box(0.55 + rng.frac() * 0.3, 0.05, 0.55 + rng.frac() * 0.3, 0xeaf8f6, x + 0.5, -0.31, y + 0.5, { cast: false });
+    }
+  }
+}
+
+function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
+  const seabed = new THREE.Mesh(
+    new THREE.PlaneGeometry(OCEAN.width, OCEAN.height),
+    new THREE.MeshStandardMaterial({ color: 0xc5a66c, roughness: 1 }),
+  );
+  seabed.rotation.x = -Math.PI / 2;
+  seabed.position.set(OCEAN.x + OCEAN.width / 2, -1.55, OCEAN.y + OCEAN.height / 2);
+  group.add(seabed);
+
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(OCEAN.width, OCEAN.height),
+    new THREE.MeshStandardMaterial({ color: 0x2f8fb0, transparent: true, opacity: 0.82, roughness: 0.2, metalness: 0.1 }),
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(OCEAN.x + OCEAN.width / 2, -0.32, OCEAN.y + OCEAN.height / 2);
+  water.receiveShadow = true;
+  group.add(water);
+  objects.water = water;
+
+  // Glints in three groups that fade in and out at different times.
+  const rng = new Rng("water-glints");
+  const glints: THREE.Mesh[] = [];
+  for (let layer = 0; layer < 3; layer++) {
+    const positions: THREE.Matrix4[] = [];
+    for (let i = 0; i < 2600; i++) {
+      const x = OCEAN.x + rng.frac() * OCEAN.width;
+      const z = OCEAN.y + rng.frac() * OCEAN.height;
+      if (!isWaterTile(Math.floor(x), Math.floor(z))) continue;
+      positions.push(new THREE.Matrix4().compose(
+        new THREE.Vector3(x, -0.3, z),
+        new THREE.Quaternion(),
+        new THREE.Vector3(0.5 + rng.frac() * 0.6, 0.02, 0.07),
+      ));
+    }
+    const material = new THREE.MeshBasicMaterial({ color: 0xd6f4fb, transparent: true, opacity: 0 });
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, positions.length);
+    positions.forEach((m, i) => mesh.setMatrixAt(i, m));
+    glints.push(mesh);
+    group.add(mesh);
+  }
+  objects.glints = glints;
+
+  // Pond
+  const pondBed = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshStandardMaterial({ color: 0x5a7a5a, roughness: 1 }));
+  pondBed.rotation.x = -Math.PI / 2;
+  pondBed.scale.set(POND.width / 2 + 0.6, POND.height / 2 + 0.6, 1);
+  pondBed.position.set(POND_CENTER.x, -0.68, POND_CENTER.y);
+  group.add(pondBed);
+  const pondWater = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 32),
+    new THREE.MeshStandardMaterial({ color: 0x3e91a4, transparent: true, opacity: 0.85, roughness: 0.15 }),
+  );
+  pondWater.rotation.x = -Math.PI / 2;
+  pondWater.scale.set(POND.width / 2 + 0.6, POND.height / 2 + 0.6, 1);
+  pondWater.position.set(POND_CENTER.x, -0.18, POND_CENTER.y);
+  pondWater.receiveShadow = true;
+  group.add(pondWater);
+  objects.pondWater = pondWater;
+}
+
+// --- Buildings ---------------------------------------------------------------------
+
+const BUILDING_STYLE: Record<BuildingVariant, { wall: number; roof: number; trim: number }> = {
+  wood: { wall: 0xd2b48a, roof: 0x4a78c2, trim: 0x7a5030 },
+  red: { wall: 0xb5533f, roof: 0xc0473a, trim: 0x6e3a26 },
+  stone: { wall: 0xa9a9a2, roof: 0x4a78c2, trim: 0x6f6d68 },
+  tree: { wall: 0x9a6a3c, roof: 0x4f8a3a, trim: 0x5b3a22 },
+};
+
+function buildHouse(
+  group: THREE.Group,
+  batch: Batcher,
+  collision: Collision,
+  spot: BuildingSpot,
+  buildingId: number,
+  windowMaterial: THREE.MeshStandardMaterial,
+  lights: LightSource[],
+): Door {
+  const style = BUILDING_STYLE[spot.variant];
+  const x0 = spot.x + 0.15;
+  const x1 = spot.x + BUILDING_WIDTH - 0.15;
+  const z0 = spot.y + 0.6;
+  const z1 = spot.y + BUILDING_DEPTH - 0.02;
+  const w = x1 - x0;
+  const d = z1 - z0;
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
+  const h = 3.1;
+
+  batch.box(w, h, d, style.wall, cx, 0, cz);
+  for (const [sx, sz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) batch.box(0.35, h, 0.35, style.trim, sx, 0, sz);
+  batch.box(w + 0.1, 0.25, d + 0.1, style.trim, cx, h - 0.25, cz);
+  if (spot.variant === "stone") {
+    for (let row = 0; row < 3; row++) for (let i = 0; i < 6; i++) {
+      batch.box(0.6, 0.18, 0.04, 0x8f8f88, x0 + 0.8 + i * 1.4 + (row % 2) * 0.7, 0.4 + row * 0.9, z1 + 0.01);
+    }
+  }
+
+  // Gabled roof running east-west.
+  const roofMat = mat(style.roof);
+  const slope = new THREE.BoxGeometry(w + 0.8, 0.3, d / 2 + 0.75);
+  for (const s of [-1, 1]) {
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(cx, h + 0.95, cz + s * (d / 4 + 0.2)),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(s * 0.62, 0, 0)),
+      new THREE.Vector3(1, 1, 1),
+    );
+    batch.add(slope, roofMat, m, cx, cz);
+  }
+  const tri = new THREE.Shape([new THREE.Vector2(-d / 2, 0), new THREE.Vector2(d / 2, 0), new THREE.Vector2(0, 1.6)]);
+  const gable = new THREE.ExtrudeGeometry(tri, { depth: w - 0.02, bevelEnabled: false });
+  const gm = new THREE.Matrix4().compose(
+    new THREE.Vector3(x0 + 0.01, h, cz),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)),
+    new THREE.Vector3(1, 1, 1),
+  );
+  batch.add(gable, mat(style.wall), gm, cx, cz);
+  batch.box(w + 0.9, 0.26, 0.4, style.trim, cx, h + 1.65, cz);
+  batch.box(0.7, 1.5, 0.7, 0x8c8a86, x1 - 1.6, h + 0.7, cz - 0.6);
+
+  // Door, doorway and lamp
+  const doorX = spot.x + BUILDING_DOOR_COL + 0.5;
+  batch.box(1.5, 2.0, 0.08, 0x1a1412, doorX, 0, z1 + 0.02, { cast: false });
+  batch.box(1.8, 0.2, 0.2, style.trim, doorX, 2.0, z1 + 0.08);
+  const door = boxMesh(1.3, 1.9, 0.12, 0x6b4226, doorX, 0, z1 + 0.08);
+  door.add(boxMesh(0.12 / 1.3, 0.12 / 1.9, 1.2, 0xe6c35c, 0.3, 0.05, 0.4));
+  group.add(door);
+  batch.box(0.25, 0.3, 0.25, 0xffd27a, doorX + 1.05, 2.1, z1 + 0.15, { emissive: 0xff9a30, emissiveIntensity: 0.6, cast: false });
+  lights.push({ x: doorX + 1.05, y: 2.3, z: z1 + 0.6, color: 0xffb060, intensity: 5, range: 6 });
+
+  // Windows (they glow at night through the shared material)
+  for (const wx of [x0 + 1.6, x1 - 1.6]) {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(wx, 1.75, z1 + 0.03), new THREE.Quaternion(), new THREE.Vector3(1.1, 1, 0.08));
+    batch.add(new THREE.BoxGeometry(1, 1, 1), windowMaterial, m, wx, z1, false);
+    batch.box(1.3, 0.14, 0.22, style.trim, wx, 1.17, z1 + 0.1);
+    batch.box(0.1, 1, 0.1, style.trim, wx, 1.25, z1 + 0.07);
+  }
+
+  // Collision: the house minus the doorway in its front row.
+  const frontZ = spot.y + BUILDING_DEPTH - 1;
+  collision.add(spot.x + BUILDING_WIDTH / 2, (spot.y + 0.4 + frontZ) / 2, BUILDING_WIDTH - 0.1, frontZ - spot.y - 0.4);
+  const gapL = spot.x + BUILDING_DOOR_COL - 0.5;
+  const gapR = spot.x + BUILDING_DOOR_COL + 1.5;
+  collision.add((spot.x + gapL) / 2, frontZ + 0.5, gapL - spot.x, 1);
+  collision.add((gapR + spot.x + BUILDING_WIDTH) / 2, frontZ + 0.5, spot.x + BUILDING_WIDTH - gapR, 1);
+  const doorSolid = collision.add(doorX, frontZ + 0.5, 2, 1);
+
+  const bottom = spot.y + BUILDING_DEPTH;
+  return {
+    spot,
+    buildingId,
+    x: doorX,
+    z: frontZ + 0.5,
+    open: false,
+    mesh: door,
+    solid: doorSolid,
+    zone: { minX: doorX - 0.85, maxX: doorX + 0.85, minZ: bottom - 0.4, maxZ: bottom + 0.3 },
+    returnX: doorX,
+    returnZ: bottom + 0.75,
+  };
+}
+
+// --- Village props -------------------------------------------------------------------
+
+function buildPondRim(batch: Batcher, collision: Collision, rng: Rng) {
+  const rx = POND.width / 2 + 0.75;
+  const rz = POND.height / 2 + 0.7;
+  for (let a = 0; a < Math.PI * 2; a += 0.22) {
+    const s = 0.45 + rng.frac() * 0.25;
+    batch.box(s, 0.25 + rng.frac() * 0.2, s, rng.pick([0x8c8a86, 0x9d9b96, 0x7b7975]), POND_CENTER.x + Math.cos(a) * rx, 0, POND_CENTER.y + Math.sin(a) * rz);
+  }
+  batch.box(0.5, 0.04, 0.5, 0x3f9a45, POND_CENTER.x + 1.4, -0.16, POND_CENTER.y + 0.6, { cast: false });
+  batch.box(0.4, 0.04, 0.4, 0x3f9a45, POND_CENTER.x - 0.9, -0.16, POND_CENTER.y + 1.2, { cast: false });
+  collision.add(POND_CENTER.x, POND_CENTER.y, POND.width - 0.5, POND.height - 0.5);
+}
+
+function buildCraftingTable(batch: Batcher, collision: Collision) {
+  const { x, y: z } = CRAFTING_TABLE;
+  batch.box(2.0, 0.15, 1.0, 0xb17a45, x, 0.85, z);
+  for (const [a, b] of [[-0.85, -0.38], [0.85, -0.38], [-0.85, 0.38], [0.85, 0.38]]) batch.box(0.16, 0.85, 0.16, 0x684329, x + a, 0, z + b);
+  batch.box(0.35, 0.25, 0.25, 0x9aa3a6, x - 0.4, 1.0, z - 0.1);
+  batch.box(0.8, 0.1, 0.1, 0x6b4226, x + 0.3, 1.0, z + 0.15);
+  batch.box(0.1, 0.1, 0.6, 0x6b4226, x + 0.6, 1.0, z - 0.1);
+  collision.add(x, z + 0.25, 1.75, 1.1);
+}
+
+export function bonfirePosition(index: number) {
+  return { x: CRAFTING_TABLE.x + 2 + index * 1.5, z: CRAFTING_TABLE.y + 1 };
+}
+
+/** A campfire with flickering flames; returns the flame meshes to animate. */
+export function buildBonfire(group: THREE.Group, x: number, z: number): THREE.Mesh[] {
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) group.add(boxMesh(0.22, 0.16, 0.22, 0x8c8a86, x + Math.cos(a) * 0.45, 0, z + Math.sin(a) * 0.45));
+  for (const r of [0.6, -0.6]) {
+    const log = boxMesh(0.9, 0.14, 0.16, 0x6b4226, x, 0.02, z);
+    log.rotation.y = r;
+    group.add(log);
+  }
+  const flames: THREE.Mesh[] = [];
+  for (const [h, r, c, y] of [[0.85, 0.3, 0xd8452f, 0.1], [0.62, 0.21, 0xf08b37, 0.12], [0.36, 0.12, 0xffdf75, 0.14]] as const) {
+    const geometry = new THREE.ConeGeometry(r, h, 6);
+    geometry.translate(0, h / 2, 0);
+    const flame = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4, flatShading: true }));
+    flame.position.set(x, y, z);
+    flame.userData.phase = Math.random() * 10;
+    group.add(flame);
+    flames.push(flame);
+  }
+  return flames;
+}
+
+function buildMarket(group: THREE.Group, batch: Batcher, collision: Collision) {
+  const x = MARKET.x + 2.5;
+  const z = MARKET.y + 2.3;
+  batch.box(4.2, 1.0, 0.9, 0x684329, x, 0, z);
+  batch.box(4.3, 0.12, 1.0, 0xb17a45, x, 1.0, z);
+  for (const px of [-2, 2]) batch.box(0.18, 2.4, 0.18, 0x51341f, x + px, 0, z - 0.45);
+  for (let i = 0; i < 6; i++) {
+    batch.box(0.72, 0.14, 1.8, i % 2 ? 0xf0d49a : 0xb64c3c, x - 1.8 + i * 0.72, 2.55, z - 0.05, { rotX: 0.28 });
+  }
+  const produce: Array<[number, number]> = [[0xc94435, -1.5], [0xe7bd4c, -0.75], [0x72954c, 0], [0xc94435, 0.75], [0xe7bd4c, 1.5]];
+  for (const [color, dx] of produce) {
+    batch.box(0.55, 0.15, 0.45, 0x49301f, x + dx, 1.12, z);
+    for (let k = 0; k < 3; k++) batch.box(0.18, 0.18, 0.18, color, x + dx + (k - 1) * 0.15, 1.27, z + (k % 2) * 0.12 - 0.05);
+  }
+  const sign = textSign("MARKET", 2.4, 0.5, "#51341f", "#fff2b3");
+  sign.position.set(x, 3.25, z - 0.4);
+  sign.rotation.x = -0.25;
+  group.add(sign);
+  collision.add(x, z, 4.1, 0.9);
+}
+
+// --- South district -------------------------------------------------------------------
+
+function fence(batch: Batcher, collision: Collision, rect: TileRect, gateX?: number) {
+  const left = rect.x;
+  const right = rect.x + rect.width;
+  const top = rect.y;
+  const bottom = rect.y + rect.height;
+  const gateL = gateX ?? Infinity;
+  const gateR = gateL + 2;
+  const rail = (x0: number, x1: number, z: number) => {
+    batch.box(x1 - x0, 0.1, 0.08, 0xa8794c, (x0 + x1) / 2, 0.45, z);
+    batch.box(x1 - x0, 0.1, 0.08, 0xa8794c, (x0 + x1) / 2, 0.8, z);
+    collision.add((x0 + x1) / 2, z, x1 - x0, 0.3);
+  };
+  for (let x = left; x <= right; x++) {
+    batch.box(0.16, 1.0, 0.16, 0x6b4226, x, 0, top);
+    if (!(x > gateL && x < gateR)) batch.box(0.16, 1.0, 0.16, 0x6b4226, x, 0, bottom);
+  }
+  rail(left, right, top);
+  if (gateX === undefined) rail(left, right, bottom);
+  else {
+    rail(left, gateL, bottom);
+    rail(gateR, right, bottom);
+  }
+  for (const x of [left, right]) {
+    for (let z = top + 1; z < bottom; z++) batch.box(0.16, 1.0, 0.16, 0x6b4226, x, 0, z);
+    batch.box(0.08, 0.1, bottom - top, 0xa8794c, x, 0.45, (top + bottom) / 2);
+    batch.box(0.08, 0.1, bottom - top, 0xa8794c, x, 0.8, (top + bottom) / 2);
+    collision.add(x, (top + bottom) / 2, 0.3, bottom - top);
+  }
+}
+
+function buildFields(batch: Batcher, collision: Collision, rng: Rng) {
+  for (const plot of FIELD_PLOTS) {
+    for (let row = 0; row < plot.height; row++) {
+      for (let col = 0; col < plot.width; col++) {
+        const x = plot.x + col + 0.5;
+        const z = plot.y + row + 0.5;
+        if (plot.crop === "wheat") {
+          for (const [dx, dz] of [[-0.25, -0.2], [0.2, 0.1], [-0.05, 0.3]]) {
+            const h = 0.55 + rng.frac() * 0.25;
+            batch.box(0.07, h, 0.07, 0xc9a43e, x + dx, 0, z + dz);
+            batch.box(0.14, 0.22, 0.14, 0xe8c95a, x + dx, h, z + dz);
+          }
+        } else if (plot.crop === "cabbage") {
+          batch.box(0.55, 0.3, 0.55, 0x4f9a3f, x, 0, z);
+          batch.box(0.35, 0.18, 0.35, 0x8fd06a, x, 0.3, z);
+        } else if (rng.frac() < 0.55) {
+          batch.box(0.6, 0.42, 0.6, 0xe0782a, x, 0, z);
+          batch.box(0.08, 0.14, 0.08, 0x4a6b2a, x, 0.42, z);
+        } else {
+          batch.box(0.45, 0.1, 0.45, 0x4f9a3f, x, 0, z, { cast: false });
+        }
+      }
+    }
+  }
+  for (const farm of FARMS) {
+    fence(batch, collision, farm.fence, farm.gateX);
+    buildScarecrow(batch, farm.scarecrow.x, farm.scarecrow.y);
+  }
+}
+
+function buildScarecrow(batch: Batcher, sx: number, sz: number) {
+  batch.box(0.12, 1.6, 0.12, 0x6b4226, sx, 0, sz);
+  batch.box(1.4, 0.1, 0.1, 0x6b4226, sx, 1.2, sz);
+  batch.box(0.5, 0.6, 0.3, 0xb0563c, sx, 0.75, sz);
+  batch.box(0.38, 0.38, 0.36, 0xe6d2a0, sx, 1.35, sz);
+  batch.box(0.7, 0.06, 0.7, 0xd8b44a, sx, 1.72, sz);
+  batch.box(0.32, 0.25, 0.32, 0xd8b44a, sx, 1.78, sz);
+  batch.box(0.15, 0.2, 0.1, 0xe8c95a, sx - 0.72, 1.05, sz);
+  batch.box(0.15, 0.2, 0.1, 0xe8c95a, sx + 0.72, 1.05, sz);
+}
+
+function buildWindmill(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[]): THREE.Object3D {
+  const { x, y: z } = WINDMILL;
+  batch.box(3.4, 0.4, 3.4, 0x8c8a86, x, 0, z);
+  for (let i = 0; i < 6; i++) {
+    const w = 2.8 - i * 0.24;
+    batch.box(w, 1, w, i % 2 ? 0xe9e1cf : 0xdcd3bf, x, 0.4 + i, z);
+  }
+  batch.box(2.1, 0.6, 2.4, 0x8a4a32, x, 6.4, z);
+  batch.box(1.3, 0.55, 1.7, 0x8a4a32, x, 7.0, z);
+  batch.box(0.9, 1.4, 0.1, 0x5b3a22, x, 0.4, z + 1.42);
+  batch.box(0.6, 0.6, 0.1, 0xfff0b8, x, 3.2, z + 1.05, { emissive: 0x6b5a20, cast: false });
+  lights.push({ x, y: 3.5, z: z + 1.6, color: 0xffc070, intensity: 4, range: 6 });
+  collision.add(x, z, 2.9, 2.9);
+
+  const hub = new THREE.Group();
+  hub.position.set(x, 6.2, z + 1.35);
+  hub.add(boxMesh(0.5, 0.5, 0.4, 0x5b3a22, 0, -0.25, 0));
+  for (let i = 0; i < 4; i++) {
+    const arm = new THREE.Group();
+    arm.rotation.z = (i * Math.PI) / 2;
+    arm.add(boxMesh(0.18, 3.8, 0.12, 0x6b4226, 0, 0, 0));
+    arm.add(boxMesh(0.95, 2.9, 0.05, 0xf4efe2, 0.58, 0.8, 0));
+    hub.add(arm);
+  }
+  group.add(hub);
+  return hub;
+}
+
+function buildBarn(batch: Batcher, collision: Collision, lights: LightSource[]) {
+  const x0 = BARN.x;
+  const z0 = BARN.y + 0.5;
+  const w = BARN.width;
+  const d = BARN.height - 0.5;
+  const cx = x0 + w / 2;
+  const cz = z0 + d / 2;
+  const z1 = z0 + d;
+  batch.box(w, 3.4, d, 0xa8382c, cx, 0, cz);
+  for (let px = x0 + 0.6; px < x0 + w; px += 0.6) batch.box(0.05, 3.3, 0.02, 0x93302a, px, 0, z1 + 0.005, { cast: false });
+  batch.box(w + 0.1, 0.2, d + 0.1, 0xf0ece0, cx, 3.3, cz);
+  for (const s of [-1, 1]) batch.box(w + 0.6, 0.3, d / 2 + 0.9, 0x5b3a2a, cx, 4.15, cz + s * (d / 4 + 0.1), { rotX: s * 0.75 });
+  const tri = new THREE.Shape([new THREE.Vector2(-d / 2, 0), new THREE.Vector2(d / 2, 0), new THREE.Vector2(0, 2.1)]);
+  batch.add(
+    new THREE.ExtrudeGeometry(tri, { depth: w - 0.02, bevelEnabled: false }),
+    mat(0xa8382c),
+    new THREE.Matrix4().compose(new THREE.Vector3(x0 + 0.01, 3.4, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)), new THREE.Vector3(1, 1, 1)),
+    cx,
+    cz,
+  );
+  // Big doors with white X trim
+  batch.box(2.6, 2.4, 0.06, 0x7a2a22, cx, 0, z1 + 0.03);
+  for (const s of [-1, 1]) {
+    batch.box(0.12, 2.4, 0.08, 0xf0ece0, cx + s * 1.3, 0, z1 + 0.06);
+    batch.box(1.5, 0.1, 0.06, 0xf0ece0, cx + s * 0.65, 1.15, z1 + 0.08, { rotZ: s * 1.0 });
+    batch.box(1.5, 0.1, 0.06, 0xf0ece0, cx + s * 0.65, 1.15, z1 + 0.09, { rotZ: -s * 1.0 });
+  }
+  batch.box(2.7, 0.12, 0.08, 0xf0ece0, cx, 2.38, z1 + 0.06);
+  batch.box(1.0, 0.8, 0.06, 0x3a2418, cx, 2.6, z1 + 0.03);
+  for (const wx of [x0 + 1.3, x0 + w - 1.3]) {
+    batch.box(0.9, 0.8, 0.06, 0xfff0b8, wx, 1.3, z1 + 0.03, { emissive: 0x6b5a20, cast: false });
+    lights.push({ x: wx, y: 1.7, z: z1 + 0.8, color: 0xffc070, intensity: 3, range: 5 });
+  }
+  // Hay bales
+  for (const [hx, hz, hy] of [[x0 + w + 0.6, z1 - 0.6, 0], [x0 + w + 1.5, z1 - 0.6, 0], [x0 + w + 1.05, z1 - 0.6, 0.6]]) {
+    batch.box(0.85, 0.6, 0.9, 0xd8b44a, hx, hy, hz);
+    batch.box(0.86, 0.04, 0.91, 0xb8963a, hx, hy + 0.3, hz);
+  }
+  collision.add(cx, cz, w, d);
+  collision.add(x0 + w + 1.05, z1 - 0.6, 1.9, 0.9);
+}
+
+function buildPen(group: THREE.Group, batch: Batcher, collision: Collision, rng: Rng): Animal[] {
+  fence(batch, collision, PEN);
+  batch.box(1.6, 0.45, 0.6, 0x6b4226, PEN.x + PEN.width - 1.6, 0, PEN.y + 1.2);
+  batch.box(1.4, 0.06, 0.45, 0x3e91a4, PEN.x + PEN.width - 1.6, 0.4, PEN.y + 1.2, { cast: false });
+  const bounds = { x: PEN.x + 0.7, y: PEN.y + 0.7, width: PEN.width - 1.4, height: PEN.height - 1.4 };
+  const animals: Animal[] = [];
+  for (let i = 0; i < 9; i++) {
+    const kind = i < 4 ? "sheep" : "chicken";
+    const model = kind === "sheep" ? buildSheep() : buildChicken();
+    const x = bounds.x + rng.frac() * bounds.width;
+    const z = bounds.y + rng.frac() * bounds.height;
+    model.root.position.set(x, 0, z);
+    model.root.rotation.y = rng.frac() * Math.PI * 2;
+    group.add(model.root);
+    animals.push({ root: model.root, head: model.head, kind, x, z, tx: x, tz: z, waitUntil: rng.frac() * 3000, speed: kind === "sheep" ? 0.9 : 1.4, bounds });
+  }
+  return animals;
+}
+
+function buildMine(batch: Batcher, collision: Collision, rng: Rng, lights: LightSource[]) {
+  const { x: cx, y: mouthZ } = MINE;
+  const greys = [0x6f7473, 0x7b8180, 0x8c8a86, 0x949a99];
+  for (let i = 0; i < 160; i++) {
+    const bx = cx + rng.float(-9.5, 9.5);
+    const bz = mouthZ + rng.float(-0.3, 9.5);
+    const fromCentre = Math.abs(bx - cx) / 9.5;
+    if (bz < mouthZ + 1.6 && Math.abs(bx - cx) < 1.5) continue;
+    if (bz < mouthZ + fromCentre * 2.5) continue;
+    const peak = 4.2 - fromCentre * 3 + Math.min(2, (bz - mouthZ) * 0.4);
+    const s = rng.float(1.0, 2.0);
+    batch.box(s, rng.float(0.6, peak), s * rng.float(0.8, 1.2), rng.pick(greys), bx, 0, bz);
+  }
+  // Timber-framed mouth
+  batch.box(1.7, 1.9, 0.4, 0x0d0a09, cx, 0, mouthZ + 0.1, { cast: false });
+  batch.box(0.28, 2.2, 0.28, 0x6b4226, cx - 1.0, 0, mouthZ - 0.1);
+  batch.box(0.28, 2.2, 0.28, 0x6b4226, cx + 1.0, 0, mouthZ - 0.1);
+  batch.box(2.5, 0.3, 0.32, 0x6b4226, cx, 2.15, mouthZ - 0.1);
+  for (const lx of [cx - 1.4, cx + 1.4]) {
+    batch.box(0.2, 0.28, 0.2, 0xffd27a, lx, 1.5, mouthZ - 0.25, { emissive: 0xff9a30, cast: false });
+    lights.push({ x: lx, y: 1.8, z: mouthZ + 0.4, color: 0xffb050, intensity: 6, range: 7, flicker: true });
+  }
+  // Rails and an ore cart
+  for (let z = mouthZ - 17; z < mouthZ + 0.2; z += 0.4) batch.box(1.0, 0.06, 0.16, 0x6b4226, cx, 0, z, { cast: false });
+  for (const rx of [cx - 0.38, cx + 0.38]) batch.box(0.06, 0.07, 17, 0x9aa3a6, rx, 0.06, mouthZ - 8.5, { cast: false });
+  const cartZ = mouthZ - 8;
+  batch.box(1.1, 0.6, 1.4, 0x5e5a56, cx, 0.2, cartZ);
+  batch.box(0.9, 0.08, 1.2, 0x2c2a28, cx, 0.8, cartZ);
+  for (let i = 0; i < 6; i++) batch.box(0.28, 0.28, 0.28, rng.pick([0x6b6f74, 0x3fb7d6, 0xe2c25a]), cx - 0.3 + (i % 3) * 0.3, 0.82 + (i > 2 ? 0.14 : 0), cartZ - 0.3 + (i % 2) * 0.5);
+  for (const [wx, wz] of [[-0.6, -0.45], [0.6, -0.45], [-0.6, 0.45], [0.6, 0.45]]) batch.box(0.1, 0.3, 0.3, 0x202020, cx + wx, 0.05, cartZ + wz);
+  collision.add(cx, cartZ, 1.2, 1.4);
+  // Crates with a pickaxe
+  for (const [ox, oz, oy] of [[2.2, -0.8, 0], [3.0, -0.8, 0], [2.6, -0.8, 0.7]]) batch.box(0.7, 0.7, 0.7, 0xa8794c, cx + ox, oy, mouthZ + oz);
+  batch.box(0.07, 1.0, 0.07, 0x8a5a32, cx + 1.9, 0, mouthZ - 0.3, { rotZ: 0.3 });
+  batch.box(0.08, 0.1, 0.7, 0xb9c3c9, cx + 1.75, 0.95, mouthZ - 0.3, { rotZ: 0.3 });
+  collision.add(cx + 2.6, mouthZ - 0.8, 1.6, 0.8);
+  // The hill itself
+  collision.add(cx - 5.5, mouthZ + 4.8, 8, 9.6);
+  collision.add(cx + 5.5, mouthZ + 4.8, 8, 9.6);
+  collision.add(cx, mouthZ + 5.6, 3.2, 9);
+}
+
+function buildSignpost(group: THREE.Group, batch: Batcher) {
+  const { x, y: z } = SIGNPOST;
+  batch.box(0.14, 1.5, 0.14, 0x6b4226, x, 0, z);
+  const sign = textSign("FARM · MINE", 1.8, 0.42, "#b17a45", "#3a2414");
+  sign.position.set(x + 0.2, 1.3, z + 0.08);
+  group.add(sign);
+  batch.box(1.9, 0.5, 0.06, 0x8a5a32, x + 0.2, 1.06, z + 0.02);
+}
+
+// --- Island landmarks ------------------------------------------------------------------
+
+/** A red-and-white lighthouse; returns the lamp beam so it can turn at night. */
+function buildLighthouse(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[], x: number, z: number): THREE.Object3D {
+  batch.box(4.2, 0.5, 4.2, 0x8c8a86, x, 0, z);
+  for (let i = 0; i < 8; i++) {
+    const w = 2.8 - i * 0.12;
+    batch.box(w, 1, w, i % 2 ? 0xf4efe2 : 0xc0392b, x, 0.5 + i, z);
+  }
+  batch.box(0.9, 1.5, 0.08, 0x5b3a22, x, 0.5, z + 1.42);
+  batch.box(1.1, 0.14, 0.2, 0x3a3a3a, x, 2.0, z + 1.45);
+  for (const wy of [3.3, 5.6]) {
+    const half = (2.8 - (wy - 0.5) * 0.12) / 2;
+    batch.box(0.45, 0.6, 0.06, 0xfff0b8, x, wy, z + half + 0.03, { emissive: 0x6b5a20, cast: false });
+  }
+  // Gallery, railing and lamp room
+  batch.box(3.2, 0.2, 3.2, 0x3a3a3a, x, 8.5, z);
+  for (const s of [-1, 1]) {
+    batch.box(3.2, 0.08, 0.08, 0x3a3a3a, x, 9.2, z + s * 1.55);
+    batch.box(0.08, 0.08, 3.2, 0x3a3a3a, x + s * 1.55, 9.2, z);
+    for (const t of [-1, 0, 1]) {
+      batch.box(0.08, 0.7, 0.08, 0x3a3a3a, x + t * 1.5, 8.7, z + s * 1.55);
+      batch.box(0.08, 0.7, 0.08, 0x3a3a3a, x + s * 1.55, 8.7, z + t * 1.5);
+    }
+  }
+  batch.box(1.5, 1.3, 1.5, 0xfff3b0, x, 8.7, z, { emissive: 0xffc040, emissiveIntensity: 1.5, cast: false });
+  for (const [a, b] of [[-0.75, -0.75], [0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]]) batch.box(0.12, 1.3, 0.12, 0x2a2a2a, x + a, 8.7, z + b);
+  const roof = new THREE.ConeGeometry(1.35, 1.3, 4);
+  batch.add(
+    roof,
+    mat(0xc0392b),
+    new THREE.Matrix4().compose(new THREE.Vector3(x, 10.65, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 4, 0)), new THREE.Vector3(1, 1, 1)),
+    x,
+    z,
+  );
+  batch.box(0.25, 0.25, 0.25, 0xd6a832, x, 11.25, z);
+  lights.push({ x, y: 9.4, z, color: 0xfff0b0, intensity: 14, range: 18 });
+  lights.push({ x, y: 1.6, z: z + 2.2, color: 0xffb060, intensity: 4, range: 6 });
+  collision.add(x, z, 3.4, 3.4);
+
+  // Two cones of light pointing opposite ways from the lamp.
+  const beam = new THREE.Group();
+  beam.position.set(x, 9.35, z);
+  const beamMaterial = new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+  for (const s of [1, -1]) {
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 1.6, 18, 10, 1, true), beamMaterial);
+    cone.rotation.z = (s * Math.PI) / 2;
+    cone.position.x = s * 9;
+    beam.add(cone);
+  }
+  beam.visible = false;
+  group.add(beam);
+  return beam;
+}
+
+/** Decking, barrels and crates where the Tidewatch pier starts. */
+function buildDock(batch: Batcher, collision: Collision) {
+  const { x, y: z } = DOCK;
+  for (let i = 0; i < 5; i++) batch.box(0.9, 0.06, 3.4, i % 2 ? 0xa86f42 : 0x98633b, x - 0.6 + i * 0.95, 0, z + 2, { cast: false });
+  for (const [bx, bz] of [[x - 1.2, z + 0.4], [x - 0.4, z + 0.3]]) {
+    batch.box(0.65, 0.85, 0.65, 0x8a5a32, bx, 0, bz);
+    batch.box(0.67, 0.06, 0.67, 0x55534e, bx, 0.62, bz);
+    collision.add(bx, bz, 0.65, 0.65);
+  }
+  batch.box(0.8, 0.7, 0.8, 0xa8794c, x + 3.2, 0, z + 0.4);
+  batch.box(0.6, 0.5, 0.6, 0xa8794c, x + 3.2, 0.7, z + 0.4);
+  collision.add(x + 3.2, z + 0.4, 0.8, 0.8);
+  // A fishing net hung on two poles
+  for (const nx of [x + 1, x + 2.4]) batch.box(0.1, 1.5, 0.1, 0x6b4226, nx, 0, z + 0.2);
+  batch.box(1.4, 0.8, 0.04, 0xd8cfa8, x + 1.7, 0.6, z + 0.2, { cast: false });
+}
+
+/** The Whisperwood tree house: a hut on a deck in a big tree, with a ladder up. */
+function buildTreehouse(
+  group: THREE.Group,
+  batch: Batcher,
+  collision: Collision,
+  windowMaterial: THREE.MeshStandardMaterial,
+  lights: LightSource[],
+  buildingId: number,
+): Door {
+  const { x, y: z } = TREEHOUSE;
+  const deck = 4.6;
+  const bark = 0x6b4226;
+
+  // Trunk, roots and the branches that hold the deck
+  batch.box(1.7, deck + 1.4, 1.7, bark, x, 0, z);
+  for (const [rx, rz, w, d] of [[-1.0, 0.2, 0.9, 0.5], [1.0, -0.1, 0.9, 0.5], [0.2, -1.0, 0.5, 0.9], [-0.3, 1.0, 0.5, 0.6]]) batch.box(w, 0.45, d, 0x5b3a22, x + rx, 0, z + rz);
+  for (const s of [-1, 1]) {
+    batch.box(0.3, 2.4, 0.3, 0x5b3a22, x + s * 1.3, deck - 2.1, z - 0.6, { rotZ: -s * 0.7 });
+    batch.box(0.3, 2.4, 0.3, 0x5b3a22, x + s * 0.2, deck - 2.1, z - 1.4, { rotX: 0.7 });
+  }
+
+  // Deck with a railing (open at the ladder)
+  batch.box(6.4, 0.3, 5.8, 0xa8794c, x, deck, z);
+  for (let i = 0; i < 7; i++) batch.box(0.04, 0.31, 5.8, 0x8a5a32, x - 3 + i, deck, z, { cast: false });
+  const top = deck + 0.3;
+  for (const s of [-1, 1]) {
+    batch.box(0.08, 0.08, 5.8, 0x7a5030, x + s * 3.1, top + 0.8, z);
+    batch.box(6.4, 0.08, 0.08, 0x7a5030, x, top + 0.8, z - 2.8);
+    batch.box(2.5, 0.08, 0.08, 0x7a5030, x + s * 1.95, top + 0.8, z + 2.8);
+  }
+  for (let i = 0; i <= 6; i++) {
+    const px = x - 3.1 + i * (6.2 / 6);
+    batch.box(0.1, 0.85, 0.1, 0x7a5030, px, top, z - 2.8);
+    if (Math.abs(px - x) > 0.6) batch.box(0.1, 0.85, 0.1, 0x7a5030, px, top, z + 2.8);
+  }
+  for (let i = 0; i <= 5; i++) for (const s of [-1, 1]) batch.box(0.1, 0.85, 0.1, 0x7a5030, x + s * 3.1, top, z - 2.8 + i * 1.12);
+
+  // The hut
+  const hz = z - 0.7;
+  const hutW = 4.2;
+  const hutD = 3.2;
+  const front = hz + hutD / 2;
+  batch.box(hutW, 2.4, hutD, 0x9a6a3c, x, top, hz);
+  for (let i = 0; i < 4; i++) batch.box(hutW + 0.02, 0.07, 0.03, 0x7a5030, x, top + 0.35 + i * 0.55, front + 0.01, { cast: false });
+  batch.box(0.95, 1.7, 0.06, 0x5b3a22, x - 0.8, top, front + 0.03);
+  batch.box(0.1, 0.1, 0.08, 0xe6c35c, x - 0.5, top + 0.85, front + 0.06);
+  const windowMatrix = new THREE.Matrix4().compose(new THREE.Vector3(x + 1.0, top + 1.3, front + 0.03), new THREE.Quaternion(), new THREE.Vector3(0.9, 0.7, 0.06));
+  batch.add(new THREE.BoxGeometry(1, 1, 1), windowMaterial, windowMatrix, x, z, false);
+  batch.box(1.1, 0.1, 0.16, 0x5b3a22, x + 1.0, top + 0.9, front + 0.07);
+  const slope = new THREE.BoxGeometry(hutW + 0.7, 0.25, hutD / 2 + 0.6);
+  for (const s of [-1, 1]) {
+    batch.add(
+      slope,
+      mat(0x4f8a3a),
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(x, top + 3.0, hz + s * (hutD / 4 + 0.2)),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(s * 0.65, 0, 0)),
+        new THREE.Vector3(1, 1, 1),
+      ),
+      x,
+      z,
+    );
+  }
+  const gableShape = new THREE.Shape([new THREE.Vector2(-hutD / 2, 0), new THREE.Vector2(hutD / 2, 0), new THREE.Vector2(0, 1.2)]);
+  batch.add(
+    new THREE.ExtrudeGeometry(gableShape, { depth: hutW - 0.02, bevelEnabled: false }),
+    mat(0x9a6a3c),
+    new THREE.Matrix4().compose(new THREE.Vector3(x - hutW / 2 + 0.01, top + 2.4, hz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)), new THREE.Vector3(1, 1, 1)),
+    x,
+    z,
+  );
+
+  // Leafy canopy behind and above the hut, so the camera can still see the door
+  const leaves = [0x4f9a3f, 0x5aa84a, 0x478a38];
+  for (const [lx, ly, lz, size] of [[0, 8.4, -1.6, 4.4], [-2.6, 7.6, -1.8, 3.2], [2.6, 7.8, -1.4, 3.4], [0, 9.6, -2.2, 3.0], [-3.2, 6.4, 0.4, 2.2], [3.3, 6.6, 0.2, 2.4]]) {
+    batch.box(size, size * 0.7, size * 0.8, leaves[Math.abs(Math.round(lx)) % 3], x + lx, ly, z + lz);
+  }
+
+  // Ladder up the front of the trunk
+  const lz = z + 0.95;
+  for (const sx of [-0.38, 0.38]) batch.box(0.1, top, 0.1, 0x7a5030, x + sx, 0, lz);
+  for (let y = 0.35; y < top; y += 0.45) batch.box(0.82, 0.08, 0.08, 0x9a6a3c, x, y, lz);
+
+  // Lantern on the railing
+  batch.box(0.25, 0.3, 0.25, 0xffd27a, x + 2.4, top + 0.9, z + 2.8, { emissive: 0xff9a30, emissiveIntensity: 0.8, cast: false });
+  lights.push({ x: x + 2.4, y: top + 1.2, z: z + 3.2, color: 0xffb060, intensity: 7, range: 10 });
+  lights.push({ x, y: 1.2, z: z + 1.8, color: 0xffb060, intensity: 3, range: 5 });
+
+  collision.add(x, z, 1.7, 1.7);
+
+  // A little gate at the foot of the ladder; opening it lets you climb up.
+  const gateZ = z + 1.35;
+  const gate = boxMesh(1.0, 0.7, 0.08, 0x8a5a32, x, 0, gateZ);
+  gate.add(boxMesh(1.1, 0.12, 1.2, 0x6b4226, 0, 0.45, 0));
+  group.add(gate);
+  const solid = collision.add(x, gateZ, 1.2, 0.4);
+
+  return {
+    spot: { id: TREEHOUSE.id, x: Math.floor(x), y: Math.floor(z), variant: "tree" },
+    buildingId,
+    x,
+    z: z + 1.1,
+    open: false,
+    mesh: gate,
+    solid,
+    zone: { minX: x - 0.7, maxX: x + 0.7, minZ: z + 0.85, maxZ: z + 1.75 },
+    returnX: x,
+    returnZ: z + 2.4,
+    label: "E  Climb up to the tree house",
+  };
+}
+
+// --- Trees, rocks, decoration ------------------------------------------------------------
+
+function buildTrees(group: THREE.Group, collision: Collision, exclusions: TileRect[]) {
+  const rng = new Rng("tree-seed");
+  const kinds: TreeKind[] = ["green", "green", "autumn", "bush"];
+  let landTiles = 0;
+  for (let y = 0; y < WORLD_ROWS; y++) for (let x = 0; x < WORLD_COLS; x++) if (isIslandTile(x, y)) landTiles++;
+  const forest = ISLANDS.find((island) => island.id === "forest")!;
+  const forestAttempts = 420;
+  const attempts = Math.floor(landTiles * 0.026) + forestAttempts;
+  const field = new TreeField(attempts);
+  const trees: TreeResource[] = [];
+  const taken = new Set<number>();
+  for (let i = 0; i < attempts; i++) {
+    const inForest = i < forestAttempts;
+    const tileX = inForest ? Math.round(forest.x + rng.float(-forest.radiusX, forest.radiusX)) : rng.between(1, WORLD_COLS - 2);
+    const tileY = inForest ? Math.round(forest.y + rng.float(-forest.radiusY, forest.radiusY)) : rng.between(1, WORLD_ROWS - 2);
+    const kind = inForest ? rng.pick<TreeKind>(["green", "green", "green", "bush"]) : rng.pick(kinds);
+    const size = rng.float(0.78, 1.0);
+    const key = tileY * WORLD_COLS + tileX;
+    if (taken.has(key) || !isOpenGround(tileX, tileY, exclusions)) continue;
+    taken.add(key);
+    const x = tileX + 0.5;
+    const z = tileY + 0.5;
+    const index = field.add(kind, x, z, size);
+    trees.push({ index, x, z, hits: 0, solid: collision.add(x, z, 0.75, 0.75), shakeUntil: 0 });
+  }
+  field.finish();
+  group.add(field.group);
+  return { field, trees };
+}
+
+export function buildRock(x: number, z: number): THREE.Group {
+  const g = new THREE.Group();
+  g.add(boxMesh(0.55, 0.32, 0.45, 0x7b8180, 0, 0, 0));
+  g.add(boxMesh(0.32, 0.2, 0.3, 0x949a99, 0.06, 0.3, -0.03));
+  g.position.set(x, 0, z);
+  return g;
+}
+
+function buildDecor(batch: Batcher, exclusions: TileRect[]) {
+  const rng = new Rng("grass-decor");
+  for (let y = 0; y < WORLD_ROWS; y++) {
+    for (let x = 0; x < WORLD_COLS; x++) {
+      const roll = rng.frac();
+      if (roll > 0.07) continue;
+      if (!isOpenGround(x, y, exclusions)) continue;
+      const px = x + 0.2 + rng.frac() * 0.6;
+      const pz = y + 0.2 + rng.frac() * 0.6;
+      if (roll < 0.045) {
+        batch.box(0.05, 0.22, 0.05, 0x3f8a35, px, 0, pz, { cast: false });
+        batch.box(0.05, 0.16, 0.05, 0x4f9a3f, px + 0.1, 0, pz + 0.04, { cast: false });
+      } else {
+        batch.box(0.04, 0.2, 0.04, 0x3f8a35, px, 0, pz, { cast: false });
+        batch.box(0.16, 0.08, 0.16, rng.pick([0xf2c94c, 0xf4f1e6, 0xd9534f, 0xb98be0]), px, 0.2, pz, { cast: false });
+      }
+    }
+  }
+}
+
+// --- Everything -------------------------------------------------------------------------
+
+export function buildWorld(group: THREE.Group, collision: Collision): WorldObjects {
+  const batch = new Batcher();
+  const lights: LightSource[] = [];
+  const objects: Partial<WorldObjects> = {};
+  const exclusions = getOpenGroundExclusions();
+
+  buildGround(group, new Rng("ground-seed"));
+  buildWater(group, objects);
+
+  const windowMaterial = new THREE.MeshStandardMaterial({ color: 0xfff0b8, emissive: 0x6b5a20, flatShading: true });
+  const doors = ALL_BUILDINGS.map((spot, id) => buildHouse(group, batch, collision, spot, id, windowMaterial, lights));
+  buildPondRim(batch, collision, new Rng("pond"));
+  buildCraftingTable(batch, collision);
+  buildMarket(group, batch, collision);
+  buildSignpost(group, batch);
+  buildFields(batch, collision, new Rng("fields"));
+  const windmillSails = buildWindmill(group, batch, collision, lights);
+  buildBarn(batch, collision, lights);
+  const animals = buildPen(group, batch, collision, new Rng("pen"));
+  buildMine(batch, collision, new Rng("mine"), lights);
+  const beams = LIGHTHOUSES.map((spot) => buildLighthouse(group, batch, collision, lights, spot.x, spot.y));
+  buildDock(batch, collision);
+  doors.push(buildTreehouse(group, batch, collision, windowMaterial, lights, doors.length));
+  const { field, trees } = buildTrees(group, collision, exclusions);
+  buildDecor(batch, exclusions);
+  buildEdges(batch);
+
+  const rocks: RockResource[] = [];
+  for (const spot of ROCK_SPOTS) {
+    if (isWaterTile(spot.x, spot.y)) continue;
+    const x = spot.x + 0.5;
+    const z = spot.y + 0.5;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 1.5)) continue;
+    const mesh = buildRock(x, z);
+    group.add(mesh);
+    rocks.push({ mesh, solid: collision.add(x, z, 0.6, 0.5), x, z, thrown: false, vx: 0, vz: 0, flyUntil: 0 });
+  }
+
+  batch.build(group);
+
+  const stumps = new THREE.Group();
+  group.add(stumps);
+  const bonfireGroup = new THREE.Group();
+  group.add(bonfireGroup);
+
+  return {
+    doors,
+    trees,
+    treeField: field,
+    rocks,
+    lights,
+    windmillSails,
+    beams,
+    animals,
+    glints: objects.glints!,
+    water: objects.water!,
+    pondWater: objects.pondWater!,
+    windowMaterial,
+    stumps,
+    bonfireGroup,
+  };
+}

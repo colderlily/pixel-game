@@ -1,7 +1,8 @@
-import Phaser from "phaser";
+import type { RegistryLike } from "./core/registry";
 import { getCoins } from "./economy";
 import { getGameProgressSnapshot, restoreGameProgress } from "./gameState";
 import { INVENTORY_ITEMS, readInventory } from "./inventory";
+import { MAP_VERSION } from "./world/layout";
 
 const SAVE_KEY = "pixel-game-save-v1";
 
@@ -14,6 +15,8 @@ export interface SavedPlayerState {
 
 interface SaveData {
   version: 1;
+  /** Missing in saves made before the seven-island map. */
+  mapVersion?: number;
   player: SavedPlayerState;
   inventory: unknown;
   coins: unknown;
@@ -41,12 +44,13 @@ function isSavedPlayer(value: unknown): value is SavedPlayerState {
 }
 
 export function saveGame(
-  registry: Phaser.Data.DataManager,
+  registry: RegistryLike,
   player: SavedPlayerState,
 ): string {
   try {
     const data: SaveData = {
       version: 1,
+      mapVersion: MAP_VERSION,
       player,
       inventory: readInventory(registry.get("inventory")),
       coins: getCoins(registry.get("coins")),
@@ -70,8 +74,8 @@ export function saveGame(
 }
 
 export function loadSavedGame(
-  registry: Phaser.Data.DataManager,
-): { player: SavedPlayerState | null; status: string } {
+  registry: RegistryLike,
+): { player: SavedPlayerState | null; status: string; mapVersion?: number } {
   try {
     const raw = window.localStorage.getItem(SAVE_KEY);
     if (!raw) return { player: null, status: "No saved game yet." };
@@ -108,7 +112,8 @@ export function loadSavedGame(
     registry.set("equipmentInventoryMigrated", parsed.equipmentInventoryMigrated === true);
     restoreGameProgress(parsed.progress);
 
-    return { player: parsed.player, status: "Saved game loaded." };
+    const mapVersion = typeof parsed.mapVersion === "number" ? parsed.mapVersion : 1;
+    return { player: parsed.player, status: "Saved game loaded.", mapVersion };
   } catch (error) {
     console.error("Could not load saved game progress.", error);
     return { player: null, status: "Saved game could not be loaded." };

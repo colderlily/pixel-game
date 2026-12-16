@@ -1,0 +1,95 @@
+// Box collision on the ground plane (x/z), with a spatial grid for speed.
+// Characters are treated as small squares of half-size `radius`.
+
+export interface Solid {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+  enabled: boolean;
+}
+
+const CELL = 8;
+
+export class Collision {
+  private cells = new Map<number, Solid[]>();
+  private bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
+  private blocked: (x: number, z: number) => boolean;
+
+  constructor(
+    bounds: { minX: number; minZ: number; maxX: number; maxZ: number },
+    blocked: (x: number, z: number) => boolean = () => false,
+  ) {
+    this.bounds = bounds;
+    this.blocked = blocked;
+  }
+
+  private cellKey(cx: number, cz: number) {
+    return (cx + 512) * 4096 + (cz + 512);
+  }
+
+  /** Add a solid box given by its center and full size. */
+  add(cx: number, cz: number, width: number, depth: number): Solid {
+    const solid: Solid = {
+      minX: cx - width / 2,
+      minZ: cz - depth / 2,
+      maxX: cx + width / 2,
+      maxZ: cz + depth / 2,
+      enabled: true,
+    };
+    for (let gx = Math.floor(solid.minX / CELL); gx <= Math.floor(solid.maxX / CELL); gx++) {
+      for (let gz = Math.floor(solid.minZ / CELL); gz <= Math.floor(solid.maxZ / CELL); gz++) {
+        const key = this.cellKey(gx, gz);
+        let list = this.cells.get(key);
+        if (!list) {
+          list = [];
+          this.cells.set(key, list);
+        }
+        list.push(solid);
+      }
+    }
+    return solid;
+  }
+
+  private nearby(x: number, z: number, radius: number): Set<Solid> {
+    const found = new Set<Solid>();
+    for (let gx = Math.floor((x - radius - 1) / CELL); gx <= Math.floor((x + radius + 1) / CELL); gx++) {
+      for (let gz = Math.floor((z - radius - 1) / CELL); gz <= Math.floor((z + radius + 1) / CELL); gz++) {
+        const list = this.cells.get(this.cellKey(gx, gz));
+        if (list) for (const solid of list) if (solid.enabled) found.add(solid);
+      }
+    }
+    return found;
+  }
+
+  hits(x: number, z: number, radius: number): boolean {
+    if (this.blocked(x, z)) return true;
+    for (const s of this.nearby(x, z, radius)) {
+      if (x + radius > s.minX && x - radius < s.maxX && z + radius > s.minZ && z - radius < s.maxZ) return true;
+    }
+    return false;
+  }
+
+  /** Move a point by (dx, dz), sliding along anything solid. Returns true if blocked. */
+  move(pos: { x: number; z: number }, dx: number, dz: number, radius: number): boolean {
+    let blocked = false;
+    const b = this.bounds;
+    if (this.hits(pos.x, pos.z, radius)) {
+      // Already overlapping something (e.g. spawned inside it): let it walk out.
+      pos.x = Math.min(b.maxX - radius, Math.max(b.minX + radius, pos.x + dx));
+      pos.z = Math.min(b.maxZ - radius, Math.max(b.minZ + radius, pos.z + dz));
+      return false;
+    }
+    // Small steps keep fast movers (thrown rocks, knockback) from tunnelling.
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / (radius * 0.9)));
+    for (let i = 0; i < steps; i++) {
+      const nx = Math.min(b.maxX - radius, Math.max(b.minX + radius, pos.x + dx / steps));
+      if (!this.hits(nx, pos.z, radius)) pos.x = nx;
+      else blocked = true;
+      const nz = Math.min(b.maxZ - radius, Math.max(b.minZ + radius, pos.z + dz / steps));
+      if (!this.hits(pos.x, nz, radius)) pos.z = nz;
+      else blocked = true;
+    }
+    return blocked;
+  }
+}

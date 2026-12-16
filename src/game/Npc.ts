@@ -1,0 +1,242 @@
+import * as THREE from "three";
+import { randomBetween, randomFloat, randomPick } from "../core/rng";
+import { animateWalk, buildFish, buildItem, buildPerson, type PersonRig } from "../render/models";
+import { boxMesh } from "../render/voxel";
+import {
+  defaultNpcLines,
+  defaultNpcName,
+  POND_CENTER,
+  type NpcActivity,
+  type NpcDef,
+  type SideQuestKey,
+} from "../world/layout";
+import type { Collision } from "./collision";
+
+const WALK_SPEED = 1.6;
+const HOME_RADIUS = 5;
+const POND_SURFACE = -0.16;
+
+interface FishingState {
+  bobber: THREE.Group;
+  bobberX: number;
+  bobberZ: number;
+  line: THREE.Line;
+  rings: THREE.Mesh[];
+  rodTip: THREE.Object3D;
+  nextBite: number;
+  biteUntil: number;
+}
+
+interface FlyingFish {
+  mesh: THREE.Group;
+  fromX: number;
+  fromZ: number;
+  start: number;
+}
+
+export class Npc {
+  readonly rig: PersonRig;
+  readonly name: string;
+  readonly lines: string[];
+  readonly activity: NpcActivity;
+  readonly questId?: SideQuestKey;
+  pos: { x: number; z: number };
+  private home: { x: number; z: number };
+  private velocity = { x: 0, z: 0 };
+  private nextMove: number;
+  private walkPhase = Math.random() * 6;
+  private walkAmount = 0;
+  private fishing?: FishingState;
+  private flying: FlyingFish[] = [];
+  private tool?: THREE.Object3D;
+  private group: THREE.Group;
+  private onCatch: (npc: Npc) => void;
+
+  constructor(def: NpcDef, group: THREE.Group, now: number, onCatch: (npc: Npc) => void) {
+    this.group = group;
+    this.onCatch = onCatch;
+    this.rig = buildPerson(def.look);
+    this.name = def.name ?? defaultNpcName(def.look);
+    this.activity = def.activity ?? "wander";
+    this.questId = def.questId;
+    this.lines =
+      def.lines ??
+      (this.activity === "shopkeeper"
+        ? ["Welcome to the Greenmeadow market!", "Press E to buy food or F to sell a fish."]
+        : this.activity === "fishing"
+          ? ["The fish are biting today!", "Grab a rod and try the pond yourself."]
+          : this.activity === "chopping"
+            ? ["I am practicing on this log.", "Don't worry, I never chop the village trees."]
+            : defaultNpcLines(def.look));
+    this.pos = { x: def.x, z: def.y };
+    this.home = { x: def.x, z: def.y };
+    this.nextMove = this.activity === "wander" ? now + randomBetween(500, 2500) : Infinity;
+    group.add(this.rig.root);
+
+    if (this.activity === "fishing") this.setUpFishing(now);
+    else if (this.activity === "chopping") {
+      this.tool = buildItem("axe");
+      this.tool.rotation.x = Math.PI / 2;
+      this.rig.hand.add(this.tool);
+      const log = new THREE.Group();
+      const trunk = boxMesh(1.1, 0.42, 0.42, 0x75492d, 0, 0, 0);
+      trunk.rotation.y = Math.PI / 2;
+      log.add(trunk);
+      log.add(boxMesh(0.36, 0.05, 0.36, 0xc28b52, 0, 0.42, 0));
+      log.position.set(this.pos.x, 0, this.pos.z + 0.8);
+      group.add(log);
+      this.rig.root.rotation.y = 0;
+    } else if (this.name === "Miner Dell") {
+      this.tool = buildItem("pickaxe");
+      this.tool.rotation.x = Math.PI / 2;
+      this.rig.hand.add(this.tool);
+    }
+    this.sync();
+  }
+
+  private setUpFishing(now: number) {
+    // Face the middle of the pond and cast a line toward it.
+    const dx = POND_CENTER.x - this.pos.x;
+    const dz = POND_CENTER.y - this.pos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    this.rig.root.rotation.y = Math.atan2(dx, dz);
+    const rod = buildItem("fishingRod");
+    rod.rotation.x = Math.PI / 2 - 0.75;
+    const rodTip = new THREE.Object3D();
+    rodTip.position.set(0, 1.6, 0);
+    rod.add(rodTip);
+    this.rig.hand.add(rod);
+    this.rig.armR.rotation.x = -0.9;
+
+    const bobberX = this.pos.x + (dx / len) * 2.2;
+    const bobberZ = this.pos.z + (dz / len) * 2.2;
+    const bobber = new THREE.Group();
+    bobber.add(boxMesh(0.16, 0.08, 0.16, 0xd9342b, 0, 0, 0));
+    bobber.add(boxMesh(0.16, 0.08, 0.16, 0xffffff, 0, 0.08, 0));
+    bobber.position.set(bobberX, POND_SURFACE, bobberZ);
+    this.group.add(bobber);
+
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+      new THREE.LineBasicMaterial({ color: 0xe8e2cc }),
+    );
+    line.frustumCulled = false;
+    this.group.add(line);
+
+    const rings = [0, 1].map(() => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.85, 1, 24),
+        new THREE.MeshBasicMaterial({ color: 0xd6f0f2, transparent: true, opacity: 0, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(bobberX, POND_SURFACE + 0.01, bobberZ);
+      this.group.add(ring);
+      return ring;
+    });
+    const nextBite = now + randomBetween(2500, 7000);
+    this.fishing = { bobber, bobberX, bobberZ, line, rings, rodTip, nextBite, biteUntil: nextBite + 1300 };
+  }
+
+  update(dt: number, now: number, collision: Collision) {
+    if (this.activity === "wander") this.wander(dt, now, collision);
+    else if (this.activity === "fishing") this.updateFishing(now);
+    else if (this.activity === "chopping") {
+      const k = Math.max(0, Math.sin(now / 240));
+      this.rig.armR.rotation.x = -0.4 - k * 2.2;
+    } else if (this.tool) {
+      // Miner Dell taps the rock with his pickaxe now and then.
+      const k = Math.max(0, Math.sin(now / 420));
+      this.rig.armR.rotation.x = -0.4 - k * 1.6;
+    }
+    this.updateFlyingFish(now);
+    this.sync();
+  }
+
+  private wander(dt: number, now: number, collision: Collision) {
+    if (now >= this.nextMove) {
+      const fromHome = Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);
+      if (fromHome > HOME_RADIUS) {
+        const a = Math.atan2(this.home.z - this.pos.z, this.home.x - this.pos.x);
+        this.velocity = { x: Math.cos(a) * WALK_SPEED, z: Math.sin(a) * WALK_SPEED };
+      } else if (Math.random() < 0.3) {
+        this.velocity = { x: 0, z: 0 };
+      } else {
+        const a = randomFloat(0, Math.PI * 2);
+        this.velocity = { x: Math.cos(a) * WALK_SPEED, z: Math.sin(a) * WALK_SPEED };
+      }
+      this.nextMove = now + randomBetween(900, 2600);
+    }
+    const moving = this.velocity.x !== 0 || this.velocity.z !== 0;
+    if (moving) {
+      if (collision.move(this.pos, this.velocity.x * dt, this.velocity.z * dt, 0.25)) this.nextMove = Math.min(this.nextMove, now + 200);
+      this.rig.root.rotation.y = Math.atan2(this.velocity.x, this.velocity.z);
+      this.walkPhase += dt * 9;
+    }
+    this.walkAmount += ((moving ? 1 : 0) - this.walkAmount) * Math.min(1, dt * 8);
+    animateWalk(this.rig, this.walkPhase, this.walkAmount);
+    this.rig.armR.rotation.x = Math.sin(this.walkPhase) * 0.7 * this.walkAmount;
+  }
+
+  private updateFishing(now: number) {
+    const f = this.fishing!;
+    if (now >= f.biteUntil) {
+      this.landCatch(now);
+      f.nextBite = now + randomBetween(6000, 12000);
+      f.biteUntil = f.nextBite + 1300;
+    }
+    const biting = now >= f.nextBite;
+    const bob = biting ? -0.08 + Math.sin(now / 45) * 0.08 : Math.sin(now / 520) * 0.03;
+    f.bobber.position.y = POND_SURFACE + bob;
+    this.rig.armR.rotation.x = biting ? -0.6 + Math.sin(now / 60) * 0.1 : -0.9;
+
+    this.rig.root.updateMatrixWorld(true);
+    const tip = f.rodTip.getWorldPosition(new THREE.Vector3());
+    const positions = f.line.geometry.attributes.position as THREE.BufferAttribute;
+    positions.setXYZ(0, tip.x, tip.y, tip.z);
+    positions.setXYZ(1, f.bobberX, f.bobber.position.y + 0.12, f.bobberZ);
+    positions.needsUpdate = true;
+
+    const period = biting ? 450 : 1600;
+    f.rings.forEach((ring, i) => {
+      const p = (now / period + i * 0.5) % 1;
+      ring.scale.setScalar(0.15 + p * 0.6);
+      (ring.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.7;
+    });
+  }
+
+  /** A fish leaps out of the pond into the villager's hands. */
+  private landCatch(now: number) {
+    const f = this.fishing!;
+    const mesh = buildFish(randomPick([0xe8833a, 0xb9c8d0, 0xd8b44a]));
+    mesh.position.set(f.bobberX, POND_SURFACE, f.bobberZ);
+    this.group.add(mesh);
+    this.flying.push({ mesh, fromX: f.bobberX, fromZ: f.bobberZ, start: now });
+    this.onCatch(this);
+  }
+
+  private updateFlyingFish(now: number) {
+    this.flying = this.flying.filter((fish) => {
+      const t = (now - fish.start) / 650;
+      if (t >= 2) {
+        this.group.remove(fish.mesh);
+        return false;
+      }
+      const k = Math.min(1, t);
+      const x = fish.fromX + (this.pos.x - fish.fromX) * k;
+      const z = fish.fromZ + (this.pos.z - fish.fromZ) * k;
+      const y = POND_SURFACE + (1.1 - POND_SURFACE) * k + Math.sin(k * Math.PI) * 1.4;
+      fish.mesh.position.set(x, y, z);
+      fish.mesh.rotation.set(Math.sin(t * 18) * 0.5, Math.atan2(this.pos.x - fish.fromX, this.pos.z - fish.fromZ), 0);
+      return true;
+    });
+  }
+
+  faceTowards(x: number, z: number) {
+    if (this.activity === "fishing" || this.activity === "chopping") return;
+    this.rig.root.rotation.y = Math.atan2(x - this.pos.x, z - this.pos.z);
+  }
+
+  private sync() {
+    this.rig.root.position.set(this.pos.x, 0, this.pos.z);
+  }
+}

@@ -2,7 +2,10 @@
 // every transition, so anything that needs to survive a door trip — which
 // chests were claimed, quest progress — lives here instead, at module scope.
 
-export const BUILDING_COUNT = 16;
+import { ALL_BUILDINGS } from "./world/layout";
+
+/** Every house has a treasure chest, and so does the tree house. */
+export const BUILDING_COUNT = ALL_BUILDINGS.length + 1;
 
 const claimedChests = new Set<number>();
 
