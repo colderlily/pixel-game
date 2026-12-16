@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { Player, PLAYER_SCALE } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
+import { WorldFx, routeLateObjectsToWorldCamera, shake } from "../effects";
 import {
   updateHud,
   updateInventoryBar,
@@ -240,6 +241,7 @@ export class MainScene extends Phaser.Scene {
   private inventoryPage: "equipment" | "save" = "equipment";
   private saveStatus = "No saved game yet.";
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
+  private fx!: WorldFx;
   private dialogueText!: Phaser.GameObjects.Text;
   private promptText!: Phaser.GameObjects.Text;
   private mapPanel!: Phaser.GameObjects.Graphics;
@@ -339,6 +341,7 @@ export class MainScene extends Phaser.Scene {
   create() {
     resetTransientHudLines();
     this.solids = this.physics.add.staticGroup();
+    this.fx = new WorldFx(this);
 
     this.buildGround();
     this.buildOceanAndIslands();
@@ -381,14 +384,22 @@ export class MainScene extends Phaser.Scene {
     };
     const marketExclusion = { x: marketSpot.x - 1, y: marketSpot.y - 1, width: 7, height: 5 };
     this.buildVillagePaths(villagePaths);
-    this.buildTrees(allBuildingSpots, [
+    const openGroundExclusions = [
       pondExclusion,
       craftingTableExclusion,
       marketExclusion,
       { x: 12, y: 32, width: 4, height: 5 },
       { x: 74, y: 53, width: 5, height: 5 },
       ...villagePaths,
-    ]);
+    ];
+    this.buildTrees(allBuildingSpots, openGroundExclusions);
+    this.fx.addGrassDecor(
+      WORLD_COLS,
+      WORLD_ROWS,
+      TILE,
+      (tileX, tileY) => this.isOpenGround(tileX, tileY, allBuildingSpots, openGroundExclusions),
+      1.2,
+    );
     this.buildRocks();
     buildingSpots.forEach((spot, buildingId) => {
       this.buildBuilding(spot.id, spot.x, spot.y, spot.type, spot.variant, buildingId);
@@ -454,6 +465,7 @@ export class MainScene extends Phaser.Scene {
     this.player.setShieldRaised(shieldRaised);
     this.registry.set("shieldRaised", shieldRaised);
     this.physics.add.collider(this.player.sprite, this.solids);
+    this.fx.addShadow(this.player.sprite, 15, 8.5 * PLAYER_SCALE);
     for (const rock of this.rocks) this.physics.add.collider(this.player.sprite, rock.sprite);
     this.wireDoorOverlaps();
 
@@ -545,6 +557,8 @@ export class MainScene extends Phaser.Scene {
     cam.startFollow(this.player.sprite, true);
     cam.setZoom(3);
     cam.fadeIn(250);
+    this.fx.applyColorGrade(cam);
+    this.fx.addAmbientParticles(cam);
 
     this.addAtmosphere();
     this.uiCamera = this.cameras.add();
@@ -559,6 +573,7 @@ export class MainScene extends Phaser.Scene {
       () => this.closeInventory(),
     );
     this.buildMiniMap(allBuildingSpots, pondSpot, craftingTableSpot, marketSpot, villagePaths);
+    routeLateObjectsToWorldCamera(this, this.uiCamera);
   }
 
   update(_time: number, delta: number) {
@@ -754,7 +769,10 @@ export class MainScene extends Phaser.Scene {
     if (!tree) return;
     tree.hits++;
     tree.image.setTint(tree.hits === 1 ? 0xc3b879 : 0xdbc987);
-    if (tree.hits < 3) return;
+    if (tree.hits < 3) {
+      shake(this, tree.image);
+      return;
+    }
 
     tree.image.destroy();
     const body = tree.solid.body;
@@ -881,6 +899,7 @@ export class MainScene extends Phaser.Scene {
       const y = tileY * TILE;
       const kind = Phaser.Utils.Array.GetRandom(kinds);
       const enemy = new Enemy(this, x, y, kind);
+      this.fx.addShadow(enemy.sprite, 14, 8);
       this.physics.add.collider(enemy.sprite, this.solids);
       this.physics.add.collider(enemy.sprite, this.player.sprite);
       this.enemies.push(enemy);
@@ -919,8 +938,22 @@ export class MainScene extends Phaser.Scene {
       water.fillRect(oceanX + TILE, oceanY + row * TILE, oceanWidth - TILE * 2, 2);
     }
 
+    this.fx.addWaterGlints(
+      { x: oceanX, y: oceanY, width: oceanWidth, height: oceanHeight },
+      900,
+      (x, y) => isWaterTile(Math.floor(x / TILE), Math.floor(y / TILE)),
+      0.25,
+    );
+
     const land = this.add.graphics().setDepth(1);
     for (const island of ISLANDS) {
+      this.fx.addShoreFoam(
+        (island.x + 0.5) * TILE,
+        (island.y + 0.5) * TILE + 2,
+        (island.radiusX * 2 + 3) * TILE,
+        (island.radiusY * 2 + 3) * TILE,
+        0.3,
+      );
       const centerX = (island.x + 0.5) * TILE;
       const centerY = (island.y + 0.5) * TILE;
       land.fillStyle(0x755339).fillEllipse(
@@ -1026,6 +1059,26 @@ export class MainScene extends Phaser.Scene {
         ground.fillRect(x * TILE + rng.between(3, 11), y * TILE + rng.between(4, 12), 2, 2);
       }
     }
+
+    // Darker worn rim where the dirt meets grass, with a lighter lip on top.
+    for (const tile of tiles) {
+      const [x, y] = tile.split(",").map(Number);
+      const px = x * TILE;
+      const py = y * TILE;
+      if (!tiles.has(`${x},${y - 1}`)) {
+        ground.fillStyle(0x5a3b25, 0.9).fillRect(px, py, TILE, 2);
+      }
+      if (!tiles.has(`${x},${y + 1}`)) {
+        ground.fillStyle(0xa98058, 0.8).fillRect(px, py + TILE - 2, TILE, 1);
+        ground.fillStyle(0x5a3b25, 0.9).fillRect(px, py + TILE - 1, TILE, 1);
+      }
+      if (!tiles.has(`${x - 1},${y}`)) {
+        ground.fillStyle(0x5a3b25, 0.9).fillRect(px, py, 1, TILE);
+      }
+      if (!tiles.has(`${x + 1},${y}`)) {
+        ground.fillStyle(0x5a3b25, 0.9).fillRect(px + TILE - 1, py, 1, TILE);
+      }
+    }
   }
 
   private buildTrees(
@@ -1038,21 +1091,7 @@ export class MainScene extends Phaser.Scene {
     for (let i = 0; i < treeCount; i++) {
       const tileX = rng.between(1, WORLD_COLS - 2);
       const tileY = rng.between(1, WORLD_ROWS - 2);
-      if (isWaterTile(tileX, tileY) || isBridgeTile(tileX, tileY)) continue;
-      const overlapsBuilding = buildingSpots.some(
-        (spot) =>
-          tileX >= spot.x - 1 &&
-          tileX <= spot.x + spot.type[0].length &&
-          tileY >= spot.y - 1 &&
-          tileY <= spot.y + spot.type.length,
-      ) || extraExclusions.some(
-        (exclusion) =>
-          tileX >= exclusion.x &&
-          tileX < exclusion.x + exclusion.width &&
-          tileY >= exclusion.y &&
-          tileY < exclusion.y + exclusion.height,
-      );
-      if (overlapsBuilding) continue;
+      if (!this.isOpenGround(tileX, tileY, buildingSpots, extraExclusions)) continue;
 
       const x = tileX * TILE + TILE / 2;
       const y = tileY * TILE + TILE / 2;
@@ -1060,9 +1099,34 @@ export class MainScene extends Phaser.Scene {
       const tree = this.add.image(x, y, "tiny-town", frame);
       tree.setOrigin(0.5, 0.85);
       tree.setDepth(y);
+      this.fx.addShadow(tree, frame === TT.bush ? 14 : 18, 1);
       const solid = this.addSolid(x, y - TILE * 0.35, TILE, TILE);
       this.trees.push({ image: tree, solid, x, y, hits: 0 });
     }
+  }
+
+  private isOpenGround(
+    tileX: number,
+    tileY: number,
+    buildingSpots: Array<{ x: number; y: number; type: BuildingBlueprint }>,
+    extraExclusions: Array<{ x: number; y: number; width: number; height: number }>,
+  ) {
+    if (isWaterTile(tileX, tileY) || isBridgeTile(tileX, tileY)) return false;
+    const overlapsBuilding = buildingSpots.some(
+      (spot) =>
+        tileX >= spot.x - 1 &&
+        tileX <= spot.x + spot.type[0].length &&
+        tileY >= spot.y - 1 &&
+        tileY <= spot.y + spot.type.length,
+    );
+    if (overlapsBuilding) return false;
+    return !extraExclusions.some(
+      (exclusion) =>
+        tileX >= exclusion.x &&
+        tileX < exclusion.x + exclusion.width &&
+        tileY >= exclusion.y &&
+        tileY < exclusion.y + exclusion.height,
+    );
   }
 
   private buildRocks() {
@@ -1090,6 +1154,7 @@ export class MainScene extends Phaser.Scene {
         .setStrokeStyle(1, 0x41494b)
         .setDepth(worldY);
       this.physics.add.existing(sprite, true);
+      this.fx.addShadow(sprite, 15, 4);
       this.rocks.push({ sprite, thrown: false });
     }
   }
@@ -1186,6 +1251,7 @@ export class MainScene extends Phaser.Scene {
     water.lineStyle(3, 0x9b8054, 1);
     water.strokeEllipse(this.pondX, this.pondY, this.pondWidth + 4, this.pondHeight + 4);
     water.setDepth(this.pondY - 2);
+    this.fx.addPondSparkles(this.pondX, this.pondY, this.pondWidth, this.pondHeight, this.pondY - 1);
     this.addSolid(this.pondX, this.pondY, this.pondWidth - 8, this.pondHeight - 8);
   }
 
@@ -1202,6 +1268,7 @@ export class MainScene extends Phaser.Scene {
     table.lineStyle(2, 0xdeb777, 1);
     table.lineBetween(this.craftingTableX - 13, this.craftingTableY - 5, this.craftingTableX + 13, this.craftingTableY - 5);
     table.setDepth(this.craftingTableY + 8);
+    this.fx.addStaticShadow(this.craftingTableX, this.craftingTableY + 13, 40);
     this.addSolid(this.craftingTableX, this.craftingTableY + 4, 28, 18);
 
     const bonfires = readInventory(this.registry.get("inventory")).bonfire;
@@ -1268,6 +1335,16 @@ export class MainScene extends Phaser.Scene {
     fire.fillStyle(0xffdf75, 1);
     fire.fillTriangle(x, y - 5, x - 3, y + 1, x + 3, y + 1);
     fire.setDepth(y + 8);
+    this.tweens.add({
+      targets: fire,
+      alpha: { from: 0.85, to: 1 },
+      duration: 120,
+      yoyo: true,
+      repeat: -1,
+      ease: "Stepped",
+      easeParams: [2],
+    });
+    this.fx.addFire(x, y - 4, y + 8);
   }
 
   // Buildings and door zones are created before the player, so wire overlaps
@@ -1295,6 +1372,7 @@ export class MainScene extends Phaser.Scene {
     npc.setSize(8, 8);
     npc.setOffset(4, 6);
     npc.setDepth(y);
+    this.fx.addShadow(npc, 14, 8);
     const role = name === "Market Keeper" ? "shopkeeper" : activity;
     let activityGraphics: Phaser.GameObjects.Graphics | undefined;
     let propGraphics: Phaser.GameObjects.Graphics | undefined;
