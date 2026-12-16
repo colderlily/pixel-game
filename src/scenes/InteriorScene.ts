@@ -10,8 +10,20 @@ import {
   setHudLineVisible,
   resetTransientHudLines,
 } from "../hud";
-import { isChestClaimed, claimChest, treasureFound, BUILDING_COUNT, getMaxHp } from "../gameState";
-import { playChestOpen } from "../sound";
+import {
+  isChestClaimed,
+  claimChest,
+  treasureFound,
+  BUILDING_COUNT,
+  getMaxHp,
+  advanceClock,
+  canSleepNow,
+  formatClock,
+  getClock,
+  getNightAmount,
+  sleepUntilMorning,
+} from "../gameState";
+import { playChestOpen, playHeal } from "../sound";
 import { saveGame } from "../saveGame";
 import { changeCoins, getCoins } from "../economy";
 import {
@@ -116,6 +128,7 @@ export class InteriorScene extends Phaser.Scene {
   private takeKey!: Phaser.Input.Keyboard.Key;
   private bedX = 0;
   private bedY = 0;
+  private sleeping = false;
 
   constructor() {
     super("InteriorScene");
@@ -129,6 +142,7 @@ export class InteriorScene extends Phaser.Scene {
     this.buildingId = data.buildingId;
     this.variant = data.variant;
     this.transitioning = false;
+    this.sleeping = false;
     this.houseId = data.houseId;
     this.claimMessageUntil = 0;
     this.inventoryOpen = false;
@@ -319,13 +333,18 @@ export class InteriorScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     if (this.updateInventoryScreen()) return;
+    if (this.sleeping) return;
 
-    this.player.update(delta);
+    advanceClock(delta);
+    const { attacking } = this.player.update(delta);
+    if (attacking && INVENTORY_ITEMS[this.selectedItemIndex].id === "food") this.eatFood();
     updateHud({
       hp: this.player.hp,
       maxHp: this.player.maxHp,
       kills: this.kills,
       coins: getCoins(this.registry.get("coins")),
+      clock: formatClock(),
+      night: getNightAmount() >= 0.5,
     });
     updateInventoryBar(this.selectedItemIndex);
 
@@ -387,14 +406,50 @@ export class InteriorScene extends Phaser.Scene {
         .setText(showingMessage ? this.claimMessage : "E  Sleep in bed")
         .setVisible(true);
       if (!showingMessage && Phaser.Input.Keyboard.JustDown(this.claimKey)) {
-        this.player.rest();
-        this.claimMessage = "You slept well. Health restored!";
-        this.claimMessageUntil = this.time.now + 2500;
+        if (canSleepNow()) {
+          this.sleepInBed();
+        } else {
+          this.claimMessage = "It's still daytime. Come back to sleep after dark.";
+          this.claimMessageUntil = this.time.now + 2500;
+        }
       }
       return;
     }
 
     this.claimPrompt.setVisible(false);
+  }
+
+  /** Fade to black, skip the night, and wake up rested in the morning. */
+  private sleepInBed() {
+    this.sleeping = true;
+    this.player.sprite.setVelocity(0, 0);
+    this.claimPrompt.setText("Zzz...").setVisible(true);
+    const cam = this.cameras.main;
+    cam.fadeOut(800, 0, 0, 0);
+    cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      sleepUntilMorning();
+      this.player.rest();
+      this.time.delayedCall(700, () => {
+        cam.fadeIn(800);
+        this.sleeping = false;
+        this.claimMessage = `Good morning! It's day ${getClock().day}. You feel rested.`;
+        this.claimMessageUntil = this.time.now + 3000;
+      });
+    });
+  }
+
+  private eatFood() {
+    const inventory = readInventory(this.registry.get("inventory"));
+    if (inventory.food <= 0 || this.player.hp >= this.player.maxHp) {
+      this.claimMessage = inventory.food <= 0 ? "You have no food." : "You're already at full health.";
+      this.claimMessageUntil = this.time.now + 2000;
+      return;
+    }
+    this.registry.set("inventory", removeInventoryItem(inventory, "food"));
+    this.player.heal(1);
+    playHeal();
+    this.claimMessage = "Yum! You got back 1 heart.";
+    this.claimMessageUntil = this.time.now + 2000;
   }
 
   private selectInventoryItem(index: number) {

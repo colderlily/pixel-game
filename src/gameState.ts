@@ -34,6 +34,7 @@ export interface GameProgressSnapshot {
   sideQuests: Record<SideQuestId, QuestState>;
   islandQuests?: Record<SideQuestId, QuestState>;
   bonusMaxHp: number;
+  clock?: { day: number; minutes: number };
 }
 
 const elderQuest: QuestState = { given: false, completed: false };
@@ -79,6 +80,53 @@ export function addBonusMaxHp(amount: number): void {
   bonusMaxHp += amount;
 }
 
+// --- Day/night clock -------------------------------------------------------
+// One in-game day lasts DAY_LENGTH_MS of real time. Night runs from 20:00 to
+// 05:00, with dusk (18:00-20:00) and dawn (05:00-07:00) fading in between.
+
+export const DAY_LENGTH_MS = 8 * 60 * 1000;
+const MORNING = 7 * 60;
+let clockDay = 1;
+let clockMinutes = 8 * 60;
+
+export function advanceClock(deltaMs: number): void {
+  clockMinutes += (deltaMs / DAY_LENGTH_MS) * 1440;
+  while (clockMinutes >= 1440) {
+    clockMinutes -= 1440;
+    clockDay += 1;
+  }
+}
+
+export function getClock(): { day: number; minutes: number } {
+  return { day: clockDay, minutes: clockMinutes };
+}
+
+/** 0 in full daylight, 1 in the middle of the night. */
+export function getNightAmount(): number {
+  const m = clockMinutes;
+  if (m >= 20 * 60 || m < 5 * 60) return 1;
+  if (m >= 18 * 60) return (m - 18 * 60) / 120;
+  if (m < 7 * 60) return 1 - (m - 5 * 60) / 120;
+  return 0;
+}
+
+/** Beds only work once it is getting dark (or before dawn). */
+export function canSleepNow(): boolean {
+  return clockMinutes >= 19 * 60 || clockMinutes < 5 * 60;
+}
+
+export function sleepUntilMorning(): void {
+  if (clockMinutes >= MORNING) clockDay += 1;
+  clockMinutes = MORNING;
+}
+
+export function formatClock(): string {
+  const hours = Math.floor(clockMinutes / 60);
+  const minutes = Math.floor(clockMinutes % 60 / 10) * 10;
+  const label = getNightAmount() >= 0.5 ? "Night" : "Day";
+  return `${label} ${clockDay} · ${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
 export function getGameProgressSnapshot(): GameProgressSnapshot {
   return {
     claimedChests: [...claimedChests],
@@ -89,6 +137,7 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
       meadowWood: { ...sideQuests.meadowWood },
     },
     bonusMaxHp,
+    clock: { day: clockDay, minutes: clockMinutes },
   };
 }
 
@@ -117,5 +166,14 @@ export function restoreGameProgress(value: unknown): void {
   }
   if (typeof saved.bonusMaxHp === "number" && Number.isFinite(saved.bonusMaxHp)) {
     bonusMaxHp = Math.max(0, Math.floor(saved.bonusMaxHp));
+  }
+  const clock = saved.clock;
+  if (
+    clock &&
+    typeof clock.day === "number" && Number.isFinite(clock.day) &&
+    typeof clock.minutes === "number" && Number.isFinite(clock.minutes)
+  ) {
+    clockDay = Math.max(1, Math.floor(clock.day));
+    clockMinutes = Math.min(1439, Math.max(0, clock.minutes));
   }
 }

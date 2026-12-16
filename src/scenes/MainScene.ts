@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { Player, PLAYER_SCALE } from "../entities/Player";
 import { Enemy, type EnemyKind } from "../entities/Enemy";
 import { WorldFx, routeLateObjectsToWorldCamera, shake } from "../effects";
+import { buildSouthDistrict, MINE_ROCKS, SOUTH_EXCLUSIONS, SOUTH_MAP_FEATURES, SOUTH_PATHS } from "../southDistrict";
 import {
   updateHud,
   updateInventoryBar,
@@ -26,6 +27,9 @@ import {
   markSideQuestGiven,
   markSideQuestCompleted,
   type SideQuestId,
+  advanceClock,
+  formatClock,
+  getNightAmount,
 } from "../gameState";
 import { loadSavedGame, saveGame } from "../saveGame";
 import { getCoins, changeCoins } from "../economy";
@@ -222,11 +226,13 @@ export class MainScene extends Phaser.Scene {
     nextMove: number;
     name: string;
     dialogue: string[];
-    activity: "wander" | "fishing" | "chopping" | "shopkeeper";
+    activity: "wander" | "fishing" | "chopping" | "shopkeeper" | "idle";
     questId?: SideQuestId;
     activityGraphics?: Phaser.GameObjects.Graphics;
     propGraphics?: Phaser.GameObjects.Graphics;
+    fishing?: { bobberX: number; bobberY: number; dirX: number; nextBite: number; biteUntil: number };
   }> = [];
+  private playerLight?: Phaser.GameObjects.Image;
   private talkKey!: Phaser.Input.Keyboard.Key;
   private retryKey!: Phaser.Input.Keyboard.Key;
   private inventoryKey!: Phaser.Input.Keyboard.Key;
@@ -369,7 +375,7 @@ export class MainScene extends Phaser.Scene {
     const pondSpot = { x: 4, y: 35, width: 8, height: 5 };
     const craftingTableSpot = { x: 14, y: 37 };
     const marketSpot = { x: 32, y: 19 };
-    const villagePaths = this.getVillagePaths(buildingSpots);
+    const villagePaths = [...this.getVillagePaths(buildingSpots), ...SOUTH_PATHS];
     const pondExclusion = {
       x: pondSpot.x - 1,
       y: pondSpot.y - 1,
@@ -391,6 +397,7 @@ export class MainScene extends Phaser.Scene {
       { x: 12, y: 32, width: 4, height: 5 },
       { x: 74, y: 53, width: 5, height: 5 },
       ...villagePaths,
+      ...SOUTH_EXCLUSIONS,
     ];
     this.buildTrees(allBuildingSpots, openGroundExclusions);
     this.fx.addGrassDecor(
@@ -411,6 +418,7 @@ export class MainScene extends Phaser.Scene {
     this.nextFishBubblesAt = this.time.now + Phaser.Math.Between(2500, 4500);
     this.buildCraftingTable(craftingTableSpot.x, craftingTableSpot.y);
     this.buildMarket(marketSpot.x, marketSpot.y);
+    buildSouthDistrict(this, { addSolid: (x, y, w, h) => this.addSolid(x, y, w, h), fx: this.fx });
 
     this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
@@ -501,12 +509,26 @@ export class MainScene extends Phaser.Scene {
     this.spawnNpc(TILE * 68, TILE * 36, TD.villagerB);
     this.spawnNpc(TILE * 6, TILE * 55, TD.girl);
     this.spawnNpc(TILE * 36, TILE * 55, TD.villagerA);
-    this.spawnNpc(TILE * 14, TILE * 34, TD.villagerB, undefined, "fishing");
+    this.spawnNpc(this.pondX - this.pondWidth / 2 - 10, this.pondY - 4, TD.villagerB, "Finn", "fishing");
+    this.spawnNpc(this.pondX - 8, this.pondY - this.pondHeight / 2 - 9, TD.elder, "Old Brook", "fishing");
     this.spawnNpc(TILE * 76, TILE * 55, TD.villagerA, "Meadow Guide", "chopping", "meadowWood");
     this.spawnNpc(TILE * 106, TILE * 95, TD.girl, "Island Gardener");
     this.spawnNpc(TILE * 136, TILE * 79, TD.villagerA, "Tidewatch Fisher", "wander", "islandFish");
     this.spawnNpc(TILE * 165, TILE * 101, TD.villagerB, "Bridge Warden");
     this.spawnNpc(TILE * 149, TILE * 126, TD.elder, "Lighthouse Keeper", "wander", "lighthouseWood");
+
+    this.spawnNpc(TILE * 33, TILE * 108, TD.villagerA, "Farmer Hale", "idle", undefined, [
+      "Welcome to the south farm! Wheat, cabbages and pumpkins this year.",
+      "The windmill grinds our flour. Mind the sheep, they wander.",
+    ]);
+    this.spawnNpc(TILE * 44, TILE * 136, TD.elder, "Miner Dell", "idle", undefined, [
+      "This is the old Greenmeadow mine.",
+      "Loose rocks lie all around the entrance. Pick them up, they make fine throwing stones.",
+    ]);
+    this.spawnNpc(TILE * 50, TILE * 100, TD.girl, "Shepherd Wren", "idle", undefined, [
+      "These are my sheep and chickens.",
+      "They're safe inside the fence, but slimes come out after dark.",
+    ]);
 
     this.spawnEnemies();
     for (const townsperson of this.townspeople) {
@@ -579,6 +601,11 @@ export class MainScene extends Phaser.Scene {
   update(_time: number, delta: number) {
     if (this.updateInventoryScreen()) return;
 
+    advanceClock(delta);
+    const night = getNightAmount();
+    this.fx.setNightAmount(night);
+    this.playerLight?.setPosition(this.player.x, this.player.y);
+
     const { attacking } = this.player.update(delta);
     for (let index = 0; index < this.selectItemKeys.length; index++) {
       if (Phaser.Input.Keyboard.JustDown(this.selectItemKeys[index])) {
@@ -609,7 +636,7 @@ export class MainScene extends Phaser.Scene {
               this.setInteractionMessage("You blocked the hit with your shield!");
             }
           } else {
-            this.player.takeDamage(1, enemy.sprite.x, enemy.sprite.y);
+            this.player.takeDamage(0.5, enemy.sprite.x, enemy.sprite.y);
           }
         }
       }
@@ -618,7 +645,8 @@ export class MainScene extends Phaser.Scene {
 
     if (attacking && !this.player.isDead) {
       const selectedItem = INVENTORY_ITEMS[this.selectedItemIndex].id;
-      if (selectedItem === "sword") this.performSwordSwing();
+      if (selectedItem === "food") this.eatFood();
+      else if (selectedItem === "sword") this.performSwordSwing();
       else if (selectedItem === "axe") this.chopNearbyTree();
       else if (selectedItem === "rock") this.throwRock();
     }
@@ -628,6 +656,8 @@ export class MainScene extends Phaser.Scene {
       maxHp: this.player.maxHp,
       kills: this.kills,
       coins: getCoins(this.registry.get("coins")),
+      clock: formatClock(),
+      night: night >= 0.5,
     });
     updateInventoryBar(this.selectedItemIndex);
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, {
@@ -640,7 +670,7 @@ export class MainScene extends Phaser.Scene {
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/arrows/click move · 1-0/- select · SPACE use · C shield · P inventory",
+        : "WASD/arrows/click move · 1-0/- select · SPACE use (eat food with 1) · C shield · P inventory",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
 
@@ -658,6 +688,22 @@ export class MainScene extends Phaser.Scene {
     this.updateCoinPickups();
     this.updateWoodPickups();
     this.syncPlayerAppearance();
+  }
+
+  private eatFood() {
+    const inventory = readInventory(this.registry.get("inventory"));
+    if (inventory.food <= 0) {
+      this.setInteractionMessage("You have no food. Buy some at the market (5 coins).");
+      return;
+    }
+    if (this.player.hp >= this.player.maxHp) {
+      this.setInteractionMessage("You're already at full health.");
+      return;
+    }
+    this.registry.set("inventory", removeInventoryItem(inventory, "food"));
+    this.player.heal(1);
+    playHeal();
+    this.setInteractionMessage("Yum! You ate some food and got back 1 heart.");
   }
 
   private selectInventoryItem(index: number) {
@@ -1139,6 +1185,7 @@ export class MainScene extends Phaser.Scene {
       { x: 171, y: 100 },
       { x: 149, y: 131 },
       { x: 154, y: 125 },
+      ...MINE_ROCKS,
     ];
 
     for (const { x, y } of placements) {
@@ -1364,8 +1411,9 @@ export class MainScene extends Phaser.Scene {
     y: number,
     frame: number,
     name?: string,
-    activity: "wander" | "fishing" | "chopping" = "wander",
+    activity: "wander" | "fishing" | "chopping" | "idle" = "wander",
     questId?: SideQuestId,
+    lines?: string[],
   ) {
     const npc = this.physics.add.sprite(x, y, "tiny-dungeon", frame);
     npc.setCollideWorldBounds(true);
@@ -1377,12 +1425,18 @@ export class MainScene extends Phaser.Scene {
     let activityGraphics: Phaser.GameObjects.Graphics | undefined;
     let propGraphics: Phaser.GameObjects.Graphics | undefined;
 
+    let fishing: { bobberX: number; bobberY: number; dirX: number; nextBite: number; biteUntil: number } | undefined;
     if (role === "fishing") {
-      activityGraphics = this.add.graphics().setPosition(x + 5, y + 1).setDepth(y + 2);
-      activityGraphics.lineStyle(2, 0x80502e).lineBetween(0, 0, 11, -9);
-      activityGraphics.lineStyle(1, 0xd9d3be).lineBetween(11, -9, 14, 8);
-      propGraphics = this.add.graphics().setPosition(x + 18, y + 11).setDepth(y + 1);
-      propGraphics.lineStyle(1, 0x8bc4c0, 0.9).strokeEllipse(0, 0, 10, 4);
+      // Cast the line from the bank into the pond, toward its middle.
+      const angle = Phaser.Math.Angle.Between(x, y, this.pondX, this.pondY);
+      const bobberX = x + Math.cos(angle) * 34;
+      const bobberY = y + 4 + Math.sin(angle) * 26;
+      const dirX = Math.abs(Math.cos(angle)) < 0.3 ? 1 : Math.sign(Math.cos(angle));
+      npc.setFlipX(dirX < 0);
+      const nextBite = this.time.now + Phaser.Math.Between(2500, 7000);
+      fishing = { bobberX, bobberY, dirX, nextBite, biteUntil: nextBite + 1300 };
+      activityGraphics = this.add.graphics().setDepth(Math.max(y, bobberY) + 2);
+      propGraphics = this.add.graphics().setDepth(this.pondY - 1);
     } else if (role === "chopping") {
       propGraphics = this.add.graphics().setPosition(x + 12, y + 8).setDepth(y + 2);
       propGraphics.fillStyle(0x75492d).fillRect(-7, -3, 14, 6);
@@ -1406,18 +1460,19 @@ export class MainScene extends Phaser.Scene {
             : frame === TD.girl
               ? "Mira"
               : "Rowan"),
-      dialogue:
-        name === "Market Keeper"
+      dialogue: lines ??
+        (name === "Market Keeper"
           ? ["Welcome to the Greenmeadow market!", "Press E to buy food or F to sell a fish."]
           : role === "fishing"
-            ? ["The fish are biting today!", "I only fish for fun — these fish are yours to catch."]
+            ? ["The fish are biting today!", "Grab a rod and try the pond yourself."]
             : role === "chopping"
               ? ["I am practicing on this log.", "Don't worry, I never chop the village trees."]
-              : this.getNpcDialogue(frame),
+              : this.getNpcDialogue(frame)),
       activity: role,
       questId,
       activityGraphics,
       propGraphics,
+      fishing,
     });
   }
 
@@ -1518,18 +1573,120 @@ export class MainScene extends Phaser.Scene {
     return `Wonderful! Here are ${questDetails.reward} coins for your help.`;
   }
 
+  private updateFisher(
+    npc: Phaser.Physics.Arcade.Sprite,
+    fishing: { bobberX: number; bobberY: number; dirX: number; nextBite: number; biteUntil: number },
+    line: Phaser.GameObjects.Graphics,
+    ripples: Phaser.GameObjects.Graphics,
+  ) {
+    const now = this.time.now;
+    if (now >= fishing.biteUntil) {
+      this.landNpcCatch(npc, fishing.bobberX, fishing.bobberY);
+      fishing.nextBite = now + Phaser.Math.Between(6000, 12000);
+      fishing.biteUntil = fishing.nextBite + 1300;
+    }
+    const biting = now >= fishing.nextBite;
+    const bob = biting ? 1.5 + Math.sin(now / 45) * 1.5 : Math.sin(now / 520);
+    const bobberY = fishing.bobberY + bob;
+
+    // Rod from the villager's hands, bending when a fish bites.
+    const handX = npc.x + fishing.dirX * 4;
+    const handY = npc.y + 1;
+    const tipX = handX + fishing.dirX * 9;
+    const tipY = handY - (biting ? 6 : 10);
+    line.clear();
+    line.lineStyle(2, 0x80502e, 1).lineBetween(handX, handY, tipX, tipY);
+    line.lineStyle(1, 0xe8e2cc, 0.85).lineBetween(tipX, tipY, fishing.bobberX, bobberY - 1);
+    line.fillStyle(0xffffff, 1).fillRect(fishing.bobberX - 1.5, bobberY - 2, 3, 2);
+    line.fillStyle(0xd9342b, 1).fillRect(fishing.bobberX - 1.5, bobberY, 3, 1.5);
+
+    // Rings spreading from the bobber, faster during a bite.
+    ripples.clear();
+    const period = biting ? 450 : 1600;
+    for (const offset of [0, 0.5]) {
+      const p = ((now / period) + offset) % 1;
+      ripples.lineStyle(1, 0xd6f0f2, (1 - p) * 0.8);
+      ripples.strokeEllipse(fishing.bobberX, fishing.bobberY + 1.5, 4 + p * 12, 2 + p * 5);
+    }
+  }
+
+  /** A fish leaps from the pond into the villager's hands. */
+  private landNpcCatch(npc: Phaser.Physics.Arcade.Sprite, fromX: number, fromY: number) {
+    const fish = this.add.graphics().setDepth(npc.y + 5);
+    const color = Phaser.Utils.Array.GetRandom([0xe8833a, 0xb9c8d0, 0xd8b44a]);
+    fish.fillStyle(color, 1).fillEllipse(0, 0, 8, 4);
+    fish.fillTriangle(-4, 0, -7, -3, -7, 3);
+    fish.fillStyle(0x202020, 1).fillRect(2, -1, 1, 1);
+    fish.setPosition(fromX, fromY);
+
+    for (let i = 0; i < 6; i++) {
+      const drop = this.add.rectangle(fromX, fromY, 1.5, 1.5, 0xd6f0f2).setDepth(this.pondY);
+      this.tweens.add({
+        targets: drop,
+        x: fromX + Phaser.Math.Between(-8, 8),
+        y: fromY - Phaser.Math.Between(4, 10),
+        alpha: 0,
+        duration: 420,
+        ease: "Quad.easeOut",
+        onComplete: () => drop.destroy(),
+      });
+    }
+
+    const toX = npc.x;
+    const toY = npc.y - 10;
+    const arc = { t: 0 };
+    this.tweens.add({
+      targets: arc,
+      t: 1,
+      duration: 650,
+      ease: "Sine.easeInOut",
+      onUpdate: () => {
+        const x = Phaser.Math.Linear(fromX, toX, arc.t);
+        const y = Phaser.Math.Linear(fromY, toY, arc.t) - Math.sin(arc.t * Math.PI) * 22;
+        fish.setPosition(x, y);
+        fish.setRotation(Math.sin(arc.t * 18) * 0.5);
+      },
+      onComplete: () => {
+        this.tweens.add({ targets: fish, alpha: 0, y: toY - 4, duration: 500, delay: 500, onComplete: () => fish.destroy() });
+      },
+    });
+
+    const label = this.add
+      .text(npc.x, npc.y - 16, "Caught one!", {
+        fontFamily: "monospace",
+        fontSize: "7px",
+        color: "#fff6c8",
+        stroke: "#202018",
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(npc.y + 6)
+      .setAlpha(0);
+    this.tweens.add({
+      targets: label,
+      alpha: 1,
+      y: npc.y - 22,
+      duration: 300,
+      delay: 600,
+      yoyo: true,
+      hold: 900,
+      onComplete: () => label.destroy(),
+    });
+  }
+
   private updateTownspeople() {
     for (const townsperson of this.townspeople) {
       const npc = townsperson.sprite;
 
-      if (townsperson.activity === "shopkeeper") {
+      if (townsperson.activity === "shopkeeper" || townsperson.activity === "idle") {
         npc.setVelocity(0, 0);
-      } else if (townsperson.activity === "fishing" || townsperson.activity === "chopping") {
+      } else if (townsperson.activity === "fishing" && townsperson.fishing) {
         npc.setVelocity(0, 0);
-        const phase = this.time.now / (townsperson.activity === "fishing" ? 600 : 240);
-        townsperson.activityGraphics?.setRotation(
-          townsperson.activity === "fishing" ? Math.sin(phase) * 0.08 : Math.max(0, Math.sin(phase)) * 0.7,
-        );
+        this.updateFisher(townsperson.sprite, townsperson.fishing, townsperson.activityGraphics!, townsperson.propGraphics!);
+      } else if (townsperson.activity === "chopping") {
+        npc.setVelocity(0, 0);
+        const phase = this.time.now / 240;
+        townsperson.activityGraphics?.setRotation(Math.max(0, Math.sin(phase)) * 0.7);
         townsperson.propGraphics?.setAlpha(0.65 + Math.abs(Math.sin(phase)) * 0.35);
       } else if (this.time.now >= townsperson.nextMove) {
         const distanceFromHome = Phaser.Math.Distance.Between(
@@ -2006,6 +2163,14 @@ export class MainScene extends Phaser.Scene {
       );
     }
 
+    for (const feature of SOUTH_MAP_FEATURES) {
+      this.mapPanel.fillStyle(feature.color, 1).fillRect(
+        mapX + (feature.x / WORLD_COLS) * mapWidth,
+        mapY + (feature.y / WORLD_ROWS) * mapHeight,
+        Math.max(1, (feature.width / WORLD_COLS) * mapWidth),
+        Math.max(1, (feature.height / WORLD_ROWS) * mapHeight),
+      );
+    }
     this.mapPanel.fillStyle(0x805a3b, 1);
     for (const path of villagePaths) {
       this.mapPanel.fillRect(
@@ -2161,6 +2326,10 @@ export class MainScene extends Phaser.Scene {
 
   private addAtmosphere() {
     const { width, height } = this.scale;
+
+    this.fx.addNightOverlay(99990);
+    this.playerLight = this.fx.addNightLight(this.player.x, this.player.y, 1.4, 0.45);
+    for (const door of this.doorZones) this.fx.addNightLight(door.doorX, door.returnY - 18, 0.9, 0.55);
 
     if (!this.textures.exists("vignette")) {
       const texture = this.textures.createCanvas("vignette", width, height)!;

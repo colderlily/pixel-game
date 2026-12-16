@@ -6,6 +6,8 @@ export interface HudState {
   maxHp: number;
   kills: number;
   coins?: number;
+  clock?: string;
+  night?: boolean;
 }
 
 export type InventoryModalPage = "equipment" | "save";
@@ -450,7 +452,7 @@ export function setHudLineVisible(key: string, visible: boolean) {
  */
 export function resetTransientHudLines() {
   for (const [key, entry] of lines) {
-    if (key === "hp" || key === "kills" || key === "money") continue;
+    if (key === "hp" || key === "kills" || key === "money" || key === "clock") continue;
     entry.el.style.display = "none";
     entry.el.textContent = "";
   }
@@ -461,7 +463,7 @@ export function updateHud(state: HudState) {
   // never drift stale relative to the canvas, regardless of how reliably
   // the host fires resize notifications.
   syncLayout();
-  setHudLine("hp", `HP: ${state.hp}/${state.maxHp}`, { x: 6, y: 6, fontSize: 10 });
+  setHearts(state.hp, state.maxHp);
   setHudLine("kills", `Kills: ${state.kills}`, { x: 6, y: 18, fontSize: 10 });
   setHudLine("money", `Coins: ${state.coins ?? 0}`, {
     x: 794,
@@ -470,4 +472,48 @@ export function updateHud(state: HudState) {
     fontSize: 10,
     color: "#ffe08a",
   });
+  if (state.clock) {
+    setHudLine("clock", state.clock, {
+      x: 794,
+      y: 18,
+      originX: 1,
+      fontSize: 10,
+      color: state.night ? "#b9c8ff" : "#fff6c8",
+    });
+  }
+}
+
+// Pixel heart, 7x6. Each heart shows full, half or empty.
+const HEART_ROWS = [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."];
+const heartRects = (color: string) =>
+  HEART_ROWS.flatMap((row, y) =>
+    [...row].map((cell, x) => (cell === "X" ? `<rect x="${x}" y="${y}" width="1" height="1" fill="${color}"/>` : "")),
+  ).join("");
+const HEART_EMPTY = heartRects("#3b2430");
+const HEART_FULL = heartRects("#e8434b");
+const HEART_SHINE = `<rect x="1" y="1" width="1" height="1" fill="#ffb3b8"/>`;
+let lastHearts = "";
+
+/** Draws the health bar as hearts; hp counts hearts and moves in halves. */
+function setHearts(hp: number, maxHp: number) {
+  if (!root) return;
+  const key = `${hp}/${maxHp}`;
+  const entry = ensureLine("hp", { x: 6, y: 5, fontSize: 10 });
+  if (key !== lastHearts) {
+    lastHearts = key;
+    const hearts: string[] = [];
+    for (let i = 0; i < maxHp; i++) {
+      const fill = Math.max(0, Math.min(1, hp - i));
+      // Half hearts clip the red to the left 3.5 pixels.
+      const clipWidth = fill >= 1 ? 7 : fill >= 0.5 ? 3.5 : 0;
+      hearts.push(
+        `<svg viewBox="0 0 7 6" width="1.4em" height="1.2em" shape-rendering="crispEdges" style="margin-right:0.2em;filter:drop-shadow(1px 1px 0 #000)">` +
+          `${HEART_EMPTY}<svg x="0" y="0" width="${clipWidth}" height="6">${HEART_FULL}${clipWidth ? HEART_SHINE : ""}</svg></svg>`,
+      );
+    }
+    entry.el.innerHTML = hearts.join("");
+    entry.el.setAttribute("aria-label", `Health ${hp} of ${maxHp} hearts`);
+  }
+  entry.el.style.display = "flex";
+  applyLine(entry, getScale());
 }

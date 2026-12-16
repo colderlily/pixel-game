@@ -82,6 +82,8 @@ export function ensureFxTextures(scene: Phaser.Scene) {
 
 export class WorldFx {
   private followers: FollowShadow[] = [];
+  private nightOverlay?: Phaser.GameObjects.Rectangle;
+  private nightLights: Array<{ image: Phaser.GameObjects.Image; strength: number; flicker: boolean }> = [];
   private ambient?: Phaser.GameObjects.Particles.ParticleEmitter;
 
   private scene: Phaser.Scene;
@@ -93,6 +95,8 @@ export class WorldFx {
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.update, this);
       this.followers = [];
+      this.nightLights = [];
+      this.nightOverlay = undefined;
     });
   }
 
@@ -215,6 +219,7 @@ export class WorldFx {
       blendMode: Phaser.BlendModes.ADD,
     });
     embers.setDepth(depth + 2);
+    this.addNightLight(x, y, 2.2, 0.95, true);
   }
 
   /** Drifting pollen over whatever the main camera is looking at. */
@@ -259,6 +264,43 @@ export class WorldFx {
       }
     }
     return blitter;
+  }
+
+  /**
+   * Screen-wide night tint. Must be created before the HUD camera is set up,
+   * since it is a screen-space object the HUD camera would otherwise draw.
+   */
+  addNightOverlay(depth: number) {
+    const { width, height } = this.scene.scale;
+    this.nightOverlay = this.scene.add
+      .rectangle(0, 0, width, height, 0x34407a)
+      .setOrigin(0, 0)
+      .setScrollFactor(0)
+      .setBlendMode(Phaser.BlendModes.MULTIPLY)
+      .setDepth(depth)
+      .setAlpha(0);
+  }
+
+  /** A warm glow that only shows at night (bonfires, windows, a lantern). */
+  addNightLight(x: number, y: number, scale: number, strength = 0.8, flicker = false) {
+    const image = this.scene.add
+      .image(x, y, "fx-glow")
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setScale(scale)
+      .setDepth(99995)
+      .setAlpha(0);
+    this.nightLights.push({ image, strength, flicker });
+    return image;
+  }
+
+  /** 0 = daylight, 1 = full night. */
+  setNightAmount(amount: number) {
+    if (this.nightOverlay) this.nightOverlay.setAlpha(amount * 0.9);
+    const t = this.scene.time.now;
+    for (const light of this.nightLights) {
+      const wobble = light.flicker ? 0.85 + Math.sin(t / 70) * 0.08 + Math.sin(t / 31) * 0.07 : 1;
+      light.image.setAlpha(amount * light.strength * wobble);
+    }
   }
 
   /** Gentle saturation/contrast boost; WebGL only, ignored on canvas. */
