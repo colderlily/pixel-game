@@ -85,16 +85,29 @@ export function buildPerson(look: Look | "hero"): PersonRig {
   shieldMount.position.set(-0.14, -0.4, 0.05);
   armL.add(shieldMount);
 
-  part(body, 0.6, 0.55, 0.55, p.skin, 0, 1.2, 0);
-  part(body, 0.08, 0.1, 0.02, 0x1d1d1d, -0.13, 1.42, 0.28);
-  part(body, 0.08, 0.1, 0.02, 0x1d1d1d, 0.13, 1.42, 0.28);
-  if (p.hair !== undefined) {
-    part(body, 0.66, 0.2, 0.6, p.hair, 0, 1.7, -0.02);
-    part(body, 0.66, p.longHair ? 0.75 : 0.4, 0.14, p.hair, 0, p.longHair ? 0.95 : 1.33, -0.27);
-    part(body, 0.1, 0.25, 0.5, p.hair, -0.31, 1.48, -0.03);
-    part(body, 0.1, 0.25, 0.5, p.hair, 0.31, 1.48, -0.03);
+  // A round head, with the eyes on the front of it.
+  const headY = 1.47;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 18, 14), mat(p.skin));
+  head.position.set(0, headY, 0);
+  head.castShadow = true;
+  head.receiveShadow = true;
+  body.add(head);
+  for (const ex of [-0.11, 0.11]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), mat(0x1d1d1d));
+    eye.position.set(ex, headY + 0.04, 0.28);
+    eye.scale.set(1, 1.25, 0.5);
+    body.add(eye);
   }
-  if (p.beard !== undefined) part(body, 0.5, 0.3, 0.08, p.beard, 0, 1.12, 0.28);
+  if (p.hair !== undefined) {
+    // A rounded cap of hair over the top and back of the head.
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.335, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(p.hair));
+    cap.position.set(0, headY + 0.02, -0.02);
+    cap.rotation.x = -0.35;
+    cap.castShadow = true;
+    body.add(cap);
+    if (p.longHair) part(body, 0.56, 0.75, 0.14, p.hair, 0, 0.95, -0.24);
+  }
+  if (p.beard !== undefined) part(body, 0.4, 0.28, 0.1, p.beard, 0, 1.2, 0.24);
   if (p.hat !== undefined) {
     part(body, 0.95, 0.1, 0.95, p.hat, 0, 1.72, 0);
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.9, 4), mat(p.hat));
@@ -406,6 +419,72 @@ export function buildChicken(): { root: THREE.Group; head: THREE.Object3D } {
   root.add(head);
   root.scale.setScalar(0.9);
   return { root, head };
+}
+
+// --- Hats the hero can buy and wear ---------------------------------------------
+
+/** A hat sitting on the hero's head (the group's origin is the top of the head). */
+export function buildHat(id: string): THREE.Group {
+  const g = new THREE.Group();
+  const add = (w: number, h: number, d: number, color: number, x: number, y: number, z: number) => {
+    const m = boxMesh(w, h, d, color, x, y, z);
+    g.add(m);
+    return m;
+  };
+  const cone = (r: number, h: number, color: number, y: number, sides = 8) => {
+    const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, sides), mat(color));
+    m.position.y = y + h / 2;
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+  switch (id) {
+    case "party":
+      cone(0.22, 0.55, 0xe84a8a, 0);
+      add(0.1, 0.1, 0.1, 0xffe08a, 0, 0.55, 0);
+      add(0.24, 0.05, 0.24, 0x4ab0e8, 0, 0.12, 0);
+      break;
+    case "straw":
+      add(0.95, 0.06, 0.95, 0xe6c36a, 0, 0, 0);
+      add(0.6, 0.26, 0.6, 0xd9b25a, 0, 0.05, 0);
+      add(0.62, 0.07, 0.62, 0xc0473a, 0, 0.08, 0);
+      break;
+    case "flower":
+      add(0.68, 0.08, 0.66, 0x4f9a3f, 0, 0, 0);
+      for (const [x, z, c] of [[-0.28, 0.28, 0xff7aa8], [0, 0.32, 0xffe08a], [0.28, 0.28, 0xb07aff], [-0.32, 0, 0xffffff], [0.32, 0, 0xff7aa8]] as const) add(0.14, 0.12, 0.14, c, x, 0.04, z);
+      break;
+    case "cowboy":
+      add(1.0, 0.07, 0.85, 0x8a5a32, 0, 0, 0);
+      add(0.56, 0.36, 0.5, 0x7a4e2a, 0, 0.06, 0);
+      add(0.58, 0.07, 0.52, 0x3a2414, 0, 0.1, 0);
+      for (const s of [-1, 1]) add(0.2, 0.08, 0.85, 0x8a5a32, s * 0.45, 0.07, 0);
+      break;
+    case "wizard":
+      add(0.9, 0.06, 0.9, 0x3a3aa8, 0, 0, 0);
+      cone(0.32, 0.85, 0x3a3aa8, 0.04);
+      add(0.1, 0.1, 0.04, 0xffe08a, 0.1, 0.3, 0.24);
+      break;
+    case "pirate":
+      add(0.85, 0.32, 0.5, 0x1d1d1d, 0, 0, 0);
+      add(0.95, 0.12, 0.3, 0x1d1d1d, 0, 0.26, 0);
+      add(0.14, 0.14, 0.03, 0xf4f4f4, 0, 0.12, 0.26);
+      break;
+    case "top":
+      add(0.8, 0.06, 0.8, 0x1d1d1d, 0, 0, 0);
+      add(0.5, 0.6, 0.5, 0x1d1d1d, 0, 0.05, 0);
+      add(0.52, 0.09, 0.52, 0xc0392b, 0, 0.1, 0);
+      break;
+    case "crown":
+      add(0.6, 0.18, 0.6, 0xf2c230, 0, 0, 0);
+      for (const [x, z] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25], [0, 0.27], [0, -0.27], [0.27, 0], [-0.27, 0]]) add(0.1, 0.16, 0.1, 0xf2c230, x, 0.18, z);
+      add(0.1, 0.1, 0.04, 0xd9342b, 0, 0.06, 0.31);
+      add(0.08, 0.08, 0.04, 0x3fb7d6, 0.17, 0.06, 0.31);
+      add(0.08, 0.08, 0.04, 0x1fbf6a, -0.17, 0.06, 0.31);
+      break;
+    default:
+      break;
+  }
+  return g;
 }
 
 // --- Trees (instanced, so hundreds cost only a few draw calls) ---------------------

@@ -15,8 +15,22 @@ export class Input {
   /** Sideways mouse movement this frame while the right button is held (for turning the camera). */
   lookDX = 0;
   private dragging = false;
+  /** Set by the game: the mouse-camera option is on, so a click grabs the mouse. */
+  mouseLook = false;
+  private canvas: HTMLCanvasElement;
+
+  /** The mouse is grabbed by the game (moving it turns the camera). */
+  get locked(): boolean {
+    return document.pointerLockElement === this.canvas;
+  }
+
+  /** Give the mouse pointer back (for menus, or when the option is off). */
+  releaseMouse() {
+    if (this.locked) document.exitPointerLock?.();
+  }
 
   constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
     window.addEventListener("keydown", (event) => {
       // Typing in a text box (like a Bird Journal note) is not game input.
       if (isTextField(event.target)) return;
@@ -34,6 +48,14 @@ export class Input {
         return;
       }
       if (event.button !== 0) return;
+      if (this.mouseLook) {
+        // First click grabs the mouse; while grabbed, clicks don't walk you somewhere.
+        if (!this.locked) {
+          const req = canvas.requestPointerLock?.() as unknown;
+          if (req instanceof Promise) req.catch(() => undefined);
+        }
+        return;
+      }
       const rect = canvas.getBoundingClientRect();
       this.click = {
         x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -41,7 +63,7 @@ export class Input {
       };
     });
     canvas.addEventListener("pointermove", (event) => {
-      if (this.dragging) this.lookDX += event.movementX;
+      if (this.dragging || this.locked) this.lookDX += event.movementX;
     });
     const stopDrag = (event: PointerEvent) => {
       if (event.button === 2 || event.buttons === 0) this.dragging = false;

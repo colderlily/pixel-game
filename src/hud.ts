@@ -1,4 +1,4 @@
-import { BAR_HIDDEN } from "./inventory";
+import { TREASURE } from "./inventory";
 import { settings, setCameraMode, type CameraMode } from "./settings";
 import { INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
 import { renderItemIcons } from "./render/itemIcons";
@@ -12,12 +12,14 @@ export interface HudState {
   night?: boolean;
 }
 
-export const INVENTORY_PAGES = ["options", "equipment", "help", "quests", "birds", "save"] as const;
+// Items opens first; one press of ← from there shows your quests.
+export const INVENTORY_PAGES = ["options", "quests", "equipment", "gear", "help", "birds", "save"] as const;
 export type InventoryModalPage = (typeof INVENTORY_PAGES)[number];
 
 const PAGE_TITLES: Record<InventoryModalPage, string> = {
   options: "OPTIONS",
   equipment: "ITEMS",
+  gear: "GEAR",
   help: "HOW TO USE",
   quests: "QUESTS",
   birds: "BIRD JOURNAL",
@@ -44,14 +46,17 @@ const HOW_TO_USE = [
   "   B closes a bird card (and the inventory). Found birds go in your Bird Journal, where you can write your own notes beside them.",
   "   You only earn coins for a bird once you write something about it in the notebook.",
   "   G (or the Notebook slot on your item bar) opens your notebook. Press G again to put it away.",
-  "⛏ PICKAXE: Press H to hold it, then SPACE next to a big grey boulder. 3 hits breaks it for 3 rocks.",
+  "⛏ PICKAXE: Press H to hold it, then SPACE next to a big grey boulder. 3 hits breaks it. You might get up to 3 rocks, or nothing at all.",
   "   Boulders sit outside the old mine and all over the islands, and grow back after a while.",
   "   Really rare: a boulder can have GOLD (20 coins) or an EMERALD (25 coins) inside, with better luck in the cave.",
   "   Watch out for FOOL'S GOLD: it looks like gold but the market only pays 5 coins. Sell them at the market.",
-  "🛒 SHOP: Press E by the Market Keeper to open her shop. Click a slot (or press 1-8) to buy, and click or press the letter on a SELL slot to sell anything you have.",
+  "🛒 SHOP: Press E by the Market Keeper. Use → and ← to switch between BUY, SELL, UPGRADES and HATS, then tap a slot.",
+  "🎩 GEAR: Press P and open the GEAR tab to wear your hats, shoes, armor and trinkets (tap to put on or take off).",
+  "🧰 CHESTS: Press E at a chest. Tap one of your items, then an empty chest slot, to put it in (25 slots). Tap a chest item, then your stuff, to take it.",
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
-  "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then hold the right mouse button and drag.",
-  "🏠 BUILD A HOUSE: With 45 rocks, stand on open ground and press U. The house goes up just north of you.",
+  "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, click the game, then move the mouse (ESC lets go).",
+  "🏠 BUILD A HOUSE: With 50 rocks (stone house) or 50 wood (wooden house), stand on open ground and press U. It goes up just north of you.",
+  "   Your house has two floors: take the stairs inside up to the loft, then press E at the loft door to step out onto the balcony (E at the balcony door goes back in).",
   "   Some village houses have two floors: climb the stairs on the side to the balcony, and the loft inside.",
   "   Skeletons burn up in the sun unless they're in the shade, and rise again at night.",
   "",
@@ -70,6 +75,102 @@ export interface InventoryModalState {
   /** One line per quest, already worded for the player. */
   quests: string[];
   birdJournal: BirdJournal;
+  gear: GearView;
+}
+
+/** One thing you can wear or switch on, on the Gear page. */
+export interface GearItem {
+  /** Sent to the gear handler when tapped. */
+  key: string;
+  label: string;
+  emoji?: string;
+  icon?: string;
+  on: boolean;
+  note: string;
+}
+
+export interface GearView {
+  sections: Array<{ title: string; items: GearItem[]; empty: string }>;
+}
+
+let gearHandler: ((key: string) => void) | null = null;
+
+/** Called when a piece of gear is tapped on the Gear page. */
+export function setGearHandler(handler: (key: string) => void) {
+  gearHandler = handler;
+}
+
+/** Gear page: tap hats, shoes, armor and trinkets to put them on or take them off. */
+function drawGearPage(content: HTMLDivElement, gear: GearView) {
+  const key = "gear:" + JSON.stringify(gear);
+  if (content.dataset.page === key) return;
+  content.dataset.page = key;
+  content.replaceChildren();
+  const intro = document.createElement("div");
+  intro.textContent = "Tap something to wear it or take it off. Buy more hats, shoes and trinkets at the market.";
+  Object.assign(intro.style, { color: "#d8ccaa", marginBottom: "12px" });
+  content.appendChild(intro);
+  for (const section of gear.sections) {
+    const heading = document.createElement("div");
+    heading.textContent = section.title;
+    Object.assign(heading.style, { color: "#ffe08a", fontWeight: "bold", margin: "10px 0 6px" });
+    content.appendChild(heading);
+    const row = document.createElement("div");
+    Object.assign(row.style, { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: "8px" });
+    for (const item of section.items) {
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.title = item.note;
+      Object.assign(cell.style, {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: "2px",
+        padding: "6px 4px",
+        border: `2px solid ${item.on ? "#9fe6a0" : "#756447"}`,
+        borderRadius: "4px",
+        background: item.on ? "#2f4a34" : "#232a26",
+        color: "#fff2b3",
+        fontFamily: "monospace",
+        fontSize: "12px",
+        cursor: "pointer",
+      });
+      if (item.icon) {
+        const img = document.createElement("img");
+        img.src = item.icon;
+        img.alt = "";
+        Object.assign(img.style, { width: "40px", height: "40px", objectFit: "contain" });
+        cell.appendChild(img);
+      } else {
+        const emoji = document.createElement("span");
+        emoji.textContent = item.emoji ?? "";
+        Object.assign(emoji.style, { fontSize: "28px", lineHeight: "40px", height: "40px" });
+        cell.appendChild(emoji);
+      }
+      const name = document.createElement("span");
+      name.textContent = item.label;
+      Object.assign(name.style, { fontWeight: "bold", textAlign: "center" });
+      const state = document.createElement("span");
+      state.textContent = item.on ? "✓ Wearing" : "Tap to wear";
+      Object.assign(state.style, { color: item.on ? "#9fe6a0" : "#b8aa87", fontSize: "10px" });
+      const note = document.createElement("span");
+      note.textContent = item.note;
+      Object.assign(note.style, { color: "#9a947c", fontSize: "10px", textAlign: "center" });
+      cell.append(name, state, note);
+      cell.addEventListener("click", () => {
+        gearHandler?.(item.key);
+        content.dataset.page = "";
+      });
+      row.appendChild(cell);
+    }
+    content.appendChild(row);
+    if (!section.items.length) {
+      const empty = document.createElement("div");
+      empty.textContent = section.empty;
+      Object.assign(empty.style, { color: "#9a947c" });
+      content.appendChild(empty);
+    }
+  }
 }
 
 export interface BirdJournalEntry {
@@ -223,7 +324,7 @@ function drawOptionsPage(content: HTMLDivElement) {
   content.appendChild(row);
   note(
     settings.camera === "mouse"
-      ? "Hold the RIGHT mouse button and drag to turn the camera around you.\nW always walks the way the camera is looking. Inside buildings the camera stays fixed."
+      ? "Click the game once to grab the mouse, then just move the mouse to turn the camera around you.\nPress ESC to get your mouse pointer back. W always walks the way the camera is looking.\nInside buildings the camera stays fixed."
       : "The camera always faces north, like before. W walks north.",
   );
   heading("🦘 JUMP");
@@ -421,7 +522,7 @@ function createInventoryBar() {
     position: "absolute",
     boxSizing: "border-box",
     display: "grid",
-    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.filter((item) => !BAR_HIDDEN.has(item.id)).length + 1}, minmax(0, 1fr))`,
+    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.length + 1}, minmax(0, 1fr))`,
     background: "rgba(18, 15, 26, 0.96)",
     border: "1px solid #d7c994",
     borderRadius: "4px",
@@ -448,8 +549,7 @@ function createInventoryBar() {
       lineHeight: "1.2",
       overflow: "hidden",
       cursor: "pointer",
-      // Gold and gems aren't held in your hand, so they stay off the bar.
-      display: BAR_HIDDEN.has(item.id) ? "none" : "flex",
+      display: "flex",
     });
     slot.tabIndex = 0;
     slot.setAttribute("role", "button");
@@ -490,6 +590,13 @@ function createInventoryBar() {
       slot.append(key, icon, label);
     } else {
       slot.append(key, label);
+    }
+    if (TREASURE.has(item.id)) {
+      // Gold and gems show how many you have.
+      const count = document.createElement("span");
+      Object.assign(count.style, { position: "absolute", right: "2px", top: "1px", color: "#ffe08a", fontSize: "8px", fontWeight: "bold" });
+      slot.appendChild(count);
+      treasureCounts.set(index, { slot, count });
     }
     inventoryBar.appendChild(slot);
     inventorySlots.push(slot);
@@ -564,8 +671,19 @@ function drawNotebookIcon(): string {
   return canvas.toDataURL();
 }
 
-export function updateInventoryBar(selectedIndex: number) {
+const treasureCounts = new Map<number, { slot: HTMLDivElement; count: HTMLSpanElement }>();
+
+export function updateInventoryBar(selectedIndex: number, inventory?: Inventory) {
   if (!inventoryBar) return;
+  if (inventory) {
+    for (const [index, { slot, count }] of treasureCounts) {
+      const n = inventory[INVENTORY_ITEMS[index].id];
+      const text = n > 0 ? `×${n}` : "";
+      if (count.textContent !== text) count.textContent = text;
+      const opacity = n > 0 ? "1" : "0.35";
+      if (slot.style.opacity !== opacity) slot.style.opacity = opacity;
+    }
+  }
   inventorySlots.forEach((slot, index) => {
     slot.style.borderColor = index === selectedIndex ? "#ffe08a" : "#756447";
     slot.style.background = index === selectedIndex ? "#3d3825" : "transparent";
@@ -722,6 +840,13 @@ export function updateInventoryModal(state: InventoryModalState) {
     modalSaveButton.style.display = "none";
     modalSaveStatus.textContent = "";
     drawOptionsPage(modalContent);
+    return;
+  }
+  if (state.page === "gear") {
+    modalContent.style.textAlign = "left";
+    modalSaveButton.style.display = "none";
+    modalSaveStatus.textContent = "";
+    drawGearPage(modalContent, state.gear);
     return;
   }
   if (state.page === "birds") {

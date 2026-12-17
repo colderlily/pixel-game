@@ -1,3 +1,4 @@
+import { getUpgradeSnapshot, restoreUpgrades, type UpgradeSnapshot } from "./upgrades";
 // Scene instances (MainScene, InteriorScene) are torn down and recreated on
 // every transition, so anything that needs to survive a door trip — which
 // chests were claimed, quest progress — lives here instead, at module scope.
@@ -43,14 +44,16 @@ export interface GameProgressSnapshot {
   foundBirds?: string[];
   birdNotes?: Record<string, string>;
   pickaxeGranted?: boolean;
+  /** Upgrades, hats and what you're wearing. */
+  upgrades?: UpgradeSnapshot;
   /** Houses the player built (top-left corner tiles). */
-  playerHouses?: Array<{ x: number; y: number }>;
+  playerHouses?: Array<{ x: number; y: number; wood?: boolean }>;
 }
 
 // --- Pickaxe and houses you build --------------------------------------------
 
 let pickaxeGranted = false;
-const playerHouses: Array<{ x: number; y: number }> = [];
+const playerHouses: Array<{ x: number; y: number; wood?: boolean }> = [];
 
 export function isPickaxeGranted(): boolean {
   return pickaxeGranted;
@@ -60,12 +63,12 @@ export function markPickaxeGranted(): void {
   pickaxeGranted = true;
 }
 
-export function getPlayerHouses(): ReadonlyArray<{ x: number; y: number }> {
+export function getPlayerHouses(): ReadonlyArray<{ x: number; y: number; wood?: boolean }> {
   return playerHouses;
 }
 
-export function addPlayerHouse(x: number, y: number): void {
-  playerHouses.push({ x, y });
+export function addPlayerHouse(x: number, y: number, wood = false): void {
+  playerHouses.push({ x, y, wood });
 }
 
 const elderQuest: QuestState = { given: false, completed: false };
@@ -200,6 +203,7 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
     foundBirds: [...foundBirds],
     birdNotes: { ...birdNotes },
     pickaxeGranted,
+    upgrades: getUpgradeSnapshot(),
     playerHouses: playerHouses.map((h) => ({ ...h })),
   };
 }
@@ -231,10 +235,11 @@ export function restoreGameProgress(value: unknown): void {
     bonusMaxHp = Math.max(0, Math.floor(saved.bonusMaxHp));
   }
   pickaxeGranted = saved.pickaxeGranted === true;
+  restoreUpgrades(saved.upgrades);
   playerHouses.length = 0;
   if (Array.isArray(saved.playerHouses)) {
     for (const h of saved.playerHouses) {
-      if (typeof h?.x === "number" && typeof h?.y === "number" && Number.isFinite(h.x) && Number.isFinite(h.y)) playerHouses.push({ x: Math.floor(h.x), y: Math.floor(h.y) });
+      if (typeof h?.x === "number" && typeof h?.y === "number" && Number.isFinite(h.x) && Number.isFinite(h.y)) playerHouses.push({ x: Math.floor(h.x), y: Math.floor(h.y), wood: h.wood === true });
     }
   }
   foundBirds.clear();

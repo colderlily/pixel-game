@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Input } from "../core/input";
 import type { InventoryItemId } from "../inventory";
-import { animateWalk, buildItem, buildPerson, buildShield, type PersonRig } from "../render/models";
+import { animateWalk, buildHat, buildItem, buildPerson, buildShield, type PersonRig } from "../render/models";
 import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
 
@@ -35,6 +35,9 @@ export class Player {
   /** Height of the current jump above the ground, and how fast it's rising. */
   jumpY = 0;
   private jumpVel = 0;
+  /** Spring Shoes make jumps higher. */
+  jumpBoost = 1;
+  private hatMesh?: THREE.Group;
   facing = { x: 0, z: 1 };
   hp: number;
   maxHp: number;
@@ -103,6 +106,16 @@ export class Player {
 
   get isShieldRaised() {
     return this.shieldRaised;
+  }
+
+  /** Put on a hat ("" for none). It sits on top of the head. */
+  setHat(id: string) {
+    if (this.hatMesh) this.rig.body.remove(this.hatMesh);
+    this.hatMesh = undefined;
+    if (!id) return;
+    this.hatMesh = buildHat(id);
+    this.hatMesh.position.set(0, 1.82, -0.02);
+    this.rig.body.add(this.hatMesh);
   }
 
   setPosition(x: number, z: number) {
@@ -251,7 +264,7 @@ export class Player {
 
     // Jump with Shift.
     if ((input.justPressed("ShiftLeft") || input.justPressed("ShiftRight")) && this.jumpY === 0 && !this.isDead) {
-      this.jumpVel = JUMP_SPEED;
+      this.jumpVel = JUMP_SPEED * this.jumpBoost;
       this.jumpY = 0.001;
     }
     if (this.jumpY > 0) {

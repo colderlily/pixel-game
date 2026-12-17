@@ -57,7 +57,8 @@ export interface Island {
   power: number;
 }
 
-export const ISLANDS: Island[] = [
+/** Where the islands were first laid out; everything on them is placed against these. */
+const BASE_ISLANDS: Island[] = [
   { id: "main", name: "Greenmeadow", x: 155, y: 122, radiusX: 48, radiusY: 84, power: 4 },
   { id: "village", name: "Hearth Isle", x: 38, y: 45, radiusX: 24, radiusY: 19, power: 2 },
   { id: "lighthouseNorth", name: "North Light", x: 270, y: 40, radiusX: 15, radiusY: 13, power: 2 },
@@ -67,6 +68,38 @@ export const ISLANDS: Island[] = [
   { id: "lighthouseSouth", name: "South Light", x: 268, y: 212, radiusX: 16, radiusY: 14, power: 2 },
 ];
 
+/** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
+const ISLAND_SHIFT: Record<string, { x: number; y: number }> = {
+  village: { x: 30, y: 0 },
+  farm: { x: 30, y: 0 },
+  forest: { x: 30, y: 0 },
+  lighthouseNorth: { x: -35, y: 0 },
+  fisher: { x: -35, y: 0 },
+  lighthouseSouth: { x: -35, y: 0 },
+};
+
+export const ISLANDS: Island[] = BASE_ISLANDS.map((island) => {
+  const d = ISLAND_SHIFT[island.id] ?? { x: 0, y: 0 };
+  return { ...island, x: island.x + d.x, y: island.y + d.y };
+});
+
+/** How far a spot laid out on an outer island moves with it (0 on Greenmeadow). */
+function shiftAt(x: number, y: number): { x: number; y: number } {
+  for (const island of BASE_ISLANDS) {
+    if (island.id === "main") continue;
+    const dx = Math.abs(x - island.x) / island.radiusX;
+    const dy = Math.abs(y - island.y) / island.radiusY;
+    if ((dx ** island.power + dy ** island.power) ** (1 / island.power) <= 1.4) return ISLAND_SHIFT[island.id] ?? { x: 0, y: 0 };
+  }
+  return { x: 0, y: 0 };
+}
+
+/** Move a point (or a rectangle, by its middle) along with its island. */
+function moved<T extends { x: number; y: number; width?: number; height?: number }>(thing: T): T {
+  const d = shiftAt(thing.x + (thing.width ?? 0) / 2, thing.y + (thing.height ?? 0) / 2);
+  return { ...thing, x: thing.x + d.x, y: thing.y + d.y };
+}
+
 /**
  * Bridges from Greenmeadow to each island, plus the fishing pier on Tidewatch.
  * Each is a straight, three-tile-wide strip. A bridge to a corner island
@@ -75,20 +108,20 @@ export const ISLANDS: Island[] = [
  * splits west to Hearth Isle and east to North Light.
  */
 export const BRIDGES: TileRect[] = [
-  { x: 52, y: 62, width: 67, height: 3 }, // Hearth Isle: west from the village road...
-  { x: 52, y: 56, width: 3, height: 9 }, // ...then up onto the island
-  { x: 194, y: 60, width: 77, height: 3 }, // North Light: east from the village road...
-  { x: 268, y: 48, width: 3, height: 15 }, // ...then up onto the island
+  { x: 82, y: 62, width: 37, height: 3 }, // Hearth Isle: west from the village road...
+  { x: 82, y: 56, width: 3, height: 9 }, // ...then up onto the island
+  { x: 194, y: 60, width: 42, height: 3 }, // North Light: east from the village road...
+  { x: 233, y: 48, width: 3, height: 15 }, // ...then up onto the island
   { x: 154, y: 29, width: 3, height: 12 }, // North bridge: up from the top of Greenmeadow...
-  { x: 52, y: 29, width: 209, height: 3 }, // ...then west to Hearth Isle and east to North Light
-  { x: 52, y: 29, width: 3, height: 5 }, // onto Hearth Isle's north shore
-  { x: 55, y: 129, width: 62, height: 3 }, // Harvest Isle
-  { x: 196, y: 127, width: 61, height: 3 }, // Tidewatch
-  { x: 43, y: 189, width: 81, height: 3 }, // Whisperwood
-  { x: 43, y: 189, width: 3, height: 11 },
-  { x: 192, y: 185, width: 77, height: 3 }, // South Light
-  { x: 266, y: 185, width: 3, height: 16 },
-  { x: 287, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
+  { x: 82, y: 29, width: 144, height: 3 }, // ...then west to Hearth Isle and east to North Light
+  { x: 82, y: 29, width: 3, height: 5 }, // onto Hearth Isle's north shore
+  { x: 85, y: 129, width: 32, height: 3 }, // Harvest Isle
+  { x: 196, y: 127, width: 26, height: 3 }, // Tidewatch
+  { x: 73, y: 189, width: 51, height: 3 }, // Whisperwood
+  { x: 73, y: 189, width: 3, height: 11 },
+  { x: 192, y: 185, width: 42, height: 3 }, // South Light
+  { x: 231, y: 185, width: 3, height: 16 },
+  { x: 252, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
 ];
 
 /** How far a point is from an island's centre: under 1 is inside its outline. */
@@ -203,7 +236,7 @@ export const VILLAGE_BUILDINGS: BuildingSpot[] = [
   villageSpot("southeast-stone", 60, 42, "stone"),
 ];
 
-export const ISLAND_BUILDINGS: BuildingSpot[] = [
+export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   { id: "hearth-wood", x: 24, y: 34, variant: "wood" },
   { id: "hearth-red", x: 40, y: 32, variant: "red" },
   { id: "hearth-stone", x: 30, y: 48, variant: "stone" },
@@ -211,13 +244,16 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = [
   { id: "harvest-farmhouse", x: 24, y: 120, variant: "wood" },
   { id: "tidewatch-red", x: 270, y: 118, variant: "red" },
   { id: "south-light-cottage", x: 258, y: 206, variant: "wood" },
-];
+] as BuildingSpot[]).map((spot) => {
+  const d = shiftAt(spot.x + 4.5, spot.y + 3);
+  return { ...spot, x: spot.x + d.x, y: spot.y + d.y };
+});
 
 export const ALL_BUILDINGS = [...VILLAGE_BUILDINGS, ...ISLAND_BUILDINGS];
 
 /** Just a few houses have a second floor, with a front balcony and stairs up the east side. */
 const TWO_STORY_IDS = new Set(["north-stone", "middle-west-red", "south-red", "southeast-stone", "hearth-red", "tidewatch-red"]);
-export const isTwoStory = (spot: BuildingSpot) => TWO_STORY_IDS.has(spot.id);
+export const isTwoStory = (spot: BuildingSpot) => TWO_STORY_IDS.has(spot.id) || spot.id.startsWith("player-house");
 
 // --- Island landmarks ----------------------------------------------------------
 
@@ -225,13 +261,13 @@ export const isTwoStory = (spot: BuildingSpot) => TWO_STORY_IDS.has(spot.id);
 export const LIGHTHOUSES = [
   { x: 262, y: 35 },
   { x: 276, y: 211 },
-];
+].map(moved);
 
 /** The trunk centre of the tree house on Whisperwood; you climb in from the south. */
-export const TREEHOUSE = { id: "treehouse", x: 38.5, y: 210.5 };
+export const TREEHOUSE = moved({ id: "treehouse", x: 38.5, y: 210.5 });
 
 /** Wooden decking where the Tidewatch pier meets the shore. */
-export const DOCK = { x: 284, y: 130 };
+export const DOCK = moved({ x: 284, y: 130 });
 
 // --- Greenmeadow features ------------------------------------------------------
 
@@ -297,7 +333,7 @@ const BRIDGE_PATHS: TileRect[] = [
 ];
 
 /** Little paths on the outer islands. */
-const ISLAND_PATHS: TileRect[] = [
+const ISLAND_PATHS: TileRect[] = ([
   { x: 22, y: 41, width: 30, height: 2 }, // Hearth Isle main street
   { x: 27, y: 39, width: 3, height: 3 },
   { x: 43, y: 37, width: 3, height: 5 },
@@ -322,7 +358,7 @@ const ISLAND_PATHS: TileRect[] = [
   { x: 34, y: 205, width: 2, height: 9 },
   { x: 34, y: 205, width: 12, height: 2 },
   { x: 43, y: 199, width: 3, height: 7 },
-];
+] as TileRect[]).map(moved);
 
 export interface FarmPlot extends TileRect {
   crop: "wheat" | "cabbage" | "pumpkin";
@@ -348,7 +384,7 @@ export const BARN = rect(44, 92, 9, 6);
 export const PEN = rect(44, 102, 14, 10);
 export const MINE = at(40, 140);
 
-export const ROCK_SPOTS = [
+export const ROCK_SPOTS = ([
   at(7, 58),
   at(72, 60),
   at(76, 68),
@@ -364,7 +400,7 @@ export const ROCK_SPOTS = [
   { x: 30, y: 205 },
   { x: 274, y: 220 },
   { x: 50, y: 118 },
-];
+] as Array<{ x: number; y: number }>).map(moved);
 
 /** Areas kept clear of trees and flowers. */
 export function getOpenGroundExclusions(): TileRect[] {
@@ -423,7 +459,7 @@ export interface NpcDef {
 
 const villager = (x: number, y: number, def: Omit<NpcDef, "x" | "y">): NpcDef => ({ ...at(x, y), ...def });
 
-export const NPCS: NpcDef[] = [
+export const NPCS: NpcDef[] = ([
   // Greenmeadow
   villager(6, 20, { look: "wizard" }),
   villager(20, 20, { look: "elder" }),
@@ -500,7 +536,7 @@ export const NPCS: NpcDef[] = [
   // South Light
   { x: 272, y: 216, look: "elder", name: "Keeper Gale", activity: "idle", questId: "galeRocks", lines: ["The South Light has burned for a hundred years.", "I keep the lamp lit and the gulls away."] },
   { x: 265, y: 219, look: "villagerA", name: "Gull Watcher Tam", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
-];
+] as NpcDef[]).map(moved);
 
 export function defaultNpcName(look: Look): string {
   return look === "elder" ? "Elder Moss" : look === "wizard" ? "Green Seer" : look === "girl" ? "Mira" : "Rowan";

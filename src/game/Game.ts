@@ -42,6 +42,9 @@ import {
   setBirdNoteHandler,
   setInventoryPageHandler,
   setNotebookHandler,
+  setGearHandler,
+  type GearItem,
+  type GearView,
   setSaveStatusText,
   type BirdJournal,
   updateHud,
@@ -106,12 +109,15 @@ import { Npc } from "./Npc";
 import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
 import { addPlayerHouse, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
-import { GEM_PRICES, HOUSE_ROCKS } from "../inventory";
-import { hideShop, showShop, type ShopView } from "./shopUi";
+import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
+import { hideShop, showShop, type ShopSlot, type ShopView } from "./shopUi";
+import { hideChest, showChest, type ChestView } from "./chestUi";
+import { isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
+import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
-import { buildPlayerHouse } from "../world/buildWorld";
-import { ALL_BUILDINGS, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINE, type BuildingSpot } from "../world/layout";
+import { buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
+import { ALL_BUILDINGS, BUILDING_DOOR_COL, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINE, type BuildingSpot } from "../world/layout";
 
 /** A big rock you can break with the pickaxe. */
 interface Boulder {
@@ -125,19 +131,24 @@ interface Boulder {
 }
 /** Pickaxe hits to break a boulder, and the rocks it gives. */
 const BOULDER_HITS = 3;
-const BOULDER_ROCKS = 3;
+/** A broken boulder gives 0 to 3 rocks: sometimes it just crumbles to dust. */
+const BOULDER_ROCKS = [0, 0, 1, 1, 2, 2, 3];
 const BOULDER_RESPAWN_MS = 90_000;
 
 /** What the Market Keeper sells (keys 1-8) and buys (keys Q, W, E...). */
-const SHOP_STOCK: Array<{ id: InventoryItemId; price: number }> = [
-  { id: "food", price: 5 },
-  { id: "fishingRod", price: 15 },
-  { id: "axe", price: 20 },
-  { id: "pickaxe", price: 20 },
-  { id: "shield", price: 30 },
-  { id: "bow", price: 30 },
-  { id: "sword", price: 40 },
-  { id: "armor", price: 50 },
+const SHOP_STOCK: Array<{ id: InventoryItemId; price: number; count: number }> = [
+  { id: "food", price: 5, count: 1 },
+  { id: "fishingRod", price: 15, count: 1 },
+  { id: "axe", price: 20, count: 1 },
+  { id: "pickaxe", price: 20, count: 1 },
+  { id: "shield", price: 30, count: 1 },
+  { id: "bow", price: 30, count: 1 },
+  { id: "sword", price: 40, count: 1 },
+  { id: "armor", price: 50, count: 1 },
+  { id: "food", price: 20, count: 5 },
+  { id: "wood", price: 15, count: 10 },
+  { id: "rock", price: 25, count: 10 },
+  { id: "fish", price: 12, count: 3 },
 ];
 /** Everything you can sell her (tools for about half what they cost). Bonfires stay put. */
 const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
@@ -156,12 +167,14 @@ const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
   { id: "sword", price: 20 },
   { id: "armor", price: 25 },
 ];
-const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG"];
+// (A and D turn the shop's pages, so they aren't sell keys.)
+const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyS", "KeyF", "KeyG", "KeyH", "KeyJ"];
+const SHOP_PAGES = ["BUY", "SELL", "UPGRADES", "HATS"];
 /** Really rare finds when a boulder breaks (twice as likely down in the cave). */
-const GOLD_CHANCE = 0.04;
-const EMERALD_CHANCE = 0.015;
+const GOLD_CHANCE = 0.015;
+const EMERALD_CHANCE = 0.005;
 /** Fool's gold looks like gold but is nearly worthless, and it's much easier to find. */
-const FOOLS_GOLD_CHANCE = 0.08;
+const FOOLS_GOLD_CHANCE = 0.035;
 
 /** Side slash: hits anything this close and in front of (or beside) the player. */
 const SLASH_RADIUS = 1.6;
@@ -278,19 +291,37 @@ interface InteriorState {
   buildingId: number;
   chestOpen: boolean;
   chestClaimed: boolean;
-  storage: Inventory;
-  loot: InventoryItemId[];
+  /** The chest's 25 slots (null = empty). */
+  storage: ChestSlot[];
+  loot: ChestSlot[];
   lootCoins: number;
 }
+
+type ChestSlot = { id: InventoryItemId; count: number } | null;
+const CHEST_SLOTS = 25;
 
 function readClaimedChests(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
 }
 
-function readStorageMap(value: unknown): Record<string, Inventory> {
+/** Each chest's slots. Old saves kept a count of each item: those are laid out into slots. */
+function readStorageMap(value: unknown): Record<string, ChestSlot[]> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-  const storage: Record<string, Inventory> = {};
-  for (const [id, items] of Object.entries(value)) storage[id] = readInventory(items);
+  const storage: Record<string, ChestSlot[]> = {};
+  const valid = new Set<string>(INVENTORY_ITEMS.map((i) => i.id));
+  for (const [house, saved] of Object.entries(value)) {
+    const slots: ChestSlot[] = Array.from({ length: CHEST_SLOTS }, () => null);
+    if (Array.isArray(saved)) {
+      saved.slice(0, CHEST_SLOTS).forEach((slot, i) => {
+        if (slot && typeof slot === "object" && valid.has(slot.id) && typeof slot.count === "number" && slot.count > 0) slots[i] = { id: slot.id, count: Math.floor(slot.count) };
+      });
+    } else {
+      const counts = readInventory(saved);
+      let i = 0;
+      for (const item of INVENTORY_ITEMS) if (counts[item.id] > 0 && i < CHEST_SLOTS) slots[i++] = { id: item.id, count: counts[item.id] };
+    }
+    storage[house] = slots;
+  }
   return storage;
 }
 
@@ -320,9 +351,9 @@ export class Game {
   private burnedSkeletons = 0;
   private boulders: Boulder[] = [];
   /** The market shop screen, while it's open. */
-  private shop?: { message: string };
+  private shop?: { message: string; page: number };
   /** The chest screen, while it's open. */
-  private chestScreen?: { message: string };
+  private chestScreen?: { message: string; picked?: ChestView["picked"] };
   /** Boulders in the mine cave (made fresh each time you go down). */
   private caveBoulders: Boulder[] = [];
   private seaLine?: { x: number; z: number; bobber: THREE.Group; biteAt: number; biteUntil: number };
@@ -424,6 +455,7 @@ export class Game {
     this.buildOverworld();
 
     this.player = new Player(getMaxHp(), saved.player && saved.player.hp > 0 ? saved.player.hp : undefined);
+    this.applyUpgrades();
     this.kills = saved.player?.kills ?? 0;
     // Always start in Greenmeadow village, in front of the market (items and progress still load).
     const spawnX = DEFAULT_SPAWN.x;
@@ -444,6 +476,7 @@ export class Game {
     });
     setBirdNoteHandler((id, text) => setBirdNote(id, text));
     setInventoryPageHandler((page) => (this.inventoryPage = page));
+    setGearHandler((key) => this.useGear(key));
     setNotebookHandler(() => {
       if (!this.busy && !this.birdCard && !this.binoculars) this.toggleNotebook();
     });
@@ -565,7 +598,7 @@ export class Game {
 
     for (let i = 0; i < this.inventory.bonfire; i++) this.addBonfire(i);
     this.placeBoulders();
-    getPlayerHouses().forEach((h, i) => this.raisePlayerHouse(h.x, h.y, i));
+    getPlayerHouses().forEach((h, i) => this.raisePlayerHouse(h.x, h.y, i, h.wood === true));
     for (const def of NPCS) this.npcs.push(new Npc(def, this.worldGroup, 0, (npc) => this.floatText("Caught one!", npc.pos.x, 2.1, npc.pos.z, "#fff6c8", 600)));
     this.spawnEnemies();
     this.placeBirds();
@@ -998,8 +1031,14 @@ export class Game {
     if (input.wheel) this.zoom = clamp(this.zoom + input.wheel * 0.1, 0.45, 2.2);
     if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
+    input.mouseLook = settings.camera === "mouse" && this.area === "world";
     if (!this.busy && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
-    else this.player.clearAttackRequest();
+    else {
+      this.player.clearAttackRequest();
+      // A menu is open: give the mouse pointer back so you can tap things.
+      input.releaseMouse();
+    }
+    if (!input.mouseLook) input.releaseMouse();
 
     this.updateLighting();
     this.updateCamera(dt);
@@ -1044,7 +1083,7 @@ export class Game {
 
     const night = getNightAmount();
     updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
-    updateInventoryBar(this.selectedItemIndex);
+    updateInventoryBar(this.selectedItemIndex, this.inventory);
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
     setHudLine(
       "hint",
@@ -1146,6 +1185,7 @@ export class Game {
     this.updateWorldAnimation(dt);
     this.updateConversation();
     this.updateDoors();
+    if (this.area === "world" && !this.busy) this.updateBalconyDoor();
   }
 
   // --- Items and combat ---------------------------------------------------------
@@ -1219,7 +1259,7 @@ export class Game {
       const d = Math.hypot(dx, dz);
       if (d >= SLASH_RADIUS) continue;
       if (d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < SLASH_ARC_COS) continue;
-      enemy.takeDamage(1, p.pos.x, p.pos.z, this.now);
+      enemy.takeDamage(upgradeActive("sharpSword") ? 2 : 1, p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
   }
@@ -1230,7 +1270,7 @@ export class Game {
     playSpin();
     for (const enemy of this.enemies) {
       if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
-      enemy.takeDamage(SPIN_DAMAGE, p.pos.x, p.pos.z, this.now);
+      enemy.takeDamage(SPIN_DAMAGE * (upgradeActive("sharpSword") ? 2 : 1), p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
   }
@@ -1261,7 +1301,7 @@ export class Game {
     }
     tree.hits++;
     playSwing();
-    if (tree.hits < 3) {
+    if (tree.hits < (upgradeActive("sharpAxe") ? 2 : 3)) {
       tree.shakeUntil = this.now + 300;
       this.world.treeField.tint(tree.index, tree.hits === 1 ? 0xc3b879 : 0xdbc987);
       return;
@@ -1349,7 +1389,7 @@ export class Game {
     if (!boulder) return;
     playPickaxe();
     boulder.hits++;
-    if (boulder.hits < BOULDER_HITS) {
+    if (boulder.hits < (upgradeActive("strongPickaxe") ? 2 : BOULDER_HITS)) {
       // Chips fly and the boulder shrinks a little with each hit.
       boulder.mesh.scale.setScalar(1 - boulder.hits * 0.15);
       this.floatText("*clink*", boulder.x, 1.3, boulder.z, "#d8dde0", 500);
@@ -1360,9 +1400,10 @@ export class Game {
     boulder.mesh.visible = false;
     boulder.solid.enabled = false;
     let inventory = this.inventory;
-    for (let i = 0; i < BOULDER_ROCKS; i++) inventory = addInventoryItem(inventory, "rock");
+    const got = BOULDER_ROCKS[Math.floor(Math.random() * BOULDER_ROCKS.length)];
+    for (let i = 0; i < got; i++) inventory = addInventoryItem(inventory, "rock");
     // Every so often there's something shiny inside.
-    const luck = this.area === "world" ? 1 : 2;
+    const luck = (this.area === "world" ? 1 : 2) * (upgradeActive("luck") ? 2 : 1);
     const roll = Math.random();
     const find =
       roll < EMERALD_CHANCE * luck ? "emerald"
@@ -1371,7 +1412,7 @@ export class Game {
       : undefined;
     if (find) inventory = addInventoryItem(inventory, find);
     this.inventory = inventory;
-    this.floatText(`+${BOULDER_ROCKS} rocks`, boulder.x, 1.2, boulder.z, "#d8dde0");
+    this.floatText(got ? `+${got} rock${got > 1 ? "s" : ""}` : "just dust...", boulder.x, 1.2, boulder.z, "#d8dde0");
     if (find === "foolsGold") {
       playChestOpen();
       this.floatText("✨ gold...?", boulder.x, 2.0, boulder.z, "#d9c66a", 1800);
@@ -1385,7 +1426,8 @@ export class Game {
       return;
     }
     const rocks = inventory.rock;
-    this.setMessage(rocks >= HOUSE_ROCKS ? `You have ${rocks} rocks! Press U to build a house right here.` : `+${BOULDER_ROCKS} rocks (${rocks}/${HOUSE_ROCKS} to build a house).`);
+    if (!got) this.setMessage("The boulder crumbled to dust. Nothing in this one!");
+    else this.setMessage(rocks >= HOUSE_ROCKS ? `You have ${rocks} rocks! Press U to build a house right here.` : `+${got} rock${got > 1 ? "s" : ""} (${rocks}/${HOUSE_ROCKS} to build a house).`);
   }
 
   /** Mined boulders grow back after a while (once nobody is standing in the way). */
@@ -1404,20 +1446,23 @@ export class Game {
   private buildHouse() {
     if (this.area !== "world" || this.player.elevation > 0.5) return;
     const inventory = this.inventory;
-    if (inventory.rock < HOUSE_ROCKS) {
-      this.setMessage(`You need ${HOUSE_ROCKS} rocks to build a house (you have ${inventory.rock}). Mine boulders with your pickaxe.`);
+    // Stone if you have the rocks, otherwise wood.
+    const stone = inventory.rock >= HOUSE_ROCKS;
+    if (!stone && inventory.wood < HOUSE_WOOD) {
+      this.setMessage(`To build a house you need ${HOUSE_ROCKS} rocks or ${HOUSE_WOOD} wood (you have ${inventory.rock} rocks and ${inventory.wood} wood).`);
       return;
     }
     const p = this.player.pos;
     const x = Math.floor(p.x) - 4;
     const y = Math.floor(p.z) - BUILDING_DEPTH - 1;
     // The whole plot (plus a step in front of the door) has to be clear, dry land.
-    for (let ty = y; ty <= y + BUILDING_DEPTH; ty++) {
-      for (let tx = x; tx < x + BUILDING_WIDTH; tx++) {
+    // Two floors: the balcony stairs on the east side and the deck in front need room too.
+    for (let ty = y; ty <= y + BUILDING_DEPTH + 1; ty++) {
+      for (let tx = x; tx < x + BUILDING_WIDTH + 2; tx++) {
         const blocked =
           !isIslandTile(tx, ty) || isWaterTile(tx, ty) || isPondWater(tx, ty) || isBridgeTile(tx, ty) || this.collision.hits(tx + 0.5, ty + 0.5, 0.45);
         if (blocked) {
-          this.setMessage("Not enough room here. Find a clear spot with open ground to the north (9 wide, 7 deep).");
+          this.setMessage("Not enough room here. Find a clear spot with open ground to the north (11 wide, 8 deep).");
           return;
         }
       }
@@ -1426,16 +1471,16 @@ export class Game {
       this.setMessage("Too close to another house. Try a little farther away.");
       return;
     }
-    this.inventory = { ...inventory, rock: inventory.rock - HOUSE_ROCKS };
-    addPlayerHouse(x, y);
-    this.raisePlayerHouse(x, y, getPlayerHouses().length - 1);
+    this.inventory = stone ? { ...inventory, rock: inventory.rock - HOUSE_ROCKS } : { ...inventory, wood: inventory.wood - HOUSE_WOOD };
+    addPlayerHouse(x, y, !stone);
+    this.raisePlayerHouse(x, y, getPlayerHouses().length - 1, !stone);
     playBuild();
     this.floatText("New house!", x + 4.5, 3.5, y + 6, "#fff2b3", 1500);
-    this.setMessage("You built a house! Walk up to the door and press E to go inside.");
+    this.setMessage(`You built a ${stone ? "stone" : "wooden"} house! Walk up to the door and press E to go inside.`);
   }
 
-  private raisePlayerHouse(x: number, y: number, index: number) {
-    const spot: BuildingSpot = { id: `player-house-${index}`, x, y, variant: "stone" };
+  private raisePlayerHouse(x: number, y: number, index: number, wood = false) {
+    const spot: BuildingSpot = { id: `player-house-${index}`, x, y, variant: wood ? "wood" : "stone" };
     const door = buildPlayerHouse(this.worldGroup, this.collision, spot, ALL_BUILDINGS.length + 10 + index, this.world.windowMaterial, this.world.lights);
     this.world.doors.push(door);
   }
@@ -1508,7 +1553,7 @@ export class Game {
       const t = (this.now - pickup.born) / 1000;
       pickup.mesh.position.y = (pickup.kind === "wood" ? 0.05 : 0.25) + (pickup.kind === "wood" ? 0 : Math.sin(t * 3) * 0.1);
       if (pickup.kind !== "wood") pickup.mesh.rotation.y = t * 2;
-      const reach = pickup.kind === "wood" ? 0.75 : 0.85;
+      const reach = (pickup.kind === "wood" ? 0.75 : 0.85) * (upgradeActive("magnet") ? 3 : 1);
       if (p.isDead || distance(p.pos.x, p.pos.z, pickup.x, pickup.z) >= reach) return true;
       if (pickup.kind === "heart") {
         if (p.hp >= p.maxHp) return true;
@@ -1521,7 +1566,8 @@ export class Game {
         this.floatText(`+${pickup.amount}`, pickup.x, 1.2, pickup.z, "#ffe08a");
       } else {
         this.inventory = addInventoryItem(this.inventory, "wood");
-        this.setMessage("Picked up 1 wood.");
+        const wood = this.inventory.wood;
+        this.setMessage(wood === HOUSE_WOOD ? `You have ${wood} wood! Press U to build a wooden house.` : `Picked up 1 wood (${wood}).`);
       }
       this.worldGroup.remove(pickup.mesh);
       return false;
@@ -1651,7 +1697,7 @@ export class Game {
       bobber.add(boxMesh(0.16, 0.08, 0.16, 0xffffff, 0, 0.12, 0));
       bobber.position.set(spot.x, -0.34, spot.z);
       this.worldGroup.add(bobber);
-      const biteAt = this.now + randomBetween(2200, 6000);
+      const biteAt = this.now + randomBetween(2200, 6000) * (upgradeActive("bait") ? 0.5 : 1);
       this.seaLine = { ...spot, bobber, biteAt, biteUntil: biteAt + 1500 };
       return;
     }
@@ -1687,7 +1733,7 @@ export class Game {
     line.bobber.position.y = biting ? -0.5 + Math.sin(this.now / 60) * 0.08 : -0.34 + Math.sin(this.now / 400) * 0.04;
     if (this.now >= line.biteUntil) {
       // Missed it: another fish will come along.
-      line.biteAt = this.now + randomBetween(2500, 6000);
+      line.biteAt = this.now + randomBetween(2500, 6000) * (upgradeActive("bait") ? 0.5 : 1);
       line.biteUntil = line.biteAt + 1500;
     }
   }
@@ -1858,7 +1904,7 @@ export class Game {
   // --- The market shop ------------------------------------------------------------
 
   private openShop() {
-    this.shop = { message: "" };
+    this.shop = { message: "", page: 0 };
     this.player.clearAttackRequest();
   }
 
@@ -1876,32 +1922,190 @@ export class Game {
     return n;
   }
 
+  private itemLabel(id: InventoryItemId): string {
+    return INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+  }
+
   private shopView(): ShopView {
     const coins = getCoins(this.registry.get("coins"));
-    const label = (id: InventoryItemId) => INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+    const inv = this.inventory;
+    const goods: ShopSlot[] = SHOP_STOCK.map((g, i) => ({
+      key: i < 9 ? String(i + 1) : "",
+      label: g.count > 1 ? `${this.itemLabel(g.id)} ×${g.count}` : this.itemLabel(g.id),
+      icon: getItemIconUrl(g.id),
+      price: `${g.price} coins`,
+      note: `You have ${this.ownedCount(g.id)}`,
+      disabled: coins < g.price,
+      onPick: () => this.shopBuy(g.id, g.price, g.count),
+    }));
+    const upgrades: ShopSlot[] = UPGRADES.map((u) => {
+      const have = upgradeCount(u.id);
+      const full = have >= u.max;
+      return {
+        key: "",
+        label: u.label,
+        emoji: u.emoji,
+        price: full ? "Owned ✓" : `${u.price} coins`,
+        note: u.max > 1 ? `${u.what} · ${have}/${u.max}` : u.what,
+        disabled: full || coins < u.price,
+        active: full,
+        onPick: () => this.buyUpgrade(u),
+      };
+    });
+    const hats: ShopSlot[] = HATS.map((h) => {
+      const own = ownsHat(h.id);
+      const on = wornHat() === h.id;
+      return {
+        key: "",
+        label: h.label,
+        emoji: h.emoji,
+        price: on ? "Wearing ✓" : own ? "Tap to wear" : `${h.price} coins`,
+        note: on ? "Tap to take it off" : own ? "You own this" : "A hat to wear",
+        disabled: !own && coins < h.price,
+        active: on,
+        onPick: () => this.buyOrWearHat(h),
+      };
+    });
+    const sell: ShopSlot[] = SHOP_BUYS.map((g, i) => ({
+      key: SELL_KEYS[i]?.replace("Key", "") ?? "",
+      label: this.itemLabel(g.id),
+      icon: getItemIconUrl(g.id),
+      price: `+${g.price} coins`,
+      note: `You have ${inv[g.id]}`,
+      disabled: inv[g.id] < 1,
+      onPick: () => this.shopSell(g.id, g.price),
+    }));
+    const pages = [
+      { title: "BUY", slots: goods },
+      { title: "SELL", slots: sell, color: "#9fe6a0" },
+      { title: "UPGRADES", slots: upgrades },
+      { title: "HATS", slots: hats },
+    ];
+    const page = this.shop?.page ?? 0;
     return {
+      title: "🛒 GREENMEADOW MARKET",
       coins,
-      message: this.shop?.message ?? "",
-      buy: SHOP_STOCK.map((g, i) => ({ key: String(i + 1), id: g.id, label: label(g.id), price: g.price, have: this.ownedCount(g.id), disabled: coins < g.price })),
-      sell: SHOP_BUYS.map((g, i) => ({ key: SELL_KEYS[i].replace("Key", ""), id: g.id, label: label(g.id), price: g.price, have: this.inventory[g.id], disabled: this.inventory[g.id] < 1 })),
+      message: this.shop?.message || "Market Keeper: Welcome! Take a look at what I've got.",
+      sections: [pages[page]],
+      tabs: {
+        titles: SHOP_PAGES,
+        current: page,
+        onPick: (i) => {
+          if (this.shop) this.shop.page = i;
+        },
+      },
+      note: page === 1 ? "The tool in your hand and armor you're wearing aren't counted for selling. Switch to another item first if you want to sell it." : undefined,
+      footer: "→ next box · ← back · tap a slot (or press its key) · B or Esc to leave the shop",
     };
   }
 
-  private shopBuy(id: InventoryItemId, price: number) {
+  private shopBuy(id: InventoryItemId, price: number, count = 1) {
     const coins = getCoins(this.registry.get("coins"));
-    const name = INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+    const name = this.itemLabel(id);
     if (coins < price) {
-      this.shop!.message = `Market Keeper: That ${name} costs ${price} coins. Come back when you have a few more!`;
+      this.shop!.message = `Market Keeper: That costs ${price} coins. Come back when you have a few more!`;
       return;
     }
     this.registry.set("coins", changeCoins(coins, -price));
-    this.inventory = addInventoryItem(this.inventory, id);
+    let inventory = this.inventory;
+    for (let i = 0; i < count; i++) inventory = addInventoryItem(inventory, id);
+    this.inventory = inventory;
     playChestOpen();
-    this.shop!.message = `Market Keeper: One ${name}, here you go! (-${price} coins)`;
+    this.shop!.message = count > 1 ? `Market Keeper: ${count} ${name}, here you go! (-${price} coins)` : `Market Keeper: One ${name}, here you go! (-${price} coins)`;
+  }
+
+  private buyUpgrade(u: UpgradeInfo) {
+    const coins = getCoins(this.registry.get("coins"));
+    if (upgradeCount(u.id) >= u.max) return;
+    if (coins < u.price) {
+      this.shop!.message = `Market Keeper: The ${u.label} costs ${u.price} coins.`;
+      return;
+    }
+    this.registry.set("coins", changeCoins(coins, -u.price));
+    addUpgrade(u.id);
+    if (u.id === "heart") {
+      addBonusMaxHp(1);
+      this.player.maxHp += 1;
+      this.player.heal(this.player.maxHp);
+    }
+    this.applyUpgrades();
+    playQuestComplete();
+    this.shop!.message = `Market Keeper: ${u.emoji} ${u.label}! ${u.what}. Enjoy!`;
+  }
+
+  private buyOrWearHat(h: HatInfo) {
+    if (ownsHat(h.id)) {
+      wearHat(wornHat() === h.id ? "" : h.id);
+      this.player.setHat(wornHat());
+      this.shop!.message = wornHat() ? `Market Keeper: Ooh, the ${h.label} looks great on you!` : "Market Keeper: Hat off! Tap any hat you own to wear it again.";
+      return;
+    }
+    const coins = getCoins(this.registry.get("coins"));
+    if (coins < h.price) {
+      this.shop!.message = `Market Keeper: The ${h.label} costs ${h.price} coins.`;
+      return;
+    }
+    this.registry.set("coins", changeCoins(coins, -h.price));
+    addHat(h.id);
+    wearHat(h.id);
+    this.player.setHat(h.id);
+    playChestOpen();
+    this.shop!.message = `Market Keeper: A ${h.label}! You're wearing it now.`;
+  }
+
+  /** What you can wear, for the inventory's Gear page. */
+  private gearView(): GearView {
+    const wearingArmor = this.registry.get("armorEquipped") === true;
+    const upgrade = (id: UpgradeId) => UPGRADES.find((u) => u.id === id)!;
+    const hats: GearItem[] = HATS.filter((h) => ownsHat(h.id)).map((h) => ({ key: `hat:${h.id}`, label: h.label, emoji: h.emoji, on: wornHat() === h.id, note: "Hat" }));
+    const shoes: GearItem[] = SHOES.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `shoes:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: wornShoes() === id, note: upgrade(id).what }));
+    const armor: GearItem[] = wearingArmor || this.inventory.armor > 0
+      ? [{ key: "armor", label: "Armor", icon: getItemIconUrl("armor"), on: wearingArmor, note: "Takes less damage" }]
+      : [];
+    const trinkets: GearItem[] = TRINKETS.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `trinket:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: isTrinketOn(id), note: upgrade(id).what }));
+    return {
+      sections: [
+        { title: "🎩 HEAD", items: hats, empty: "No hats yet. Buy one at the market!" },
+        { title: "👟 FEET", items: shoes, empty: "No special shoes yet. Swift Boots and Spring Shoes are at the market." },
+        { title: "🛡 BODY", items: armor, empty: "No armor. You can buy armor at the market or find it in chests." },
+        { title: "✨ TRINKETS", items: trinkets, empty: "No trinkets yet. The Lucky Charm, Lantern and Coin Magnet are at the market." },
+      ],
+    };
+  }
+
+  /** Tapped something on the Gear page: put it on or take it off. */
+  private useGear(key: string) {
+    const [kind, id] = key.split(":");
+    if (kind === "hat") {
+      wearHat(wornHat() === id ? "" : (id as HatId));
+    } else if (kind === "shoes") {
+      wearShoes(wornShoes() === id ? "" : (id as UpgradeId));
+    } else if (kind === "trinket") {
+      toggleTrinket(id as UpgradeId);
+    } else if (kind === "armor") {
+      const wearing = this.registry.get("armorEquipped") === true;
+      if (wearing) {
+        this.inventory = addInventoryItem(this.inventory, "armor");
+        this.registry.set("armorEquipped", false);
+        this.player.setWearingArmor(false);
+      } else if (this.inventory.armor > 0) {
+        this.inventory = removeInventoryItem(this.inventory, "armor");
+        this.registry.set("armorEquipped", true);
+        this.player.setWearingArmor(true);
+      }
+    }
+    this.applyUpgrades();
+  }
+
+  /** Turn on what the upgrades you own do. */
+  private applyUpgrades() {
+    this.player.speed = 5.6 * (upgradeActive("boots") ? 1.25 : 1);
+    this.player.jumpBoost = upgradeActive("springs") ? 1.45 : 1;
+    this.player.setHat(wornHat());
   }
 
   private shopSell(id: InventoryItemId, price: number) {
-    const name = INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+    const name = this.itemLabel(id);
     if (this.inventory[id] < 1) {
       this.shop!.message = `Market Keeper: You don't have any ${name} to sell.`;
       return;
@@ -1925,17 +2129,20 @@ export class Game {
       this.closeShop();
       return true;
     }
-    SHOP_STOCK.forEach((g, i) => {
-      if (input.justPressed(`Digit${i + 1}`)) this.shopBuy(g.id, g.price);
-    });
-    SHOP_BUYS.forEach((g, i) => {
-      if (input.justPressed(SELL_KEYS[i])) this.shopSell(g.id, g.price);
-    });
+    const n = SHOP_PAGES.length;
+    if (input.justPressed("ArrowRight") || input.justPressed("KeyD")) this.shop.page = (this.shop.page + 1) % n;
+    if (input.justPressed("ArrowLeft") || input.justPressed("KeyA")) this.shop.page = (this.shop.page + n - 1) % n;
+    if (this.shop.page === 0) {
+      SHOP_STOCK.forEach((g, i) => {
+        if (i < 9 && input.justPressed(`Digit${i + 1}`)) this.shopBuy(g.id, g.price, g.count);
+      });
+    } else if (this.shop.page === 1) {
+      SHOP_BUYS.forEach((g, i) => {
+        if (SELL_KEYS[i] && input.justPressed(SELL_KEYS[i])) this.shopSell(g.id, g.price);
+      });
+    }
     setHudLineVisible("prompt", false);
-    showShop(this.shopView(), getItemIconUrl, (slot, selling) => {
-      if (selling) this.shopSell(slot.id, slot.price);
-      else this.shopBuy(slot.id, slot.price);
-    });
+    showShop(this.shopView());
     return true;
   }
 
@@ -1946,28 +2153,85 @@ export class Game {
     this.player.clearAttackRequest();
   }
 
-  private chestView(): ShopView {
-    const storage = this.interior!.storage;
-    const inventory = this.inventory;
-    const items = INVENTORY_ITEMS.filter((item) => item.id !== "bonfire");
+  private chestView(): ChestView {
+    const state = this.interior!;
+    const inv = this.inventory;
+    const label = (id: InventoryItemId) => this.itemLabel(id);
     return {
-      chest: true,
-      coins: getCoins(this.registry.get("coins")),
-      message: this.chestScreen?.message ?? "",
-      buy: items.filter((item) => storage[item.id] > 0).map((item) => ({ key: "", id: item.id, label: item.label, price: -1, have: storage[item.id], disabled: false })),
-      sell: items.filter((item) => inventory[item.id] > 0).map((item) => ({ key: "", id: item.id, label: item.label, price: -1, have: inventory[item.id], disabled: false })),
+      message: this.chestScreen?.message || "Tap an item, then tap an empty chest slot to put it in. Tap a chest item, then your stuff, to take it.",
+      bag: INVENTORY_ITEMS.filter((i) => i.id !== "bonfire" && inv[i.id] > 0).map((i) => ({ id: i.id, label: i.label, count: inv[i.id], icon: getItemIconUrl(i.id) })),
+      chest: state.storage.map((slot) => (slot ? { id: slot.id, label: label(slot.id), count: slot.count, icon: getItemIconUrl(slot.id) } : null)),
+      picked: this.chestScreen?.picked,
     };
   }
 
-  /** Move one item between your bag and the chest. */
-  private chestMove(id: InventoryItemId, toChest: boolean) {
+  /** Tapped something in your stuff (or an empty spot there). */
+  private chestTapBag(id: InventoryItemId | undefined) {
+    const screen = this.chestScreen!;
     const state = this.interior!;
-    const from = toChest ? this.inventory : state.storage;
-    const count = Math.min(1, from[id]);
-    if (count < 1) return;
-    this.inventory = { ...this.inventory, [id]: this.inventory[id] + (toChest ? -count : count) };
-    state.storage = { ...state.storage, [id]: state.storage[id] + (toChest ? count : -count) };
-    this.saveStorage();
+    const picked = screen.picked;
+    if (picked?.from === "chest") {
+      // Take the whole stack out of that chest slot.
+      const slot = state.storage[picked.index];
+      if (slot) {
+        this.inventory = { ...this.inventory, [slot.id]: this.inventory[slot.id] + slot.count };
+        state.storage[picked.index] = null;
+        screen.message = `Took ${slot.count} ${this.itemLabel(slot.id)}.`;
+        this.saveStorage();
+      }
+      screen.picked = undefined;
+      return;
+    }
+    if (!id) {
+      screen.picked = undefined;
+      return;
+    }
+    screen.picked = picked?.from === "bag" && picked.id === id ? undefined : { from: "bag", id };
+    if (screen.picked) screen.message = `Picked up ${this.itemLabel(id)}. Now tap an empty slot in the chest.`;
+  }
+
+  /** Tapped one of the chest's slots. */
+  private chestTapSlot(index: number) {
+    const screen = this.chestScreen!;
+    const state = this.interior!;
+    const picked = screen.picked;
+    const target = state.storage[index];
+    if (picked?.from === "bag") {
+      const count = this.inventory[picked.id];
+      if (target && target.id !== picked.id) {
+        screen.message = "That slot already has something in it. Pick an empty slot.";
+        return;
+      }
+      if (count > 0) {
+        state.storage[index] = { id: picked.id, count: (target?.count ?? 0) + count };
+        this.inventory = { ...this.inventory, [picked.id]: 0 };
+        screen.message = `Put ${count} ${this.itemLabel(picked.id)} in the chest.`;
+        this.saveStorage();
+      }
+      screen.picked = undefined;
+      return;
+    }
+    if (picked?.from === "chest") {
+      const from = state.storage[picked.index];
+      if (picked.index !== index && from) {
+        // Move, stack together, or swap two chest slots.
+        if (target && target.id === from.id) {
+          state.storage[index] = { id: from.id, count: target.count + from.count };
+          state.storage[picked.index] = null;
+        } else {
+          state.storage[index] = from;
+          state.storage[picked.index] = target;
+        }
+        this.saveStorage();
+        screen.message = "Moved it.";
+      }
+      screen.picked = undefined;
+      return;
+    }
+    if (target) {
+      screen.picked = { from: "chest", index };
+      screen.message = `Picked up ${this.itemLabel(target.id)}. Tap your stuff to take it, or another chest slot to move it.`;
+    }
   }
 
   /** The chest screen pauses the game like the shop; returns true while it's open. */
@@ -1976,15 +2240,12 @@ export class Game {
     const input = this.input;
     if (input.justPressed("KeyB") || input.justPressed("Escape") || input.justPressed("KeyE")) {
       this.chestScreen = undefined;
-      hideShop();
+      hideChest();
       return true;
     }
     setHudLineVisible("prompt", false);
     setHudLineVisible("storage", false);
-    showShop(this.chestView(), getItemIconUrl, (slot, toChest) => {
-      this.chestMove(slot.id, toChest);
-      if (this.chestScreen) this.chestScreen.message = toChest ? `Stored one ${slot.label}.` : `Took one ${slot.label}.`;
-    });
+    showChest(this.chestView(), { bag: (id) => this.chestTapBag(id), chest: (i) => this.chestTapSlot(i) });
     return true;
   }
 
@@ -2062,7 +2323,7 @@ export class Game {
     }, outMs);
   }
 
-  private enterBuilding(door: Door) {
+  private enterBuilding(door: Door, fromBalcony = false) {
     this.transition(() => {
       const spot = door.spot;
       const room = buildInterior(spot.variant, spot.id, isTwoStory(spot));
@@ -2087,17 +2348,19 @@ export class Game {
       scene.add(this.player.rig.root);
 
       const rng = new Rng(spot.id);
-      // A box of all sorts: supplies, a few tools and some gear (never gold or gems).
-      const loot: InventoryItemId[] = [];
-      const stack = (id: InventoryItemId, min: number, max: number) => {
-        for (let i = rng.between(min, max); i > 0; i--) loot.push(id);
-      };
-      stack("food", 1, 3);
-      stack("wood", 2, 5);
-      stack("rock", 2, 6);
-      stack("fish", 0, 3);
-      const gear: InventoryItemId[] = ["sword", "bow", "axe", "pickaxe", "fishingRod", "shield", "armor"];
-      for (let i = rng.between(2, 4); i > 0 && gear.length; i--) loot.push(gear.splice(rng.between(0, gear.length - 1), 1)[0]);
+      // Usually about 4 things: supplies and maybe some gear (never gold or gems), in random slots.
+      const loot: ChestSlot[] = Array.from({ length: CHEST_SLOTS }, () => null);
+      const pool: Array<[InventoryItemId, number, number]> = [
+        ["food", 1, 3], ["wood", 2, 6], ["rock", 2, 6], ["fish", 1, 3],
+        ["sword", 1, 1], ["bow", 1, 1], ["axe", 1, 1], ["pickaxe", 1, 1], ["fishingRod", 1, 1], ["shield", 1, 1], ["armor", 1, 1],
+      ];
+      const stacks = rng.pick([3, 4, 4, 4, 5]);
+      for (let k = 0; k < stacks && pool.length; k++) {
+        const [id, min, max] = pool.splice(rng.between(0, pool.length - 1), 1)[0];
+        let slot = rng.between(0, CHEST_SLOTS - 1);
+        while (loot[slot]) slot = (slot + 1) % CHEST_SLOTS;
+        loot[slot] = { id, count: rng.between(min, max) };
+      }
       // A house you built has an empty chest for storing your things, not loot.
       const claimed = spot.id.startsWith("player-house") || isChestClaimed(door.buildingId) || readClaimedChests(this.registry.get("claimedChests")).includes(spot.id);
       this.interior = {
@@ -2108,14 +2371,22 @@ export class Game {
         buildingId: door.buildingId,
         chestOpen: claimed,
         chestClaimed: claimed,
-        storage: readStorageMap(this.registry.get("houseStorage"))[spot.id] ?? readInventory(undefined),
+        storage: readStorageMap(this.registry.get("houseStorage"))[spot.id] ?? Array.from({ length: CHEST_SLOTS }, () => null),
         loot,
         lootCoins: rng.between(6, 14),
       };
       if (claimed) room.chest.lid.rotation.x = -1.2;
       this.area = "interior";
-      this.player.setPosition(room.spawn.x, room.spawn.z);
-      this.player.facing = { x: 0, z: -1 };
+      if (fromBalcony && room.balconyDoor) {
+        // Came in the balcony door: you're up on the loft.
+        this.player.setPosition(room.balconyDoor.x, room.balconyDoor.z + 0.6);
+        this.player.elevation = room.heightAt(room.balconyDoor.x, room.balconyDoor.z + 0.6, 1.5);
+        this.player.facing = { x: 0, z: 1 };
+      } else {
+        this.player.setPosition(room.spawn.x, room.spawn.z);
+        this.player.elevation = 0;
+        this.player.facing = { x: 0, z: -1 };
+      }
       this.player.syncModel();
       resetTransientHudLines();
       this.minimapWrap.style.visibility = "hidden";
@@ -2137,6 +2408,39 @@ export class Game {
       resetTransientHudLines();
       this.minimapWrap.style.visibility = "visible";
     });
+  }
+
+  /** Out the loft door onto the balcony of a two-story house. */
+  private exitToBalcony() {
+    const state = this.interior!;
+    const spot = state.door.spot;
+    this.transition(() => {
+      this.worldScene.add(this.player.rig.root);
+      this.area = "world";
+      this.interior = undefined;
+      this.player.setPosition(spot.x + BUILDING_DOOR_COL + 0.5, spot.y + BUILDING_DEPTH + 0.7);
+      this.player.elevation = UPPER_Y;
+      this.player.facing = { x: 0, z: 1 };
+      this.player.syncModel();
+      resetTransientHudLines();
+      this.minimapWrap.style.visibility = "visible";
+    });
+  }
+
+  /** Up on a balcony, next to the upper door of a two-story house: E goes in. */
+  private updateBalconyDoor(): boolean {
+    const p = this.player;
+    if (p.isDead || p.elevation < 2) return false;
+    const door = this.world.doors.find(
+      (d) => isTwoStory(d.spot) && distance(p.pos.x, p.pos.z, d.spot.x + BUILDING_DOOR_COL + 0.5, d.spot.y + BUILDING_DEPTH + 0.5) < 1.2,
+    );
+    if (!door) return false;
+    setHudLine("prompt", this.showingMessage ? this.message : "E  Go inside", PROMPT);
+    if (this.input.justPressed("KeyE")) {
+      this.input.consume("KeyE");
+      this.enterBuilding(door, true);
+    }
+    return true;
   }
 
   private updateInterior(attacking: boolean) {
@@ -2170,21 +2474,21 @@ export class Game {
     }
 
     const e = this.input.justPressed("KeyE");
+    if (room.balconyDoor && p.elevation > 1 && distance(p.pos.x, p.pos.z, room.balconyDoor.x, room.balconyDoor.z) < 1.2) {
+      setHudLine("prompt", this.showingMessage ? this.message : "E  Go out to the balcony", PROMPT);
+      if (e) this.exitToBalcony();
+      return;
+    }
     if (distance(p.pos.x, p.pos.z, room.chest.x, room.chest.z) < 1.7) {
       if (!state.chestOpen) {
         setHudLine("prompt", this.showingMessage ? this.message : state.chestClaimed ? "Chest already opened" : "E  Open chest", PROMPT);
         if (e) this.openChest();
       } else {
-        const selected = INVENTORY_ITEMS[this.selectedItemIndex];
-        setHudLine("prompt", this.showingMessage ? this.message : `E  Look in the chest · F store / G take ${selected.label}`, PROMPT);
+        setHudLine("prompt", this.showingMessage ? this.message : "E  Open the chest", PROMPT);
         if (e) {
           this.openChestScreen();
           return;
         }
-        const contents = INVENTORY_ITEMS.filter((item) => state.storage[item.id] > 0).map((item) => `${item.label} x${state.storage[item.id]}`);
-        setHudLine("storage", `Chest: ${contents.join(", ") || "empty"}`, { x: 400, y: 505, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5, maxWidth: 600, align: "center" });
-        if (this.input.justPressed("KeyF")) this.transferItem(true);
-        if (this.input.justPressed("KeyG")) this.transferItem(false);
       }
       return;
     }
@@ -2223,33 +2527,18 @@ export class Game {
       claimChest(state.buildingId);
       this.player.heal(this.player.maxHp);
       playChestOpen();
-      for (const item of state.loot) state.storage = addInventoryItem(state.storage, item);
+      // The loot goes into the chest's slots (any empty ones).
+      state.loot.forEach((slot, i) => {
+        if (slot && !state.storage[i]) state.storage[i] = { ...slot };
+      });
       this.registry.set("coins", changeCoins(this.registry.get("coins"), state.lootCoins));
       this.registry.set("claimedChests", [...readClaimedChests(this.registry.get("claimedChests")), state.houseId]);
       this.saveStorage();
       this.floatText(`+${state.lootCoins} coins`, state.room.chest.x, 1.4, state.room.chest.z, "#ffe08a");
-      this.openChestScreen(`Treasure! You found ${state.lootCoins} coins and a box full of things. Tap the ones you want to take.`);
+      this.openChestScreen(`Treasure! You found ${state.lootCoins} coins, and there's more in the chest. Tap an item, then tap your stuff to take it.`);
     } else {
       this.openChestScreen();
     }
-  }
-
-  private transferItem(toChest: boolean) {
-    const state = this.interior!;
-    const item = INVENTORY_ITEMS[this.selectedItemIndex];
-    const inventory = this.inventory;
-    if (toChest && inventory[item.id] === 0) this.setMessage(`No ${item.label} to store.`, 1800);
-    else if (!toChest && state.storage[item.id] === 0) this.setMessage(`No ${item.label} in chest.`, 1800);
-    else if (toChest) {
-      this.inventory = removeInventoryItem(inventory, item.id);
-      state.storage = addInventoryItem(state.storage, item.id);
-      this.setMessage(`Stored one ${item.label}.`, 1800);
-    } else {
-      this.inventory = addInventoryItem(inventory, item.id);
-      state.storage = removeInventoryItem(state.storage, item.id);
-      this.setMessage(`Took one ${item.label}.`, 1800);
-    }
-    this.saveStorage();
   }
 
   private saveStorage() {
@@ -2273,33 +2562,32 @@ export class Game {
       saveStatus: this.saveStatus,
       quests: this.questLines(),
       birdJournal: this.birdJournal(),
+      gear: this.gearView(),
     });
   }
 
   /** Quest log for the inventory screen. */
   private questLines(): string[] {
+    // Only quests you've been given (done ones too); nothing hints at the rest.
+    const lines: string[] = [];
     const elder = getElderQuest();
     const kills = Math.min(this.kills, QUEST_KILL_TARGET);
-    const main = elder.completed
-      ? "★ MAIN: Clear the pests (Elder Moss) ✓ DONE\n   Orc brutes and wraiths now roam the islands. Charge your sword to beat them!"
-      : !elder.given
-        ? "★ MAIN: Talk to Elder Moss on the village green.\n   Finish it to unlock tougher monsters."
-        : `★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   Finish it to unlock tougher monsters.`;
+    if (elder.completed) lines.push("★ MAIN: Clear the pests (Elder Moss) ✓ DONE\n   Orc brutes and wraiths now roam the islands. Charge your sword to beat them!");
+    else if (elder.given) lines.push(`★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   Finish it to unlock tougher monsters.`);
     const givers: Record<SideQuestId, string> = {
       islandFish: "Tidewatch Fisher", lighthouseWood: "Lighthouse Keeper", meadowWood: "Meadow Guide",
       fernBonfire: "Granny Fern", galeRocks: "Keeper Gale", brookFood: "Old Brook",
     };
-    // Secret quests stay hidden until the elder has asked you.
-    const ids = (Object.keys(SIDE_QUESTS) as SideQuestId[]).filter((id) => !SIDE_QUESTS[id].secret || getSideQuest(id).given);
-    const side = ids.map((id) => {
+    for (const id of Object.keys(SIDE_QUESTS) as SideQuestId[]) {
       const q = SIDE_QUESTS[id];
       const state = getSideQuest(id);
+      if (!state.given) continue;
       const who = givers[id];
-      if (state.completed) return `• ${who}: ${q.needed} ${q.item} ✓ DONE`;
-      if (!state.given) return `• ${who}: talk to them to start this quest.`;
-      return `• ${who}: bring ${q.needed} ${q.item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.`;
-    });
-    return [main, ...side];
+      const item = this.itemLabel(q.item).toLowerCase();
+      lines.push(state.completed ? `• ${who}: ${q.needed} ${item} ✓ DONE` : `• ${who}: bring ${q.needed} ${item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.`);
+    }
+    if (!lines.length) lines.push("You don't have any quests yet.\n\nTalk to people around the islands. Some of them might need your help!");
+    return lines;
   }
 
   /** G (or the bar's notebook slot): open the Bird Journal notebook, or put it away. */
@@ -2336,8 +2624,11 @@ export class Game {
       this.saveStatus = this.player.isDead ? "You can't save while defeated." : this.saveCurrentGame();
       setSaveStatusText(this.saveStatus);
     }
-    if (input.justPressed("ArrowLeft")) this.inventoryPage = INVENTORY_PAGES[Math.max(0, pageIndex - 1)];
-    if (input.justPressed("ArrowRight")) this.inventoryPage = INVENTORY_PAGES[Math.min(INVENTORY_PAGES.length - 1, pageIndex + 1)];
+    // Arrow keys flip pages, except in the notebook (Bird Journal), where they'd jump you out of it.
+    if (this.inventoryPage !== "birds") {
+      if (input.justPressed("ArrowLeft")) this.inventoryPage = INVENTORY_PAGES[Math.max(0, pageIndex - 1)];
+      if (input.justPressed("ArrowRight")) this.inventoryPage = INVENTORY_PAGES[Math.min(INVENTORY_PAGES.length - 1, pageIndex + 1)];
+    }
     this.refreshInventoryModal(true);
     return true;
   }
@@ -2501,7 +2792,10 @@ export class Game {
       light.intensity = s.intensity * night * flicker;
     });
     this.playerLight.position.set(p.x, 2.2, p.z);
-    this.playerLight.intensity = night * 4;
+    // The Lantern trinket lights up much more around you at night.
+    const lantern = upgradeActive("lantern");
+    this.playerLight.intensity = night * (lantern ? 12 : 4);
+    this.playerLight.distance = lantern ? 14 : 7;
   }
 
   private cameraOffset() {
@@ -2537,8 +2831,8 @@ export class Game {
       this.camera.lookAt(this.camTarget);
       return;
     }
-    // Right-drag turns the camera when the mouse option is on.
-    if (settings.camera === "mouse" && this.input.lookDX) this.cameraYaw -= this.input.lookDX * 0.008;
+    // With the mouse option on, moving the mouse (after a click grabs it) turns the camera.
+    if (settings.camera === "mouse" && this.input.lookDX) this.cameraYaw -= this.input.lookDX * 0.006;
     this.player.cameraYaw = this.activeYaw;
     // Locked onto the player sideways, so uneven frame times can't make the view shake.
     // Only height (stairs, balconies) and zoom ease in.

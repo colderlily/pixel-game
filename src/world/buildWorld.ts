@@ -357,7 +357,7 @@ export function isShaded(x: number, z: number, trees: TreeResource[]): boolean {
 // --- Two-story houses ------------------------------------------------------------------
 
 /** Height of the second floor and the balconies. */
-const UPPER_Y = 3.0;
+export const UPPER_Y = 3.0;
 
 interface HousePlatform {
   deck: { x0: number; x1: number; z0: number; z1: number };
@@ -524,6 +524,7 @@ export function buildPlayerHouse(group: THREE.Group, collision: Collision, spot:
   batch.beginGroup(group);
   const door = buildHouse(group, batch, collision, spot, buildingId, windowMaterial, lights);
   batch.endGroup();
+  if (isTwoStory(spot)) buildHouseBalcony(batch, collision, spot);
   batch.build(group);
   return door;
 }

@@ -37,6 +37,8 @@ export interface InteriorRoom {
   boulders: Array<{ x: number; z: number }>;
   /** A dark place (the cave): the game dims the daylight. */
   dark: boolean;
+  /** Two-story houses: the door on the loft that leads out to the balcony. */
+  balconyDoor?: { x: number; z: number };
 }
 
 /** The upstairs loft in a two-story house: across the back of the room, with stairs on the right. */
@@ -88,6 +90,12 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     }
     batch.box(0.08, 0.08, LOFT_STAIRS, 0x7a5030, stairX0 - 0.02, LOFT_Y * 0.55 + 0.7, LOFT_DEPTH + LOFT_STAIRS / 2, { rotX: Math.atan2(LOFT_Y, LOFT_STAIRS) });
     lights.push({ x: cols / 2, y: LOFT_Y + 2, z: 1.4, color: 0xffc070, intensity: 6, range: 7 });
+    // The balcony door in the back wall of the loft, with a bright window in it
+    const bx = cols / 2 + 1.8;
+    batch.box(1.2, 2.0, 0.12, 0x6b4226, bx, LOFT_Y, 0.08);
+    batch.box(1.4, 0.16, 0.18, room.trim, bx, LOFT_Y + 2.0, 0.1);
+    batch.box(0.7, 0.7, 0.04, 0xbfe3f2, bx, LOFT_Y + 1.0, 0.16, { emissive: 0x6688aa, cast: false });
+    batch.box(0.1, 0.1, 0.06, 0xe6c35c, bx + 0.4, LOFT_Y + 0.95, 0.18);
   }
   const heightAt = (x: number, z: number, _current: number) => {
     if (!twoStory) return 0;
@@ -301,5 +309,6 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     heightAt,
     boulders,
     dark: cave,
+    balconyDoor: twoStory ? { x: cols / 2 + 1.8, z: 0.6 } : undefined,
   };
 }
