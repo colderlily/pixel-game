@@ -1,6 +1,6 @@
 import { TREASURE } from "./inventory";
 import { settings, setCameraMode, type CameraMode } from "./settings";
-import { INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
+import { BAR_ITEM_COUNT, INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
 import { renderItemIcons } from "./render/itemIcons";
 
 export interface HudState {
@@ -56,6 +56,10 @@ const HOW_TO_USE = [
   "🧰 CHESTS: Press E at a chest. Tap one of your items, then an empty chest slot, to put it in (25 slots). Tap a chest item, then your stuff, to take it.",
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
+  "⛏ MATERIALS: Boulders give coal, copper, iron and rare crystals. Trees drop apples and feathers. Sea fishing brings up seashells. Skeletons drop bones, spiders drop silk. See them all on the ITEMS page, and sell them at the market.",
+  "🐴 HORSE: Finish 6 side quests to earn a horse. Whistle with L to call it and hop on (R hops on or off). It runs almost twice as fast! You can whistle any time, even before you have a horse.",
+  "🌙 Monsters only come out at night. In the daytime they hide away.",
+  "🏅 QUEST REWARDS: Quests give coins and materials. Some teach you moves: Jump Slash (Smith Cinder), Double Jump (Ranger Ash). Bridge Sage gives a Wind Cape to run faster. See them on the GEAR tab.",
   "🎯 TRAINING ISLE: South of Greenmeadow (3 bridges lead there). Hit the straw dummies with your sword, axe or pickaxe to practice. They never fight back, and no monsters go there.",
   "🏠 BUILD A HOUSE: With 50 rocks (stone house) or 50 wood (wooden house), stand on open ground and press U. It goes up just north of you.",
   "   Your house has two floors: take the stairs inside up to the loft, then press E at the loft door to step out onto the balcony (E at the balcony door goes back in).",
@@ -220,14 +224,20 @@ function drawItemsPage(content: HTMLDivElement, state: InventoryModalState) {
             : "";
     return { id: item.id, label: item.label, count, status };
   });
-  const key = `${state.coins}|${items.map((i) => `${i.id}:${i.count}:${i.status}`).join(",")}`;
+  const birdsFound = state.birdJournal.entries.filter((e) => e.found).length;
+  const birdsTotal = state.birdJournal.entries.length;
+  const key = `${state.coins}|${birdsFound}|${items.map((i) => `${i.id}:${i.count}:${i.status}`).join(",")}`;
   if (key === drawnItemsKey && content.dataset.page === "equipment") return;
   drawnItemsKey = key;
   content.dataset.page = "equipment";
   content.replaceChildren();
   const coins = document.createElement("div");
   coins.textContent = `🪙 Coins: ${state.coins}`;
-  Object.assign(coins.style, { fontWeight: "bold", color: "#ffe08a", marginBottom: "10px" });
+  Object.assign(coins.style, { fontWeight: "bold", color: "#ffe08a", marginBottom: "4px" });
+  // How many kinds of birds there are, and how many you've found.
+  const birds = document.createElement("div");
+  birds.textContent = `🐦 Bird species found: ${birdsFound} of ${birdsTotal}${birdsFound === birdsTotal ? " ★ You found them all!" : ` (${birdsTotal - birdsFound} left to find)`}`;
+  Object.assign(birds.style, { fontWeight: "bold", color: "#9fe6a0", marginBottom: "10px" });
   const grid = document.createElement("div");
   Object.assign(grid.style, { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "8px" });
   for (const item of items) {
@@ -267,7 +277,7 @@ function drawItemsPage(content: HTMLDivElement, state: InventoryModalState) {
     }
     grid.appendChild(cell);
   }
-  content.append(coins, grid);
+  content.append(coins, birds, grid);
 }
 
 let birdNoteHandler: ((id: string, text: string) => void) | null = null;
@@ -648,7 +658,7 @@ function createInventoryBar() {
     position: "absolute",
     boxSizing: "border-box",
     display: "grid",
-    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.length + 1}, minmax(0, 1fr))`,
+    gridTemplateColumns: `repeat(${BAR_ITEM_COUNT + 1}, minmax(0, 1fr))`,
     background: "rgba(18, 15, 26, 0.96)",
     border: "1px solid #d7c994",
     borderRadius: "4px",
@@ -660,7 +670,7 @@ function createInventoryBar() {
   inventoryLabels = [];
   const icons = renderItemIcons(INVENTORY_ITEMS.map((item) => item.id));
   itemIconUrls = icons;
-  for (const [index, item] of INVENTORY_ITEMS.entries()) {
+  for (const [index, item] of INVENTORY_ITEMS.slice(0, BAR_ITEM_COUNT).entries()) {
     const slot = document.createElement("div");
     Object.assign(slot.style, {
       minWidth: "0",

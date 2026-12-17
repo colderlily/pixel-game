@@ -53,6 +53,8 @@ export class Enemy {
   pos: { x: number; z: number };
   hp: number;
   dead = false;
+  /** Daytime: monsters hide away (not there, can't hurt you or be hit) until night. */
+  asleep = false;
   /** True once the death animation has finished and it can be removed. */
   gone = false;
 
@@ -233,7 +235,7 @@ export class Enemy {
   }
 
   takeDamage(amount: number, fromX: number, fromZ: number, now: number): boolean {
-    if (this.dead || this.isInvulnerable(now)) return false;
+    if (this.dead || this.asleep || this.isInvulnerable(now)) return false;
     this.hp -= amount;
     this.invulnerableUntil = now + 300;
     this.flashUntil = now + 300;

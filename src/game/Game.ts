@@ -1,3 +1,4 @@
+import { playWhistle } from "../sound";
 import { settings } from "../settings";
 import * as THREE from "three";
 import { Input, SLOT_KEYS } from "../core/input";
@@ -27,6 +28,13 @@ import {
   markElderQuestGiven,
   markSideQuestCompleted,
   markSideQuestGiven,
+  SIDE_QUEST_IDS,
+  addPerk,
+  hasPerk,
+  perkActive,
+  togglePerk,
+  PERKS,
+  type PerkId,
   QUEST_KILL_TARGET,
   sleepUntilMorning,
   treasureFound,
@@ -167,9 +175,18 @@ const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
   { id: "bow", price: 15 },
   { id: "sword", price: 20 },
   { id: "armor", price: 25 },
+  { id: "coal", price: 2 },
+  { id: "copper", price: 4 },
+  { id: "iron", price: 6 },
+  { id: "crystal", price: 15 },
+  { id: "apple", price: 2 },
+  { id: "feather", price: 3 },
+  { id: "shell", price: 3 },
+  { id: "bone", price: 3 },
+  { id: "silk", price: 4 },
 ];
 // (A and D turn the shop's pages, so they aren't sell keys.)
-const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyS", "KeyF", "KeyG", "KeyH", "KeyJ"];
+const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyS", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyN", "KeyM", "KeyL"];
 const SHOP_PAGES = ["BUY", "SELL", "UPGRADES", "HATS"];
 /** Really rare finds when a boulder breaks (twice as likely down in the cave). */
 const GOLD_CHANCE = 0.015;
@@ -224,115 +241,123 @@ const PROMPT: HudLineOptions = { x: 400, y: 540, originX: 0.5, originY: 0.5, fon
 const DIALOGUE: HudLineOptions = { x: 400, y: 572, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
 const TOAST: HudLineOptions = { x: 400, y: 505, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5 };
 
-const SIDE_QUESTS: Record<SideQuestId, { item: InventoryItemId; needed: number; secret?: boolean; reward: number; completed: string; given: string; waiting: (n: number) => string }> = {
+/** What a quest gives you besides coins: some materials, and maybe a new move or the Wind Cape. */
+interface QuestBonus {
+  items?: Partial<Record<InventoryItemId, number>>;
+  perk?: PerkId;
+}
+
+/** Finish this many side quests and Farmer Hale gives you a horse. */
+const HORSE_QUESTS = 6;
+
+const SIDE_QUESTS: Record<SideQuestId, { item: InventoryItemId; needed: number; secret?: boolean; reward: number; bonus?: QuestBonus; completed: string; given: string; waiting: (n: number) => string }> = {
   islandFish: {
-    item: "fish", needed: 2, reward: 12,
+    item: "fish", needed: 6, reward: 22, bonus: { items: { food: 3, shell: 2 } },
     completed: "Thank you for the fish! The island pantry is full again.",
-    given: "Could you bring me 2 fish for the island pantry? I'll pay you 12 coins.",
-    waiting: (n) => `The pantry still needs fish. You have ${n} of 2.`,
+    given: "The island pantry is empty! Bring me 6 fish and I'll pay you 22 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 6.`,
   },
   lighthouseWood: {
-    item: "wood", needed: 4, reward: 10,
-    completed: "The lighthouse is shining bright again. Thanks for the timber!",
-    given: "The lighthouse needs repairs. Bring me 4 wood and I'll pay you 10 coins.",
-    waiting: (n) => `The lighthouse still needs timber. You have ${n} of 4 wood.`,
+    item: "coal", needed: 6, reward: 26, bonus: { items: { rock: 8, iron: 1 } },
+    completed: "The lighthouse is shining bright again. Thanks for the coal!",
+    given: "The lighthouse lamp burns coal. Mine me 6 coal from boulders and I'll pay you 26 coins.",
+    waiting: (n) => `I still need coal. You have ${n} of 6.`,
   },
   meadowWood: {
-    item: "wood", needed: 3, reward: 8,
+    item: "wood", needed: 10, reward: 18, bonus: { items: { food: 3, apple: 2 } },
     completed: "The meadow trail is clear now. Thanks for bringing the wood!",
-    given: "Help me clear the meadow trail. Bring me 3 wood and I'll pay you 8 coins.",
-    waiting: (n) => `The trail still needs wood. You have ${n} of 3.`,
-  },
-  // Secret elder quests: they only show up in your quest log once the elder asks.
-  fernBonfire: {
-    item: "wood", needed: 6, reward: 20, secret: true,
-    completed: "My old bones are warm by the fire every night now. Bless you, dear.",
-    given: "My hearth went cold last winter. Could you bring me 6 wood for the fire? I'd give you 20 coins.",
-    waiting: (n) => `Still a chill in here, dear. You have ${n} of 6 wood.`,
-  },
-  galeRocks: {
-    item: "rock", needed: 5, reward: 15, secret: true,
-    completed: "The lamp sits steady on its new stones. The ships thank you.",
-    given: "The lamp base is wobbling. Bring me 5 rocks to shore it up and I'll pay you 15 coins.",
-    waiting: (n) => `I still need rocks for the lamp. You have ${n} of 5.`,
-  },
-  brookFood: {
-    item: "food", needed: 2, reward: 10, secret: true,
-    completed: "A full belly and a quiet pond. What more could an old man want?",
-    given: "Fish all day and I forget to eat! Bring me 2 food from the market and I'll give you 10 coins.",
-    waiting: (n) => `Still hungry here. You have ${n} of 2 food.`,
-  },
-  farmFood: {
-    item: "food", needed: 3, reward: 12,
-    completed: "Lunch for everyone! Thank you kindly.",
-    given: "The farm workers are hungry. Bring me 3 food and I'll pay you 12 coins.",
-    waiting: (n) => `I still need food. You have ${n} of 3.`,
-  },
-  minerRocks: {
-    item: "rock", needed: 10, reward: 22,
-    completed: "Solid as a mountain now. Good work, miner!",
-    given: "The mine walls need propping up. Bring me 10 rocks and I'll pay you 22 coins.",
-    waiting: (n) => `I still need rocks. You have ${n} of 10.`,
-  },
-  wrenWood: {
-    item: "wood", needed: 5, reward: 12,
-    completed: "The fence is fixed and the sheep are safe. Thank you!",
-    given: "The sheep keep slipping through a broken fence. Bring me 5 wood and I'll pay you 12 coins.",
-    waiting: (n) => `I still need wood. You have ${n} of 5.`,
-  },
-  sageEmerald: {
-    item: "emerald", needed: 1, reward: 40,
-    completed: "Ahh, a true emerald! It glows like the sea. Thank you!",
-    given: "I study shining stones. Find me 1 emerald from a boulder and I'll pay you 40 coins.",
-    waiting: (n) => `I still need emeralds. You have ${n} of 1.`,
-  },
-  potterRocks: {
-    item: "rock", needed: 6, reward: 15,
-    completed: "The kiln is good as new. My pots thank you!",
-    given: "My kiln is crumbling. Bring me 6 rocks and I'll pay you 15 coins.",
-    waiting: (n) => `I still need rocks. You have ${n} of 6.`,
-  },
-  tillyFish: {
-    item: "fish", needed: 3, reward: 14,
-    completed: "Happy cats, happy farm! Thanks!",
-    given: "The farm cats are begging for supper. Bring me 3 fish and I'll pay you 14 coins.",
-    waiting: (n) => `I still need fish. You have ${n} of 3.`,
-  },
-  ashWood: {
-    item: "wood", needed: 8, reward: 18,
-    completed: "Sturdy as an oak now. Thanks, friend!",
-    given: "The tree house ladder is wobbly. Bring me 8 wood and I'll pay you 18 coins.",
-    waiting: (n) => `I still need wood. You have ${n} of 8.`,
-  },
-  tamFood: {
-    item: "food", needed: 2, reward: 10,
-    completed: "Mmm! Now where was I... forty-one, forty-two...",
-    given: "I've been counting gulls all day and forgot my lunch. Bring me 2 food for 10 coins?",
-    waiting: (n) => `I still need food. You have ${n} of 2.`,
-  },
-  pearlFish: {
-    item: "fish", needed: 4, reward: 20,
-    completed: "The turtles are munching away. You're a hero of the reef!",
-    given: "The sea turtles near Coral Cay are hungry. Bring me 4 fish and I'll pay you 20 coins.",
-    waiting: (n) => `I still need fish. You have ${n} of 4.`,
-  },
-  samRocks: {
-    item: "rock", needed: 8, reward: 18,
-    completed: "My castle is HUGE now! Thanks a lot!",
-    given: "I'm building the biggest sandcastle ever, but it needs a stone base. Bring me 8 rocks for 18 coins!",
-    waiting: (n) => `I still need rocks. You have ${n} of 8.`,
-  },
-  cinderWood: {
-    item: "wood", needed: 10, reward: 25,
-    completed: "The forge roars again! Thank you, traveler.",
-    given: "My forge fire is going out! Bring me 10 wood and I'll pay you 25 coins.",
+    given: "Help me clear the meadow trail. Bring me 10 wood and I'll pay you 18 coins.",
     waiting: (n) => `I still need wood. You have ${n} of 10.`,
   },
+  fernBonfire: {
+    item: "wood", needed: 14, reward: 32, bonus: { items: { food: 4, feather: 3 } }, secret: true,
+    completed: "My old bones are warm by the fire every night now. Bless you, dear.",
+    given: "My hearth went cold last winter. Could you bring me 14 wood for the fire? I'd give you 32 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 14.`,
+  },
+  galeRocks: {
+    item: "iron", needed: 4, reward: 34, bonus: { items: { wood: 8, coal: 3 } }, secret: true,
+    completed: "The lamp sits steady on its new iron base. The ships thank you.",
+    given: "The lamp base is rusting away. Bring me 4 iron ore to fix it and I'll pay you 34 coins.",
+    waiting: (n) => `I still need iron ore. You have ${n} of 4.`,
+  },
+  brookFood: {
+    item: "apple", needed: 6, reward: 20, bonus: { items: { fish: 4 } }, secret: true,
+    completed: "A full belly and a quiet pond. What more could an old man want?",
+    given: "Fish all day and I forget to eat! Bring me 6 apples from the trees and I'll give you 20 coins.",
+    waiting: (n) => `I still need apples. You have ${n} of 6.`,
+  },
+  farmFood: {
+    item: "food", needed: 6, reward: 20, bonus: { items: { wood: 8, apple: 3 } },
+    completed: "Lunch for everyone! Thank you kindly.",
+    given: "The farm workers are hungry. Bring me 6 food and I'll pay you 20 coins.",
+    waiting: (n) => `I still need food. You have ${n} of 6.`,
+  },
+  minerRocks: {
+    item: "copper", needed: 6, reward: 36, bonus: { items: { emerald: 1, coal: 4 } },
+    completed: "Look at those lamps glow! Good work, miner!",
+    given: "I'm making copper lamps for the mine. Bring me 6 copper ore and I'll pay you 36 coins.",
+    waiting: (n) => `I still need copper ore. You have ${n} of 6.`,
+  },
+  wrenWood: {
+    item: "wood", needed: 15, reward: 26, bonus: { items: { food: 4, silk: 2 } },
+    completed: "The fence is fixed and the sheep are safe. Thank you!",
+    given: "The sheep keep slipping through a broken fence. Bring me 15 wood and I'll pay you 26 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 15.`,
+  },
+  sageEmerald: {
+    item: "rock", needed: 25, reward: 30, bonus: { perk: "windCape" },
+    completed: "The bridge stones are fixed. Wear that cape well, traveler!",
+    given: "The bridge stones are cracking. Bring me 25 rocks and I'll give you 30 coins and my magic Wind Cape, so you can travel faster!",
+    waiting: (n) => `I still need rocks. You have ${n} of 25.`,
+  },
+  potterRocks: {
+    item: "coal", needed: 8, reward: 24, bonus: { items: { wood: 6, rock: 6 } },
+    completed: "The kiln is roaring. My pots thank you!",
+    given: "My kiln needs fuel. Bring me 8 coal and I'll pay you 24 coins.",
+    waiting: (n) => `I still need coal. You have ${n} of 8.`,
+  },
+  tillyFish: {
+    item: "fish", needed: 8, reward: 24, bonus: { items: { food: 4, apple: 4 } },
+    completed: "Happy cats, happy farm! Thanks!",
+    given: "The farm cats are begging for supper. Bring me 8 fish and I'll pay you 24 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 8.`,
+  },
+  ashWood: {
+    item: "silk", needed: 5, reward: 32, bonus: { perk: "doubleJump" },
+    completed: "Strong as steel, this silk! Now, watch how a ranger jumps...",
+    given: "My climbing rope snapped. Bring me 5 spider silk (spiders drop it at night) and I'll pay you 32 coins, and teach you the ranger's Double Jump!",
+    waiting: (n) => `I still need spider silk. You have ${n} of 5.`,
+  },
+  tamFood: {
+    item: "feather", needed: 6, reward: 22, bonus: { items: { fish: 3, shell: 2 } },
+    completed: "What a hat! The gulls will think I'm one of them.",
+    given: "I'm making a gull-feather hat! Bring me 6 feathers (they fall out of trees you chop) and I'll pay you 22 coins.",
+    waiting: (n) => `I still need feathers. You have ${n} of 6.`,
+  },
+  pearlFish: {
+    item: "shell", needed: 6, reward: 28, bonus: { items: { rock: 8, crystal: 1 } },
+    completed: "Oh, they're beautiful! My shell collection is complete.",
+    given: "I collect seashells. Bring me 6 (you sometimes fish them up from the sea) and I'll pay you 28 coins.",
+    waiting: (n) => `I still need seashells. You have ${n} of 6.`,
+  },
+  samRocks: {
+    item: "bone", needed: 6, reward: 26, bonus: { items: { wood: 6, rock: 6 } },
+    completed: "The spookiest sandcastle on any island! Thanks!",
+    given: "I want a spooky skeleton tower on my sandcastle! Bring me 6 bones from skeletons and I'll pay you 26 coins.",
+    waiting: (n) => `I still need bones. You have ${n} of 6.`,
+  },
+  cinderWood: {
+    item: "iron", needed: 8, reward: 45, bonus: { perk: "jumpSlash" },
+    completed: "Fine iron! Now, here's a smith's trick: the Jump Slash.",
+    given: "My forge needs iron! Mine me 8 iron ore and I'll pay you 45 coins, and teach you my Jump Slash!",
+    waiting: (n) => `I still need iron ore. You have ${n} of 8.`,
+  },
   opalGold: {
-    item: "gold", needed: 1, reward: 35,
-    completed: "Real gold! This ring will be beautiful. Thank you!",
-    given: "I'm making a golden ring. Bring me 1 real gold nugget (not fool's gold!) and I'll pay you 35 coins.",
-    waiting: (n) => `I still need gold. You have ${n} of 1.`,
+    item: "crystal", needed: 3, reward: 55, bonus: { items: { emerald: 1, gold: 1 } },
+    completed: "The crown sparkles like the stars! Thank you so much!",
+    given: "I'm making a crystal crown. Bring me 3 crystals (they're rare, deep in boulders and the mine) and I'll pay you 55 coins.",
+    waiting: (n) => `I still need crystals. You have ${n} of 3.`,
   },
 };
 
@@ -541,6 +566,8 @@ export class Game {
       return isWaterTile(tx, tz) || isPondWater(tx, tz);
     });
     this.buildOverworld();
+    // An old save may already have enough quests done for the horse.
+    this.checkHorse();
 
     this.player = new Player(getMaxHp(), saved.player && saved.player.hp > 0 ? saved.player.hp : undefined);
     this.applyUpgrades();
@@ -1317,7 +1344,15 @@ export class Game {
     }
     for (const enemy of this.enemies) {
       // Under a tree, a roof or an awning, the sun can't reach them.
-      enemy.sunlight(day && !(enemy.burnsInDaylight && !enemy.dead && isShaded(enemy.pos.x, enemy.pos.z, this.world.trees)), now);
+      const shaded = enemy.burnsInDaylight && !enemy.dead && isShaded(enemy.pos.x, enemy.pos.z, this.world.trees);
+      enemy.sunlight(day && !shaded, now);
+      // No monsters in the daytime: they hide until night. (Skeletons caught out in the sun burn up first.)
+      const sleeping = day && !enemy.dead && !(enemy.burnsInDaylight && !shaded);
+      if (sleeping !== enemy.asleep) {
+        enemy.asleep = sleeping;
+        enemy.root.visible = !sleeping;
+      }
+      if (enemy.asleep) continue;
       enemy.update(dt, now, p.isDead ? -999 : p.pos.x, p.isDead ? -999 : p.pos.z, this.collision);
       if (enemy.dead || p.isDead || p.isInvulnerable(now)) continue;
       if (distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) < enemy.reach) {
@@ -1338,6 +1373,7 @@ export class Game {
     if (attacking && !p.isDead) {
       const item = this.selectedItem;
       if (item === "food") this.eatFood();
+      else if (item === "sword" && hasPerk("jumpSlash") && p.canSlam) p.startSlam(now);
       else if (item === "sword") this.swingSword();
       else if (item === "axe") this.chopTree();
       else if (item === "rock") this.throwRock();
@@ -1345,6 +1381,8 @@ export class Game {
       else if (item === "fishingRod" || item === "bow" || item === "shield") p.swing(now);
     }
 
+    if (p.takeSlamLanding()) this.jumpSlashLand();
+    this.updateHorse();
     for (const npc of this.npcs) npc.update(dt, now, this.collision);
     this.updateBoulders();
     this.updateDummies();
@@ -1512,6 +1550,62 @@ export class Game {
     return hit;
   }
 
+  // --- The horse -----------------------------------------------------------------
+
+  /** Enough quests done: you earn a horse. */
+  private checkHorse() {
+    if (hasPerk("horse")) return;
+    const done = SIDE_QUEST_IDS.filter((id) => getSideQuest(id).completed).length;
+    if (done < HORSE_QUESTS) return;
+    addPerk("horse");
+    playQuestComplete();
+    this.toast("🐴 You've helped so many people that you earned a HORSE! Whistle with L to call it.", 7000);
+  }
+
+  private updateHorse() {
+    const p = this.player;
+    // Off the horse for doors, upstairs, or when you're knocked out.
+    if (p.isRiding && (p.isDead || this.area !== "world")) {
+      p.setRiding(false);
+      this.applyUpgrades();
+      return;
+    }
+    // L whistles: your horse comes running, if you have one. R also hops on and off.
+    const whistle = this.input.justPressed("KeyL");
+    if (whistle && !p.isDead) {
+      playWhistle();
+      this.floatText("♪ ♫", p.pos.x, 2.4, p.pos.z, "#ffffff", 900);
+    }
+    if (!(whistle || this.input.justPressed("KeyR")) || p.isDead || this.area !== "world") return;
+    if (!hasPerk("horse")) {
+      if (whistle) return; // Just a whistle: no horse to come yet.
+      const done = SIDE_QUEST_IDS.filter((id) => getSideQuest(id).completed).length;
+      this.toast(`🐴 Finish ${HORSE_QUESTS} side quests to earn a horse (you've done ${done}).`, 3000);
+      return;
+    }
+    if (whistle && p.isRiding) return; // Already on your horse.
+    if (!p.isRiding && p.elevation > 0.5) {
+      this.toast("Go back down to the ground to get on your horse.", 2500);
+      return;
+    }
+    p.setRiding(!p.isRiding);
+    this.applyUpgrades();
+  }
+
+  /** A Jump Slash hits the ground: 2 damage (4 with the Sword Sharpener) to everything close by. */
+  private jumpSlashLand() {
+    const p = this.player;
+    const damage = 2 * (upgradeActive("sharpSword") ? 2 : 1);
+    playSpin();
+    this.floatText("SLAM!", p.pos.x, 2.2, p.pos.z, "#ffb347", 700);
+    for (const enemy of this.enemies) {
+      if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
+      enemy.takeDamage(damage, p.pos.x, p.pos.z, this.now);
+      if (enemy.dead) this.onEnemyKilled(enemy);
+    }
+    this.hitDummies(true, damage);
+  }
+
   /** Released a full sword charge: hit everything around the player. */
   private spinAttack() {
     const p = this.player;
@@ -1524,8 +1618,33 @@ export class Game {
     this.hitDummies(true, SPIN_DAMAGE * (upgradeActive("sharpSword") ? 2 : 1));
   }
 
+  /** Roll for some materials: [what, chance, least, most]. Adds them and shows "+1 coal". Returns what you got, in words. */
+  private gainMaterials(drops: Array<[InventoryItemId, number, number, number]>, x: number, z: number): string[] {
+    const got: string[] = [];
+    let height = 1.6;
+    for (const [id, chance, min, max] of drops) {
+      if (Math.random() >= chance) continue;
+      const n = min + Math.floor(Math.random() * (max - min + 1));
+      this.inventory = { ...this.inventory, [id]: this.inventory[id] + n };
+      const name = this.itemLabel(id).toLowerCase();
+      got.push(`${n} ${name}`);
+      this.floatText(`+${n} ${name}`, x, height, z, id === "crystal" ? "#9fd8ff" : "#e8d8b0", 1500);
+      height += 0.4;
+    }
+    return got;
+  }
+
   private onEnemyKilled(enemy: Enemy) {
     this.kills++;
+    // Monsters drop materials too.
+    const drops: Record<string, Array<[InventoryItemId, number, number, number]>> = {
+      skeleton: [["bone", 0.8, 1, 2]],
+      spider: [["silk", 0.7, 1, 2]],
+      goblin: [["coal", 0.3, 1, 1], ["copper", 0.2, 1, 1], ["apple", 0.2, 1, 1]],
+      orc: [["iron", 0.6, 1, 2], ["bone", 0.4, 1, 1]],
+      wraith: [["crystal", 0.25, 1, 1], ["silk", 0.4, 1, 1]],
+    };
+    this.gainMaterials(drops[enemy.kind] ?? [], enemy.pos.x, enemy.pos.z);
     if (Math.random() < HEART_DROP_CHANCE) this.spawnPickup("heart", enemy.pos.x + 0.3, enemy.pos.z, 1);
     this.spawnPickup("coin", enemy.pos.x - 0.3, enemy.pos.z, randomBetween(2, 6));
   }
@@ -1565,7 +1684,8 @@ export class Game {
     stump.position.set(tree.x, 0, tree.z);
     this.world.stumps.add(stump);
     for (let i = 0; i < 3; i++) this.spawnPickup("wood", tree.x + (i - 1) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
-    this.setMessage("Tree chopped! Pick up the 3 wood nearby.");
+    const extra = this.gainMaterials([["apple", 0.4, 1, 2], ["feather", 0.25, 1, 1]], tree.x, tree.z);
+    this.setMessage(`Tree chopped! Pick up the 3 wood nearby.${extra.length ? ` You also got ${extra.join(" and ")}!` : ""}`);
   }
 
   // --- Mining and building --------------------------------------------------------
@@ -1676,6 +1796,10 @@ export class Game {
       this.setMessage(find === "emerald" ? `WOW, a rare EMERALD! The market pays ${GEM_PRICES.emerald} coins for it.` : `You found GOLD! The market pays ${GEM_PRICES.gold} coins for it.`);
       return;
     }
+    // Ores inside: coal is common, crystal is rare (more of everything down in the mine).
+    const deep = this.area === "world" ? 1 : 1.6;
+    this.gainMaterials([["coal", 0.45 * deep, 1, 2], ["copper", 0.25 * deep, 1, 2], ["iron", 0.15 * deep, 1, 1], ["crystal", 0.03 * luck, 1, 1]], boulder.x, boulder.z);
+    inventory = this.inventory;
     const rocks = inventory.rock;
     if (!got) this.setMessage("The boulder crumbled to dust. Nothing in this one!");
     else this.setMessage(rocks >= HOUSE_ROCKS ? `You have ${rocks} rocks! Press U to build a house right here.` : `+${got} rock${got > 1 ? "s" : ""} (${rocks}/${HOUSE_ROCKS} to build a house).`);
@@ -1962,7 +2086,8 @@ export class Game {
     const count = Math.random() < 0.2 ? 2 : 1;
     for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
-    this.setMessage(count === 2 ? "A huge sea fish! It counts as 2 fish." : "You caught a sea fish!");
+    const shell = this.gainMaterials([["shell", 0.3, 1, 1]], line.x, line.z);
+    this.setMessage((count === 2 ? "A huge sea fish! It counts as 2 fish." : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
   }
 
   private reelInSeaLine() {
@@ -2321,6 +2446,17 @@ export class Game {
         { title: "👟 FEET", items: shoes, empty: "No special shoes yet. Swift Boots and Spring Shoes are at the market." },
         { title: "🛡 BODY", items: armor, empty: "No armor. You can buy armor at the market or find it in chests." },
         { title: "✨ TRINKETS", items: trinkets, empty: "No trinkets yet. The Lucky Charm, Lantern and Coin Magnet are at the market." },
+        {
+          title: "🏅 QUEST REWARDS",
+          items: (Object.keys(PERKS) as PerkId[]).filter(hasPerk).map((id) => ({
+            key: `perk:${id}`,
+            label: PERKS[id].label,
+            emoji: PERKS[id].emoji,
+            on: id === "windCape" ? perkActive(id) : true,
+            note: PERKS[id].what,
+          })),
+          empty: "Finish quests to earn new moves and a Wind Cape for traveling fast!",
+        },
       ],
     };
   }
@@ -2334,6 +2470,9 @@ export class Game {
       wearShoes(wornShoes() === id ? "" : (id as UpgradeId));
     } else if (kind === "trinket") {
       toggleTrinket(id as UpgradeId);
+    } else if (kind === "perk" && id === "windCape") {
+      // The cape can come off; moves you've learned are always yours.
+      togglePerk("windCape");
     } else if (kind === "armor") {
       const wearing = this.registry.get("armorEquipped") === true;
       if (wearing) {
@@ -2351,7 +2490,8 @@ export class Game {
 
   /** Turn on what the upgrades you own do. */
   private applyUpgrades() {
-    this.player.speed = 5.6 * (upgradeActive("boots") ? 1.25 : 1);
+    this.player.speed = 5.6 * (upgradeActive("boots") ? 1.25 : 1) * (perkActive("windCape") ? 1.35 : 1) * (this.player.isRiding ? 1.9 : 1);
+    this.player.canDoubleJump = hasPerk("doubleJump");
     this.player.jumpBoost = upgradeActive("springs") ? 1.45 : 1;
     this.player.setHat(wornHat());
   }
@@ -2689,7 +2829,21 @@ export class Game {
     this.registry.set("coins", changeCoins(this.registry.get("coins"), q.reward));
     markSideQuestCompleted(id);
     playQuestComplete();
-    return `Wonderful! Here are ${q.reward} coins for your help.`;
+    const extras: string[] = [];
+    for (const [item, n] of Object.entries(q.bonus?.items ?? {}) as Array<[InventoryItemId, number]>) {
+      this.inventory = { ...this.inventory, [item]: this.inventory[item] + n };
+      extras.push(`${n} ${this.itemLabel(item).toLowerCase()}`);
+    }
+    let learned = "";
+    if (q.bonus?.perk) {
+      const perk = PERKS[q.bonus.perk];
+      addPerk(q.bonus.perk);
+      this.applyUpgrades();
+      learned = ` You got: ${perk.emoji} ${perk.label}! ${perk.what}.`;
+      this.toast(`${perk.emoji} New: ${perk.label}!`, 5000);
+    }
+    this.checkHorse();
+    return `Wonderful! Here are ${q.reward} coins${extras.length ? ` and ${extras.join(", ")}` : ""} for your help.${learned}`;
   }
 
   // --- Houses -------------------------------------------------------------------

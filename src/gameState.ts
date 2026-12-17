@@ -48,6 +48,40 @@ export interface GameProgressSnapshot {
   upgrades?: UpgradeSnapshot;
   /** Houses the player built (top-left corner tiles). */
   playerHouses?: Array<{ x: number; y: number; wood?: boolean }>;
+  /** Moves and special things you earned from quests. */
+  perks?: PerkId[];
+  /** Quest things you've switched off (the Wind Cape). */
+  perksOff?: PerkId[];
+}
+
+// --- Quest rewards: new moves and the Wind Cape -------------------------------
+
+export type PerkId = "jumpSlash" | "doubleJump" | "windCape" | "horse";
+export const PERKS: Record<PerkId, { label: string; emoji: string; what: string }> = {
+  jumpSlash: { label: "Jump Slash", emoji: "⚡", what: "Jump (SHIFT), then press SPACE with your sword: slam down and hit everything around you" },
+  doubleJump: { label: "Double Jump", emoji: "🦅", what: "Press SHIFT again in the air to jump a second time" },
+  windCape: { label: "Wind Cape", emoji: "🧣", what: "Run 35% faster to travel the islands quicker" },
+  horse: { label: "Horse", emoji: "🐴", what: "Whistle with L to call your horse and hop on. R hops on or off. It runs almost twice as fast" },
+};
+const perks = new Set<PerkId>();
+const perksOff = new Set<PerkId>();
+
+export function hasPerk(id: PerkId): boolean {
+  return perks.has(id);
+}
+
+/** Owned and switched on. */
+export function perkActive(id: PerkId): boolean {
+  return perks.has(id) && !perksOff.has(id);
+}
+
+export function addPerk(id: PerkId): void {
+  perks.add(id);
+}
+
+export function togglePerk(id: PerkId): void {
+  if (perksOff.has(id)) perksOff.delete(id);
+  else perksOff.add(id);
 }
 
 // --- Pickaxe and houses you build --------------------------------------------
@@ -217,6 +251,8 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
     pickaxeGranted,
     upgrades: getUpgradeSnapshot(),
     playerHouses: playerHouses.map((h) => ({ ...h })),
+    perks: [...perks],
+    perksOff: [...perksOff],
   };
 }
 
@@ -247,6 +283,10 @@ export function restoreGameProgress(value: unknown): void {
     bonusMaxHp = Math.max(0, Math.floor(saved.bonusMaxHp));
   }
   pickaxeGranted = saved.pickaxeGranted === true;
+  perks.clear();
+  perksOff.clear();
+  if (Array.isArray(saved.perks)) for (const id of saved.perks) if (id in PERKS) perks.add(id);
+  if (Array.isArray(saved.perksOff)) for (const id of saved.perksOff) if (id in PERKS) perksOff.add(id);
   restoreUpgrades(saved.upgrades);
   playerHouses.length = 0;
   if (Array.isArray(saved.playerHouses)) {

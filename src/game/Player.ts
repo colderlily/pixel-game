@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Input } from "../core/input";
 import type { InventoryItemId } from "../inventory";
-import { animateWalk, buildHat, buildItem, buildPerson, buildShield, type PersonRig } from "../render/models";
+import { animateWalk, buildHat, buildHorse, buildItem, buildPerson, buildShield, type HorseModel, type PersonRig } from "../render/models";
 import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
 
@@ -37,6 +37,13 @@ export class Player {
   private jumpVel = 0;
   /** Spring Shoes make jumps higher. */
   jumpBoost = 1;
+  /** Quest moves: a second jump in the air, and the Jump Slash slam. */
+  canDoubleJump = false;
+  /** The horse you're riding, if you're on it. */
+  private horse?: HorseModel;
+  private airJumpUsed = false;
+  private slamming = false;
+  private slamLanded = false;
   private hatMesh?: THREE.Group;
   facing = { x: 0, z: 1 };
   hp: number;
@@ -222,6 +229,44 @@ export class Player {
     this.swingStart = now;
   }
 
+  get isRiding(): boolean {
+    return !!this.horse;
+  }
+
+  /** Climb onto your horse (true) or hop off (false). */
+  setRiding(on: boolean) {
+    if (on === !!this.horse) return;
+    if (on) {
+      this.horse = buildHorse();
+      this.rig.root.add(this.horse.root);
+    } else if (this.horse) {
+      this.rig.root.remove(this.horse.root);
+      this.horse = undefined;
+      this.rig.body.position.y = 0;
+      this.rig.legL.rotation.set(0, 0, 0);
+      this.rig.legR.rotation.set(0, 0, 0);
+    }
+  }
+
+  /** In the air, high enough to start a Jump Slash. */
+  get canSlam(): boolean {
+    return this.jumpY > 0.2 && !this.slamming && !this.isDead;
+  }
+
+  /** Jump Slash: dive straight down, sword first. */
+  startSlam(now: number) {
+    this.slamming = true;
+    this.jumpVel = -16;
+    this.slashStart = now;
+  }
+
+  /** True once, on the frame a Jump Slash hits the ground. */
+  takeSlamLanding(): boolean {
+    const landed = this.slamLanded;
+    this.slamLanded = false;
+    return landed;
+  }
+
   /** A side-to-side sword slash, from the player's left to their right. */
   slash(now: number) {
     this.slashStart = now;
@@ -263,14 +308,26 @@ export class Player {
     }
 
     // Jump with Shift.
-    if ((input.justPressed("ShiftLeft") || input.justPressed("ShiftRight")) && this.jumpY === 0 && !this.isDead) {
+    const jumpPressed = input.justPressed("ShiftLeft") || input.justPressed("ShiftRight");
+    if (jumpPressed && this.jumpY === 0 && !this.isDead) {
       this.jumpVel = JUMP_SPEED * this.jumpBoost;
       this.jumpY = 0.001;
+      this.airJumpUsed = false;
+    } else if (jumpPressed && this.jumpY > 0 && this.canDoubleJump && !this.airJumpUsed && !this.slamming && !this.isDead) {
+      // Double Jump: one more push up while in the air.
+      this.jumpVel = JUMP_SPEED * this.jumpBoost * 0.9;
+      this.airJumpUsed = true;
     }
     if (this.jumpY > 0) {
       this.jumpVel -= GRAVITY * dt;
       this.jumpY = Math.max(0, this.jumpY + this.jumpVel * dt);
-      if (this.jumpY === 0) this.jumpVel = 0;
+      if (this.jumpY === 0) {
+        this.jumpVel = 0;
+        if (this.slamming) {
+          this.slamming = false;
+          this.slamLanded = true;
+        }
+      }
     }
 
     if (input.click) {
@@ -342,6 +399,21 @@ export class Player {
     this.walkAmount += ((moving ? 1 : 0) - this.walkAmount) * Math.min(1, dt * 10);
     if (moving) this.walkPhase += dt * 11;
     animateWalk(this.rig, this.walkPhase, this.walkAmount);
+    if (this.horse) {
+      // Sitting in the saddle: legs out to the sides, and the horse trots.
+      const trot = Math.sin(this.walkPhase * 0.9);
+      this.rig.body.position.y = 0.78 + Math.abs(trot) * 0.08 * this.walkAmount;
+      this.rig.legL.rotation.set(-0.5, 0, -0.45);
+      this.rig.legR.rotation.set(-0.5, 0, 0.45);
+      const [fl, fr, bl, br] = this.horse.legs;
+      const swing = trot * 0.6 * this.walkAmount;
+      fl.rotation.x = swing;
+      br.rotation.x = swing;
+      fr.rotation.x = -swing;
+      bl.rotation.x = -swing;
+      this.horse.head.rotation.x = Math.sin(this.walkPhase * 1.8) * 0.08 * this.walkAmount;
+      this.horse.root.position.y = Math.abs(trot) * 0.05 * this.walkAmount;
+    }
 
     const swingT = (now - this.swingStart) / SWING_MS;
     const slashT = (now - this.slashStart) / SLASH_MS;

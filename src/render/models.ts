@@ -130,6 +130,53 @@ export function buildPerson(look: Look | "hero"): PersonRig {
 }
 
 /** Swing arms and legs while walking; t is a running phase in radians. */
+export interface HorseModel {
+  root: THREE.Group;
+  /** Front left, front right, back left, back right. */
+  legs: THREE.Group[];
+  head: THREE.Group;
+}
+
+/** A brown horse with a saddle, facing +z like a person does. The rider sits about 0.8 up. */
+export function buildHorse(): HorseModel {
+  const root = new THREE.Group();
+  const coat = 0x8a5a32;
+  const dark = 0x4a2e1a;
+  part(root, 0.62, 0.55, 1.5, coat, 0, 0.72, 0); // body
+  part(root, 0.66, 0.1, 0.62, 0xb0302a, 0, 1.27, -0.05); // saddle blanket
+  part(root, 0.5, 0.12, 0.42, 0x5a3a20, 0, 1.33, -0.05); // saddle
+  const legs = [
+    [0.2, 0.6],
+    [-0.2, 0.6],
+    [0.2, -0.6],
+    [-0.2, -0.6],
+  ].map(([x, z]) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0.78, z);
+    part(g, 0.16, 0.7, 0.16, coat, 0, -0.78, 0);
+    part(g, 0.18, 0.12, 0.2, 0x2a1a10, 0, -0.78, 0.01); // hoof
+    root.add(g);
+    return g;
+  });
+  const head = new THREE.Group();
+  head.position.set(0, 1.15, 0.72);
+  part(head, 0.34, 0.6, 0.34, coat, 0, -0.05, 0.05); // neck
+  part(head, 0.32, 0.3, 0.6, coat, 0, 0.42, 0.28); // head
+  part(head, 0.3, 0.2, 0.2, 0x6a4024, 0, 0.36, 0.58); // nose
+  part(head, 0.08, 0.14, 0.08, coat, 0.1, 0.72, 0.12); // ears
+  part(head, 0.08, 0.14, 0.08, coat, -0.1, 0.72, 0.12);
+  part(head, 0.06, 0.06, 0.04, 0x111111, 0.17, 0.52, 0.38); // eyes
+  part(head, 0.06, 0.06, 0.04, 0x111111, -0.17, 0.52, 0.38);
+  part(head, 0.1, 0.62, 0.22, dark, 0, 0.12, -0.14); // mane
+  root.add(head);
+  const tail = new THREE.Group();
+  tail.position.set(0, 1.0, -0.78);
+  tail.rotation.x = -0.5;
+  part(tail, 0.14, 0.6, 0.14, dark, 0, -0.55, 0);
+  root.add(tail);
+  return { root, legs, head };
+}
+
 export function animateWalk(rig: PersonRig, phase: number, amount: number) {
   const swing = Math.sin(phase) * 0.7 * amount;
   rig.legL.rotation.x = swing;
@@ -209,6 +256,52 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
     case "pickaxe":
       add(0.07, 1.0, 0.07, 0x8a5a32, 0, -0.2, 0);
       add(0.08, 0.1, 0.7, steel(), 0, 0.72, 0);
+      break;
+    // --- Materials ---
+    case "coal":
+      add(0.34, 0.26, 0.3, mat(0x1e1e22, { roughness: 0.9 }), 0, 0, 0).rotation.y = 0.4;
+      add(0.2, 0.18, 0.2, 0x2c2c32, 0.14, 0.12, 0.05).rotation.y = 0.9;
+      break;
+    case "copper":
+      add(0.36, 0.28, 0.32, 0x6f6a62, 0, 0, 0).rotation.y = 0.3;
+      add(0.12, 0.12, 0.12, mat(0xd8803a, { metalness: 0.6, roughness: 0.4 }), 0.12, 0.12, 0.12);
+      add(0.1, 0.1, 0.1, mat(0xe8904a, { metalness: 0.6, roughness: 0.4 }), -0.12, 0.08, 0.14);
+      break;
+    case "iron":
+      add(0.36, 0.28, 0.32, 0x5f5a55, 0, 0, 0).rotation.y = 0.3;
+      add(0.12, 0.12, 0.12, mat(0xc9ccd2, { metalness: 0.8, roughness: 0.3 }), 0.12, 0.12, 0.12);
+      add(0.1, 0.1, 0.1, mat(0xb8bcc4, { metalness: 0.8, roughness: 0.3 }), -0.12, 0.08, 0.14);
+      break;
+    case "crystal": {
+      const c = mat(0x9fd8ff, { emissive: 0x3a6aa8, emissiveIntensity: 0.8 });
+      add(0.14, 0.5, 0.14, c, 0, 0.05, 0).rotation.z = 0.15;
+      add(0.1, 0.34, 0.1, c, 0.14, -0.04, 0).rotation.z = -0.5;
+      add(0.1, 0.3, 0.1, c, -0.13, -0.06, 0.04).rotation.z = 0.6;
+      break;
+    }
+    case "apple":
+      add(0.3, 0.28, 0.3, 0xd42a2a, 0, 0, 0);
+      add(0.04, 0.1, 0.04, 0x5a3a20, 0, 0.18, 0);
+      add(0.12, 0.04, 0.07, 0x4caf50, 0.07, 0.2, 0);
+      break;
+    case "feather":
+      add(0.03, 0.6, 0.03, 0xeeeeee, 0, 0, 0).rotation.z = 0.5;
+      add(0.14, 0.42, 0.03, 0x6aa8e0, -0.04, 0.06, 0).rotation.z = 0.5;
+      break;
+    case "shell":
+      add(0.34, 0.08, 0.3, 0xf2c6b4, 0, 0, 0);
+      add(0.26, 0.08, 0.22, 0xf8dccf, 0, 0.07, 0);
+      add(0.14, 0.06, 0.12, 0xffeee6, 0, 0.13, 0);
+      break;
+    case "bone":
+      add(0.5, 0.09, 0.09, 0xeee8d6, 0, 0, 0).rotation.z = 0.5;
+      add(0.12, 0.14, 0.12, 0xeee8d6, 0.21, 0.13, 0);
+      add(0.12, 0.14, 0.12, 0xeee8d6, -0.21, -0.13, 0);
+      break;
+    case "silk":
+      add(0.3, 0.3, 0.3, 0xf2f2f8, 0, 0, 0);
+      add(0.34, 0.05, 0.34, 0xd8d8e8, 0, 0.06, 0);
+      add(0.34, 0.05, 0.34, 0xd8d8e8, 0, -0.08, 0);
       break;
     default:
       break;

@@ -14,7 +14,23 @@ export const INVENTORY_ITEMS = [
   { id: "gold", label: "Gold" },
   { id: "foolsGold", label: "Fool's Gold" },
   { id: "emerald", label: "Emerald" },
+  // Materials: not on the item bar (they'd never fit!). See them on the ITEMS page.
+  { id: "coal", label: "Coal" },
+  { id: "copper", label: "Copper Ore" },
+  { id: "iron", label: "Iron Ore" },
+  { id: "crystal", label: "Crystal" },
+  { id: "apple", label: "Apple" },
+  { id: "feather", label: "Feather" },
+  { id: "shell", label: "Seashell" },
+  { id: "bone", label: "Bone" },
+  { id: "silk", label: "Spider Silk" },
 ] as const;
+
+/** The item bar shows the first this-many items; the materials after them live on the ITEMS page. */
+export const BAR_ITEM_COUNT = 15;
+
+/** Materials you collect for quests and selling. */
+export const MATERIALS = new Set<InventoryItemId>(["coal", "copper", "iron", "crystal", "apple", "feather", "shell", "bone", "silk"]);
 
 /** Treasure from mining: shown on the item bar with how many you have (dim and empty at 0). */
 export const TREASURE = new Set<InventoryItemId>(["gold", "foolsGold", "emerald"]);
@@ -52,6 +68,15 @@ export function readInventory(value: unknown): Inventory {
     gold: 0,
     foolsGold: 0,
     emerald: 0,
+    coal: 0,
+    copper: 0,
+    iron: 0,
+    crystal: 0,
+    apple: 0,
+    feather: 0,
+    shell: 0,
+    bone: 0,
+    silk: 0,
   };
   if (typeof value !== "object" || value === null) return inventory;
 

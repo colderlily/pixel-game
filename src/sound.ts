@@ -46,6 +46,12 @@ export function playBuild() {
   setTimeout(() => beep(660, 0.25, "square", 0.06), 240);
 }
 
+/** A two-note whistle, like calling a horse. */
+export function playWhistle() {
+  beep(1100, 0.18, "sine", 0.07, 1500);
+  setTimeout(() => beep(1500, 0.28, "sine", 0.07, 1250), 200);
+}
+
 export function playHit() {
   beep(180, 0.1, "sawtooth", 0.08, 80);
 }
