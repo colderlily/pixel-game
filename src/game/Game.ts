@@ -53,7 +53,6 @@ import {
 } from "../hud";
 import {
   addInventoryItem,
-  getItemLabel,
   INVENTORY_ITEMS,
   isHandEquipment,
   readInventory,
@@ -140,15 +139,24 @@ const SHOP_STOCK: Array<{ id: InventoryItemId; price: number }> = [
   { id: "sword", price: 40 },
   { id: "armor", price: 50 },
 ];
+/** Everything you can sell her (tools for about half what they cost). Bonfires stay put. */
 const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
   { id: "fish", price: 4 },
   { id: "wood", price: 2 },
   { id: "rock", price: 1 },
+  { id: "food", price: 2 },
   { id: "foolsGold", price: GEM_PRICES.foolsGold },
   { id: "gold", price: GEM_PRICES.gold },
   { id: "emerald", price: GEM_PRICES.emerald },
+  { id: "fishingRod", price: 7 },
+  { id: "axe", price: 10 },
+  { id: "pickaxe", price: 10 },
+  { id: "shield", price: 15 },
+  { id: "bow", price: 15 },
+  { id: "sword", price: 20 },
+  { id: "armor", price: 25 },
 ];
-const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY"];
+const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG"];
 /** Really rare finds when a boulder breaks (twice as likely down in the cave). */
 const GOLD_CHANCE = 0.04;
 const EMERALD_CHANCE = 0.015;
@@ -313,6 +321,8 @@ export class Game {
   private boulders: Boulder[] = [];
   /** The market shop screen, while it's open. */
   private shop?: { message: string };
+  /** The chest screen, while it's open. */
+  private chestScreen?: { message: string };
   /** Boulders in the mine cave (made fresh each time you go down). */
   private caveBoulders: Boulder[] = [];
   private seaLine?: { x: number; z: number; bobber: THREE.Group; biteAt: number; biteUntil: number };
@@ -988,7 +998,7 @@ export class Game {
     if (input.wheel) this.zoom = clamp(this.zoom + input.wheel * 0.1, 0.45, 2.2);
     if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
-    if (!this.busy && !this.updateShop() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
+    if (!this.busy && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.updateLighting();
@@ -1899,8 +1909,10 @@ export class Game {
     this.inventory = removeInventoryItem(this.inventory, id);
     this.registry.set("coins", changeCoins(this.registry.get("coins"), price));
     playHeal();
+    const spare = this.inventory[id];
     this.shop!.message =
-      id === "foolsGold" ? `Market Keeper: Hmm, that's fool's gold, dear. I'll give you ${price} coins for it.`
+      isHandEquipment(id) && spare === 0 && this.selectedItem !== id ? `Market Keeper: Sold! That was your last ${name}, so you'll have to buy another to use one. (+${price} coins)`
+      : id === "foolsGold" ? `Market Keeper: Hmm, that's fool's gold, dear. I'll give you ${price} coins for it.`
       : id === "emerald" ? `Market Keeper: An emerald! What a beauty. Here are ${price} coins!`
       : `Market Keeper: Thank you! Here are ${price} coins for the ${name}.`;
   }
@@ -1920,10 +1932,58 @@ export class Game {
       if (input.justPressed(SELL_KEYS[i])) this.shopSell(g.id, g.price);
     });
     setHudLineVisible("prompt", false);
-    showShop(this.shopView(), getItemIconUrl, (slot) => {
-      // Buy slots have number keys; sell slots have letter keys.
-      if (/^\d$/.test(slot.key)) this.shopBuy(slot.id, slot.price);
-      else this.shopSell(slot.id, slot.price);
+    showShop(this.shopView(), getItemIconUrl, (slot, selling) => {
+      if (selling) this.shopSell(slot.id, slot.price);
+      else this.shopBuy(slot.id, slot.price);
+    });
+    return true;
+  }
+
+  // --- The chest screen ----------------------------------------------------------
+
+  private openChestScreen(message = "") {
+    this.chestScreen = { message };
+    this.player.clearAttackRequest();
+  }
+
+  private chestView(): ShopView {
+    const storage = this.interior!.storage;
+    const inventory = this.inventory;
+    const items = INVENTORY_ITEMS.filter((item) => item.id !== "bonfire");
+    return {
+      chest: true,
+      coins: getCoins(this.registry.get("coins")),
+      message: this.chestScreen?.message ?? "",
+      buy: items.filter((item) => storage[item.id] > 0).map((item) => ({ key: "", id: item.id, label: item.label, price: -1, have: storage[item.id], disabled: false })),
+      sell: items.filter((item) => inventory[item.id] > 0).map((item) => ({ key: "", id: item.id, label: item.label, price: -1, have: inventory[item.id], disabled: false })),
+    };
+  }
+
+  /** Move one item between your bag and the chest. */
+  private chestMove(id: InventoryItemId, toChest: boolean) {
+    const state = this.interior!;
+    const from = toChest ? this.inventory : state.storage;
+    const count = Math.min(1, from[id]);
+    if (count < 1) return;
+    this.inventory = { ...this.inventory, [id]: this.inventory[id] + (toChest ? -count : count) };
+    state.storage = { ...state.storage, [id]: state.storage[id] + (toChest ? count : -count) };
+    this.saveStorage();
+  }
+
+  /** The chest screen pauses the game like the shop; returns true while it's open. */
+  private updateChestScreen(): boolean {
+    if (!this.chestScreen) return false;
+    const input = this.input;
+    if (input.justPressed("KeyB") || input.justPressed("Escape") || input.justPressed("KeyE")) {
+      this.chestScreen = undefined;
+      hideShop();
+      return true;
+    }
+    setHudLineVisible("prompt", false);
+    setHudLineVisible("storage", false);
+    showShop(this.chestView(), getItemIconUrl, (slot, toChest) => {
+      this.chestMove(slot.id, toChest);
+      if (this.chestScreen) this.chestScreen.message = toChest ? `Stored one ${slot.label}.` : `Took one ${slot.label}.`;
     });
     return true;
   }
@@ -2027,7 +2087,17 @@ export class Game {
       scene.add(this.player.rig.root);
 
       const rng = new Rng(spot.id);
-      const loot: InventoryItemId[] = ["food", rng.pick(["sword", "bow", "axe"] as const), rng.pick(["armor", "shield"] as const)];
+      // A box of all sorts: supplies, a few tools and some gear (never gold or gems).
+      const loot: InventoryItemId[] = [];
+      const stack = (id: InventoryItemId, min: number, max: number) => {
+        for (let i = rng.between(min, max); i > 0; i--) loot.push(id);
+      };
+      stack("food", 1, 3);
+      stack("wood", 2, 5);
+      stack("rock", 2, 6);
+      stack("fish", 0, 3);
+      const gear: InventoryItemId[] = ["sword", "bow", "axe", "pickaxe", "fishingRod", "shield", "armor"];
+      for (let i = rng.between(2, 4); i > 0 && gear.length; i--) loot.push(gear.splice(rng.between(0, gear.length - 1), 1)[0]);
       // A house you built has an empty chest for storing your things, not loot.
       const claimed = spot.id.startsWith("player-house") || isChestClaimed(door.buildingId) || readClaimedChests(this.registry.get("claimedChests")).includes(spot.id);
       this.interior = {
@@ -2106,7 +2176,11 @@ export class Game {
         if (e) this.openChest();
       } else {
         const selected = INVENTORY_ITEMS[this.selectedItemIndex];
-        setHudLine("prompt", this.showingMessage ? this.message : `Selected: ${selected.label} · F store · G take`, PROMPT);
+        setHudLine("prompt", this.showingMessage ? this.message : `E  Look in the chest · F store / G take ${selected.label}`, PROMPT);
+        if (e) {
+          this.openChestScreen();
+          return;
+        }
         const contents = INVENTORY_ITEMS.filter((item) => state.storage[item.id] > 0).map((item) => `${item.label} x${state.storage[item.id]}`);
         setHudLine("storage", `Chest: ${contents.join(", ") || "empty"}`, { x: 400, y: 505, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5, maxWidth: 600, align: "center" });
         if (this.input.justPressed("KeyF")) this.transferItem(true);
@@ -2153,10 +2227,10 @@ export class Game {
       this.registry.set("coins", changeCoins(this.registry.get("coins"), state.lootCoins));
       this.registry.set("claimedChests", [...readClaimedChests(this.registry.get("claimedChests")), state.houseId]);
       this.saveStorage();
-      this.setMessage(`Chest contains ${state.loot.map(getItemLabel).join(", ")} and ${state.lootCoins} coins!`, 3000);
       this.floatText(`+${state.lootCoins} coins`, state.room.chest.x, 1.4, state.room.chest.z, "#ffe08a");
+      this.openChestScreen(`Treasure! You found ${state.lootCoins} coins and a box full of things. Tap the ones you want to take.`);
     } else {
-      this.setMessage("Chest opened.", 1500);
+      this.openChestScreen();
     }
   }
 

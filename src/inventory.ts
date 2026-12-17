@@ -16,8 +16,11 @@ export const INVENTORY_ITEMS = [
   { id: "emerald", label: "Emerald" },
 ] as const;
 
+/** Treasure from mining: kept on the Items page and sold at the market, not held on the item bar. */
+export const BAR_HIDDEN = new Set<InventoryItemId>(["gold", "foolsGold", "emerald"]);
+
 /** What the market pays for the rare finds from mining. */
-export const GEM_PRICES = { gold: 25, foolsGold: 5, emerald: 60 } as const;
+export const GEM_PRICES = { gold: 20, foolsGold: 5, emerald: 25 } as const;
 
 /** Rocks it takes to build your own house. */
 export const HOUSE_ROCKS = 45;

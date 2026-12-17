@@ -1,3 +1,4 @@
+import { BAR_HIDDEN } from "./inventory";
 import { settings, setCameraMode, type CameraMode } from "./settings";
 import { INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
 import { renderItemIcons } from "./render/itemIcons";
@@ -45,9 +46,9 @@ const HOW_TO_USE = [
   "   G (or the Notebook slot on your item bar) opens your notebook. Press G again to put it away.",
   "⛏ PICKAXE: Press H to hold it, then SPACE next to a big grey boulder. 3 hits breaks it for 3 rocks.",
   "   Boulders sit outside the old mine and all over the islands, and grow back after a while.",
-  "   Really rare: a boulder can have GOLD (25 coins) or an EMERALD (60 coins) inside, with better luck in the cave.",
+  "   Really rare: a boulder can have GOLD (20 coins) or an EMERALD (25 coins) inside, with better luck in the cave.",
   "   Watch out for FOOL'S GOLD: it looks like gold but the market only pays 5 coins. Sell them at the market.",
-  "🛒 SHOP: Press E by the Market Keeper to open her shop. Click a slot (or press 1-8) to buy, and Q W E R T Y to sell.",
+  "🛒 SHOP: Press E by the Market Keeper to open her shop. Click a slot (or press 1-8) to buy, and click or press the letter on a SELL slot to sell anything you have.",
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then hold the right mouse button and drag.",
   "🏠 BUILD A HOUSE: With 45 rocks, stand on open ground and press U. The house goes up just north of you.",
@@ -420,7 +421,7 @@ function createInventoryBar() {
     position: "absolute",
     boxSizing: "border-box",
     display: "grid",
-    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.length + 1}, minmax(0, 1fr))`,
+    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.filter((item) => !BAR_HIDDEN.has(item.id)).length + 1}, minmax(0, 1fr))`,
     background: "rgba(18, 15, 26, 0.96)",
     border: "1px solid #d7c994",
     borderRadius: "4px",
@@ -437,7 +438,6 @@ function createInventoryBar() {
     Object.assign(slot.style, {
       minWidth: "0",
       position: "relative",
-      display: "flex",
       flexDirection: "column",
       alignItems: "center",
       justifyContent: "center",
@@ -448,6 +448,8 @@ function createInventoryBar() {
       lineHeight: "1.2",
       overflow: "hidden",
       cursor: "pointer",
+      // Gold and gems aren't held in your hand, so they stay off the bar.
+      display: BAR_HIDDEN.has(item.id) ? "none" : "flex",
     });
     slot.tabIndex = 0;
     slot.setAttribute("role", "button");
