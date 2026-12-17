@@ -37,12 +37,97 @@ export interface ShopView {
   note?: string;
   /** Page tabs across the top (the shop): the box shown is tabs[current]. */
   tabs?: { titles: string[]; current: number; onPick: (index: number) => void };
+  /** A small box on top of the shop (e.g. "how many do you want to sell?"). */
+  popup?: ShopPopup;
+}
+
+export interface ShopPopup {
+  title: string;
+  icon?: string;
+  /** The big number in the middle. */
+  amount: string;
+  lines: string[];
+  buttons: Array<{ label: string; disabled?: boolean; primary?: boolean; onPick: () => void }>;
 }
 
 let panel: HTMLDivElement | undefined;
 let lastKey = "";
 /** The slots currently on screen, so clicks reach the latest actions. */
 let liveSlots: ShopSlot[] = [];
+let livePopup: ShopPopup | undefined;
+
+function popupBox(popup: ShopPopup): HTMLDivElement {
+  const cover = document.createElement("div");
+  Object.assign(cover.style, { position: "fixed", inset: "0", display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.55)" });
+  const box = document.createElement("div");
+  Object.assign(box.style, {
+    width: "min(90vw, 360px)",
+    padding: "18px 20px",
+    background: "#22322b",
+    border: "3px solid #9fe6a0",
+    borderRadius: "8px",
+    boxShadow: "0 0 0 3px #10151a, 0 8px 30px rgba(0,0,0,.7)",
+    textAlign: "center",
+  });
+  const title = document.createElement("div");
+  title.textContent = popup.title;
+  Object.assign(title.style, { fontSize: "17px", fontWeight: "bold", color: "#ffe08a", marginBottom: "8px" });
+  box.appendChild(title);
+  if (popup.icon) {
+    const img = document.createElement("img");
+    img.src = popup.icon;
+    img.alt = "";
+    Object.assign(img.style, { width: "56px", height: "56px", objectFit: "contain" });
+    box.appendChild(img);
+  }
+  const amount = document.createElement("div");
+  amount.textContent = popup.amount;
+  Object.assign(amount.style, {
+    fontSize: "34px",
+    fontWeight: "bold",
+    color: "#fff2b3",
+    margin: "6px auto",
+    padding: "4px 0",
+    width: "140px",
+    border: "2px solid #d7c994",
+    borderRadius: "4px",
+    background: "#141c18",
+  });
+  box.appendChild(amount);
+  for (const line of popup.lines) {
+    const l = document.createElement("div");
+    l.textContent = line;
+    Object.assign(l.style, { color: "#d8ccaa", fontSize: "12px", margin: "4px 0" });
+    box.appendChild(l);
+  }
+  const row = document.createElement("div");
+  Object.assign(row.style, { display: "flex", gap: "6px", justifyContent: "center", flexWrap: "wrap", marginTop: "12px" });
+  popup.buttons.forEach((btn, index) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = btn.label;
+    b.disabled = !!btn.disabled;
+    Object.assign(b.style, {
+      padding: "7px 12px",
+      border: `2px solid ${btn.primary ? "#9fe6a0" : "#d7c994"}`,
+      borderRadius: "4px",
+      background: btn.primary ? "#3d6b45" : "#2c3b34",
+      color: "#fff2b3",
+      fontFamily: "monospace",
+      fontWeight: "bold",
+      cursor: btn.disabled ? "default" : "pointer",
+      opacity: btn.disabled ? "0.5" : "1",
+    });
+    b.addEventListener("click", () => {
+      const live = livePopup?.buttons[index];
+      if (live && !live.disabled) live.onPick();
+    });
+    row.appendChild(b);
+  });
+  box.appendChild(row);
+  cover.appendChild(box);
+  return cover;
+}
 
 function ensurePanel(): HTMLDivElement {
   if (panel) return panel;
@@ -141,6 +226,7 @@ function sectionBox(section: ShopSection): HTMLDivElement {
 export function showShop(view: ShopView) {
   const el = ensurePanel();
   el.style.display = "flex";
+  livePopup = view.popup;
   const key = JSON.stringify(view);
   if (key === lastKey) return;
   lastKey = key;
@@ -221,10 +307,12 @@ export function showShop(view: ShopView) {
   Object.assign(footer.style, { marginTop: "14px", color: "#b8aa87", fontSize: "12px", textAlign: "center" });
   box.appendChild(footer);
   el.appendChild(box);
+  if (view.popup) el.appendChild(popupBox(view.popup));
 }
 
 export function hideShop() {
   if (panel) panel.style.display = "none";
   lastKey = "";
   liveSlots = [];
+  livePopup = undefined;
 }

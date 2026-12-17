@@ -13,7 +13,7 @@ export interface HudState {
 }
 
 // Items opens first; one press of ← from there shows your quests.
-export const INVENTORY_PAGES = ["options", "quests", "equipment", "gear", "help", "birds", "save"] as const;
+export const INVENTORY_PAGES = ["options", "quests", "equipment", "gear", "help", "notes", "birds", "save"] as const;
 export type InventoryModalPage = (typeof INVENTORY_PAGES)[number];
 
 const PAGE_TITLES: Record<InventoryModalPage, string> = {
@@ -22,6 +22,7 @@ const PAGE_TITLES: Record<InventoryModalPage, string> = {
   gear: "GEAR",
   help: "HOW TO USE",
   quests: "QUESTS",
+  notes: "MY NOTES",
   birds: "BIRD JOURNAL",
   save: "SAVE GAME",
 };
@@ -54,7 +55,7 @@ const HOW_TO_USE = [
   "🎩 GEAR: Press P and open the GEAR tab to wear your hats, shoes, armor and trinkets (tap to put on or take off).",
   "🧰 CHESTS: Press E at a chest. Tap one of your items, then an empty chest slot, to put it in (25 slots). Tap a chest item, then your stuff, to take it.",
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
-  "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, click the game, then move the mouse (ESC lets go).",
+  "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
   "🏠 BUILD A HOUSE: With 50 rocks (stone house) or 50 wood (wooden house), stand on open ground and press U. It goes up just north of you.",
   "   Your house has two floors: take the stairs inside up to the loft, then press E at the loft door to step out onto the balcony (E at the balcony door goes back in).",
   "   Some village houses have two floors: climb the stairs on the side to the balcony, and the loft inside.",
@@ -324,7 +325,7 @@ function drawOptionsPage(content: HTMLDivElement) {
   content.appendChild(row);
   note(
     settings.camera === "mouse"
-      ? "Click the game once to grab the mouse, then just move the mouse to turn the camera around you.\nPress ESC to get your mouse pointer back. W always walks the way the camera is looking.\nInside buildings the camera stays fixed."
+      ? "Just move the mouse left or right to turn the camera. No need to hold a button!\nRest the mouse at the left or right edge of the screen to keep turning.\nW always walks the way the camera is looking. Inside buildings the camera stays fixed."
       : "The camera always faces north, like before. W walks north.",
   );
   heading("🦘 JUMP");
@@ -342,7 +343,87 @@ export function setBirdNoteHandler(handler: (id: string, text: string) => void) 
   birdNoteHandler = handler;
 }
 
-/** Bird Journal page: each bird on the left, the player's own note beside it. */
+let notePopup: HTMLDivElement | undefined;
+let closeNotePopupKeys: ((event: KeyboardEvent) => void) | undefined;
+
+function closeNotePopup() {
+  notePopup?.remove();
+  notePopup = undefined;
+  if (closeNotePopupKeys) window.removeEventListener("keydown", closeNotePopupKeys, true);
+  closeNotePopupKeys = undefined;
+}
+
+/** A big box showing what you wrote about a bird, like reading a page of your notebook. */
+function showNotePopup(title: string, text: string) {
+  closeNotePopup();
+  const cover = document.createElement("div");
+  Object.assign(cover.style, {
+    position: "fixed",
+    inset: "0",
+    zIndex: "100001",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "rgba(0,0,0,0.6)",
+  });
+  const page = document.createElement("div");
+  Object.assign(page.style, {
+    position: "relative",
+    width: "min(90vw, 520px)",
+    maxHeight: "80vh",
+    overflow: "auto",
+    boxSizing: "border-box",
+    padding: "18px 22px 16px 30px",
+    background: "repeating-linear-gradient(#f6efd6 0, #f6efd6 27px, #a9c4e0 27px, #a9c4e0 28px)",
+    border: "3px solid #b8a06a",
+    borderLeft: "14px solid #8a5a32",
+    borderRadius: "6px",
+    boxShadow: "0 8px 30px rgba(0,0,0,.6)",
+    color: "#2a3a6a",
+    fontFamily: "'Comic Sans MS', 'Segoe Print', cursive, monospace",
+  });
+  const heading = document.createElement("div");
+  heading.textContent = `📖 ${title}`;
+  Object.assign(heading.style, { fontSize: "20px", fontWeight: "bold", color: "#7a4a22", lineHeight: "28px", marginBottom: "6px" });
+  const body = document.createElement("div");
+  body.textContent = text.trim() || "You haven't written anything about this bird yet.";
+  Object.assign(body.style, { fontSize: "17px", lineHeight: "28px", whiteSpace: "pre-wrap", wordBreak: "break-word", fontStyle: text.trim() ? "normal" : "italic" });
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Close (Esc)";
+  Object.assign(close.style, {
+    display: "block",
+    margin: "16px auto 0",
+    padding: "6px 16px",
+    border: "2px solid #8a5a32",
+    borderRadius: "4px",
+    background: "#8a5a32",
+    color: "#fff6dc",
+    fontFamily: "monospace",
+    fontWeight: "bold",
+    cursor: "pointer",
+  });
+  close.addEventListener("click", closeNotePopup);
+  page.append(heading, body, close);
+  cover.appendChild(page);
+  // Tap outside the page to close it too.
+  cover.addEventListener("click", (event) => {
+    if (event.target === cover) closeNotePopup();
+  });
+  // While it's open, Esc (or B) only closes this box, not the whole journal.
+  closeNotePopupKeys = (event: KeyboardEvent) => {
+    if (event.key === "Escape" || event.code === "KeyB" || event.code === "KeyG" || event.code === "KeyP") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeNotePopup();
+    }
+  };
+  window.addEventListener("keydown", closeNotePopupKeys, true);
+  document.body.appendChild(cover);
+  notePopup = cover;
+}
+
+/** Bird Journal page: each bird and its facts (your notes are on the MY NOTES page). */
 function drawBirdJournal(content: HTMLDivElement, journal: BirdJournal) {
   const key = journal.header + journal.entries.map((e) => `${e.id}:${e.found}`).join(",");
   if (key === drawnJournalKey && content.dataset.page === "birds") return;
@@ -353,8 +434,8 @@ function drawBirdJournal(content: HTMLDivElement, journal: BirdJournal) {
   header.textContent = journal.header;
   header.style.marginBottom = "10px";
   content.appendChild(header);
-  const grid = document.createElement("div");
-  Object.assign(grid.style, { display: "grid", gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)", gap: "8px 14px", alignItems: "start", lineHeight: "1.4" });
+  const list = document.createElement("div");
+  Object.assign(list.style, { display: "grid", gap: "8px", lineHeight: "1.4" });
   for (const entry of journal.entries) {
     const info = document.createElement("div");
     const title = document.createElement("div");
@@ -364,40 +445,84 @@ function drawBirdJournal(content: HTMLDivElement, journal: BirdJournal) {
     detail.textContent = entry.detail;
     Object.assign(detail.style, { fontSize: "0.85em", color: entry.found ? "#fffbe3" : "#9a9a8a", whiteSpace: "pre-line" });
     info.append(title, detail);
-    grid.appendChild(info);
-    if (entry.found) {
-      const note = document.createElement("textarea");
-      note.value = entry.note;
-      note.placeholder = "✏ Write in your notebook...";
-      note.rows = 8;
-      note.maxLength = 500;
-      Object.assign(note.style, {
-        width: "100%",
-        boxSizing: "border-box",
-        resize: "vertical",
-        padding: "4px 6px",
-        background: "repeating-linear-gradient(#f6efd6 0, #f6efd6 21px, #a9c4e0 21px, #a9c4e0 22px)",
-        color: "#2a3a6a",
-        border: "2px solid #b8a06a",
-        borderLeft: "8px solid #8a5a32",
-        borderRadius: "4px",
-        fontFamily: "'Comic Sans MS', 'Segoe Print', cursive, monospace",
-        fontSize: "14px",
-        lineHeight: "22px",
-      });
-      note.addEventListener("input", () => birdNoteHandler?.(entry.id, note.value));
-      note.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") note.blur();
-      });
-      grid.appendChild(note);
-    } else {
-      const empty = document.createElement("div");
-      empty.textContent = "Find this bird to write a note.";
-      Object.assign(empty.style, { fontSize: "0.8em", color: "#6f7a6f", fontStyle: "italic" });
-      grid.appendChild(empty);
-    }
+    list.appendChild(info);
   }
-  content.appendChild(grid);
+  content.appendChild(list);
+}
+
+let drawnNotesKey = "";
+/** The note whose Delete button was tapped once ("tap again to delete"). */
+let deleteAsked = "";
+
+/** MY NOTES page: every note you've written about a bird. Read it big, or delete it. */
+function drawNotesPage(content: HTMLDivElement, journal: BirdJournal) {
+  const notes = journal.entries.filter((e) => e.found && e.note.trim());
+  const key = JSON.stringify([notes.map((e) => [e.id, e.note]), deleteAsked]);
+  if (key === drawnNotesKey && content.dataset.page === "notes") return;
+  drawnNotesKey = key;
+  content.dataset.page = "notes";
+  content.replaceChildren();
+  const header = document.createElement("div");
+  header.textContent = notes.length
+    ? `📝 Your notes (${notes.length}). Tap Read to see one big, or Delete to throw it away. D or → goes back to the Bird Journal.`
+    : "📝 You haven't written any notes yet. When you find a bird, write about it on the notebook page next to its picture. D or → goes back to the Bird Journal.";
+  header.style.marginBottom = "12px";
+  content.appendChild(header);
+  const button = (text: string, color: string) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    Object.assign(b.style, {
+      padding: "4px 10px",
+      border: `2px solid ${color}`,
+      borderRadius: "4px",
+      background: "#2a2a22",
+      color,
+      fontFamily: "monospace",
+      fontWeight: "bold",
+      cursor: "pointer",
+    });
+    return b;
+  };
+  for (const entry of notes) {
+    const card = document.createElement("div");
+    Object.assign(card.style, {
+      margin: "0 0 10px",
+      padding: "8px 10px 8px 14px",
+      background: "repeating-linear-gradient(#f6efd6 0, #f6efd6 21px, #a9c4e0 21px, #a9c4e0 22px)",
+      border: "2px solid #b8a06a",
+      borderLeft: "8px solid #8a5a32",
+      borderRadius: "4px",
+      color: "#2a3a6a",
+    });
+    const title = document.createElement("div");
+    title.textContent = entry.title;
+    Object.assign(title.style, { fontWeight: "bold", color: "#7a4a22", lineHeight: "22px" });
+    const preview = document.createElement("div");
+    const text = entry.note.trim();
+    preview.textContent = text.length > 120 ? `${text.slice(0, 120)}…` : text;
+    Object.assign(preview.style, { fontFamily: "'Comic Sans MS', 'Segoe Print', cursive, monospace", lineHeight: "22px", whiteSpace: "pre-wrap", wordBreak: "break-word" });
+    const row = document.createElement("div");
+    Object.assign(row.style, { display: "flex", gap: "8px", marginTop: "6px" });
+    const read = button("📖 Read", "#ffe08a");
+    read.addEventListener("click", () => showNotePopup(entry.title, entry.note));
+    const asked = deleteAsked === entry.id;
+    const del = button(asked ? "🗑 Tap again to delete" : "🗑 Delete", asked ? "#ff8a7a" : "#e0a090");
+    del.addEventListener("click", () => {
+      if (deleteAsked === entry.id) {
+        deleteAsked = "";
+        birdNoteHandler?.(entry.id, "");
+      } else {
+        deleteAsked = entry.id;
+      }
+      drawnNotesKey = "";
+      entry.note = deleteAsked === "" ? "" : entry.note;
+      drawNotesPage(content, journal);
+    });
+    row.append(read, del);
+    card.append(title, preview, row);
+    content.appendChild(card);
+  }
 }
 
 export interface HudLineOptions {
@@ -854,6 +979,13 @@ export function updateInventoryModal(state: InventoryModalState) {
     modalSaveButton.style.display = "none";
     modalSaveStatus.textContent = "";
     drawBirdJournal(modalContent, state.birdJournal);
+    return;
+  }
+  if (state.page === "notes") {
+    modalContent.style.textAlign = "left";
+    modalSaveButton.style.display = "none";
+    modalSaveStatus.textContent = "";
+    drawNotesPage(modalContent, state.birdJournal);
     return;
   }
   if (state.page === "help" || state.page === "quests") {

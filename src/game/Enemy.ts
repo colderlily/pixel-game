@@ -23,7 +23,7 @@ const ENEMY_STATS: Record<EnemyKind, EnemyStats> = {
   goblin: { maxHp: 2, speed: 2.1, chaseRange: 4 },
   skeleton: { maxHp: 3, speed: 1.9, chaseRange: 4.6 },
   spider: { maxHp: 2, speed: 3.1, chaseRange: 6 },
-  orc: { maxHp: 8, speed: 1.7, chaseRange: 5, damage: 1, reach: 1.05 },
+  orc: { maxHp: 5, speed: 1.7, chaseRange: 5, damage: 1, reach: 1.05 },
   wraith: { maxHp: 4, speed: 3.4, chaseRange: 7.5, damage: 1, reach: 0.85 },
 } as Record<EnemyKind, EnemyStats>;
 for (const stats of Object.values(ENEMY_STATS)) {

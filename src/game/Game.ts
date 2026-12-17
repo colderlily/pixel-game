@@ -110,7 +110,7 @@ import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
 import { addPlayerHouse, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
 import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
-import { hideShop, showShop, type ShopSlot, type ShopView } from "./shopUi";
+import { hideShop, showShop, type ShopPopup, type ShopSlot, type ShopView } from "./shopUi";
 import { hideChest, showChest, type ChestView } from "./chestUi";
 import { isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
 import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
@@ -188,8 +188,12 @@ const AUTOSAVE_MS = 60_000;
 const SPAWN_SAFE_RADIUS = 20;
 /** Walk this close to a bird to spot it. */
 const BIRD_SPOT_RANGE = 2;
-/** The balcony binoculars can see birds this far away. */
-const BINOCULAR_RANGE = 34;
+/** "Unknown birds nearby" counts birds this close to where the binoculars point. */
+const BINOCULAR_NEARBY = 34;
+/** How many of each kind of bird live in the world. */
+const BIRD_COPIES = 3;
+/** Balcony birds perch within this distance of the Birdwatch Balcony. */
+const BALCONY_BIRD_RANGE = 34;
 
 interface BirdSpot {
   info: BirdInfo;
@@ -351,7 +355,12 @@ export class Game {
   private burnedSkeletons = 0;
   private boulders: Boulder[] = [];
   /** The market shop screen, while it's open. */
-  private shop?: { message: string; page: number };
+  private shop?: {
+    message: string;
+    page: number;
+    /** The "how many?" box for selling: the typed amount, and whether the next number key starts over. */
+    selling?: { id: InventoryItemId; price: number; typed: string; fresh: boolean };
+  };
   /** The chest screen, while it's open. */
   private chestScreen?: { message: string; picked?: ChestView["picked"] };
   /** Boulders in the mine cave (made fresh each time you go down). */
@@ -401,6 +410,9 @@ export class Game {
   private camTarget = new THREE.Vector3();
   /** How far the camera has been turned with the mouse (radians, 0 = looking north). */
   private cameraYaw = 0;
+  /** The "!" over people who have a quest for you. */
+  private questMarkers = new Map<Npc, THREE.Sprite>();
+  private questMarkerTextures = new Map<string, THREE.Texture>();
   /** The camera's offset from the player, eased toward the zoom setting. */
   private camOffset = new THREE.Vector3();
 
@@ -615,11 +627,13 @@ export class Game {
     const rng = new Rng(`birds-${Date.now()}-${Math.random()}`);
     const used = new Set<number>();
     const tall = this.world.trees.filter((t) => t.kind !== "bush");
-    const perch = (info: BirdInfo, candidates: typeof tall) => {
+    const perch = (info: BirdInfo, candidates: typeof tall, extra = false) => {
       const free = candidates.filter((t) => !used.has(t.index) && [...used].every((i) => {
         const other = this.world.trees.find((o) => o.index === i);
         return !other || distance(other.x, other.z, t.x, t.z) > 4;
       }));
+      // Extra birds of a kind only go where there's a free tree, so they never pile up.
+      if (extra && !free.length) return;
       const tree = free.length ? rng.pick(free) : candidates[0];
       let x: number;
       let y: number;
@@ -647,8 +661,11 @@ export class Game {
       this.worldGroup.add(model.root);
       this.birds.push({ info, model, x, y, z, phase: rng.float(0, 10) });
     };
-    for (const info of BIRDS) {
+    // Birds are common: every kind shows up a few times (pond and pier birds once, they have one spot).
+    for (let copy = 0; copy < BIRD_COPIES; copy++) for (const info of BIRDS) {
       const habitat = info.habitat ?? "tree";
+      const extra = copy > 0;
+      if (extra && (habitat === "pond" || habitat === "pier")) continue;
       if (habitat !== "tree") {
         const spot = this.waterBirdSpot(info, rng);
         const model = buildBird(info.look);
@@ -659,10 +676,10 @@ export class Game {
       } else if (info.home === "balcony") {
         perch(info, tall.filter((t) => {
           const d = distance(t.x, t.z, BALCONY.x, BALCONY.y);
-          return d > 8 && d < BINOCULAR_RANGE - 2;
-        }));
+          return d > 8 && d < BALCONY_BIRD_RANGE - 2;
+        }), extra);
       } else {
-        perch(info, tall.filter((t) => islandAt(t.x, t.z)?.id === info.home));
+        perch(info, tall.filter((t) => islandAt(t.x, t.z)?.id === info.home), extra);
       }
     }
   }
@@ -819,8 +836,12 @@ export class Game {
   }
 
   private stopBinoculars() {
-    this.binoculars = undefined;
-    setBinocularView(false);
+    // A quick fade hides the jump from wherever you were looking back to you on the balcony.
+    this.transition(() => {
+      this.binoculars = undefined;
+      setBinocularView(false);
+      this.player.clearAttackRequest();
+    }, 200);
   }
 
   /**
@@ -837,24 +858,20 @@ export class Game {
       this.stopBinoculars();
       return true;
     }
-    const inRange = this.birds.filter((b) => distance(b.x, b.z, BALCONY.x, BALCONY.y) < BINOCULAR_RANGE);
+    const inRange = this.birds.filter((b) => distance(b.x, b.z, view.x, view.z) < BINOCULAR_NEARBY);
     let mx = 0;
     let mz = 0;
     if (input.isDown("ArrowLeft", "KeyA")) mx -= 1;
     if (input.isDown("ArrowRight", "KeyD")) mx += 1;
     if (input.isDown("ArrowUp", "KeyW")) mz -= 1;
     if (input.isDown("ArrowDown", "KeyS")) mz += 1;
-    const speed = 9;
+    // Hold SHIFT to sweep across faster.
+    const speed = input.isDown("ShiftLeft", "ShiftRight") ? 30 : 12;
     view.x += mx * speed * dt;
     view.z += mz * speed * dt;
-    // Stay within what the binoculars can reach.
-    const dx = view.x - BALCONY.x;
-    const dz = view.z - BALCONY.y;
-    const d = Math.hypot(dx, dz);
-    if (d > BINOCULAR_RANGE) {
-      view.x = BALCONY.x + (dx / d) * BINOCULAR_RANGE;
-      view.z = BALCONY.y + (dz / d) * BINOCULAR_RANGE;
-    }
+    // Look anywhere over the islands and the sea, just not off the edge of the world.
+    view.x = clamp(view.x, 2, WORLD_COLS - 2);
+    view.z = clamp(view.z, 2, WORLD_ROWS - 2);
     // Any bird you can see in the binoculars (the one nearest the middle) can be looked at.
     const centered = this.birdOnScreen();
     if (centered !== view.target) {
@@ -865,7 +882,7 @@ export class Game {
     const caption = centered
       ? found ? `${centered.info.name} is in view · SPACE look again` : "A bird is in view! Press SPACE to see what it is"
       : `${inRange.filter((b) => !isBirdFound(b.info.id)).length} unknown birds nearby. Look around the tree tops!`;
-    setBinocularView(true, `${caption}\n← ↑ → ↓ look around · B stop birdwatching`);
+    setBinocularView(true, `${caption}\n← ↑ → ↓ look around · SHIFT faster · B stop birdwatching`);
     if (centered && (input.justPressed("KeyE") || input.justPressed("Space"))) this.openBirdCard(centered, found ? "Through the binoculars" : "Spotted through the binoculars!");
     return true;
   }
@@ -882,7 +899,7 @@ export class Game {
   /** Bird Journal page for the inventory screen. */
   private birdJournal(): BirdJournal {
     return {
-      header: `Found ${foundBirdCount()} of ${BIRDS.length}. Walk up to birds in the trees, or use the binoculars on the Birdwatch Balcony by the market. Write your own notes in the boxes beside each bird you find.`,
+      header: `Found ${foundBirdCount()} of ${BIRDS.length}. Walk up to birds in the trees, or use the binoculars on the Birdwatch Balcony by the market. Press A (or ←) to see the notes you've written.`,
       entries: BIRDS.map((b) => {
         const found = isBirdFound(b.id);
         return {
@@ -1033,12 +1050,7 @@ export class Game {
 
     input.mouseLook = settings.camera === "mouse" && this.area === "world";
     if (!this.busy && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
-    else {
-      this.player.clearAttackRequest();
-      // A menu is open: give the mouse pointer back so you can tap things.
-      input.releaseMouse();
-    }
-    if (!input.mouseLook) input.releaseMouse();
+    else this.player.clearAttackRequest();
 
     this.updateLighting();
     this.updateCamera(dt);
@@ -1184,6 +1196,7 @@ export class Game {
     this.updateRocks(dt);
     this.updateWorldAnimation(dt);
     this.updateConversation();
+    this.updateQuestMarkers();
     this.updateDoors();
     if (this.area === "world" && !this.busy) this.updateBalconyDoor();
   }
@@ -1264,6 +1277,26 @@ export class Game {
     }
   }
 
+  /** An axe or pickaxe swing also whacks a monster right in front of you (1 damage). */
+  private toolHitsEnemy(): boolean {
+    if (this.area !== "world") return false;
+    const p = this.player;
+    let hit = false;
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const dx = enemy.pos.x - p.pos.x;
+      const dz = enemy.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= SLASH_RADIUS) continue;
+      if (d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < SLASH_ARC_COS) continue;
+      enemy.takeDamage(1, p.pos.x, p.pos.z, this.now);
+      if (enemy.dead) this.onEnemyKilled(enemy);
+      hit = true;
+    }
+    if (hit) playSwing();
+    return hit;
+  }
+
   /** Released a full sword charge: hit everything around the player. */
   private spinAttack() {
     const p = this.player;
@@ -1284,6 +1317,7 @@ export class Game {
   private chopTree() {
     const p = this.player;
     p.swing(this.now);
+    if (this.toolHitsEnemy()) return;
     const tree = this.world.trees
       .map((t) => {
         const dx = t.x - p.pos.x;
@@ -1377,6 +1411,7 @@ export class Game {
   private mineBoulder() {
     const p = this.player;
     p.swing(this.now);
+    if (this.toolHitsEnemy()) return;
     const boulder = this.activeBoulders
       .filter((b) => !b.respawnAt)
       .map((b) => {
@@ -1973,7 +2008,7 @@ export class Game {
       price: `+${g.price} coins`,
       note: `You have ${inv[g.id]}`,
       disabled: inv[g.id] < 1,
-      onPick: () => this.shopSell(g.id, g.price),
+      onPick: () => this.startSelling(g.id, g.price),
     }));
     const pages = [
       { title: "BUY", slots: goods },
@@ -1994,6 +2029,7 @@ export class Game {
           if (this.shop) this.shop.page = i;
         },
       },
+      popup: this.sellPopup(),
       note: page === 1 ? "The tool in your hand and armor you're wearing aren't counted for selling. Switch to another item first if you want to sell it." : undefined,
       footer: "→ next box · ← back · tap a slot (or press its key) · B or Esc to leave the shop",
     };
@@ -2104,27 +2140,116 @@ export class Game {
     this.player.setHat(wornHat());
   }
 
-  private shopSell(id: InventoryItemId, price: number) {
+  /** Tapped something to sell: open the "how many?" box. */
+  private startSelling(id: InventoryItemId, price: number) {
+    if (!this.shop) return;
+    if (this.inventory[id] < 1) {
+      this.shop.message = `Market Keeper: You don't have any ${this.itemLabel(id)} to sell.`;
+      return;
+    }
+    this.shop.selling = { id, price, typed: "1", fresh: true };
+  }
+
+  private sellAmount(): number {
+    const s = this.shop?.selling;
+    if (!s) return 0;
+    return clamp(Number(s.typed) || 0, 0, this.inventory[s.id]);
+  }
+
+  private setSellAmount(n: number) {
+    const s = this.shop?.selling;
+    if (!s) return;
+    s.typed = String(clamp(Math.floor(n), 0, this.inventory[s.id]));
+    s.fresh = false;
+  }
+
+  private sellPopup(): ShopPopup | undefined {
+    const s = this.shop?.selling;
+    if (!s) return undefined;
+    const have = this.inventory[s.id];
+    const n = this.sellAmount();
+    return {
+      title: `Sell ${this.itemLabel(s.id)}`,
+      icon: getItemIconUrl(s.id),
+      amount: s.typed === "" ? "0" : String(n),
+      lines: [
+        `You have ${have} · ${s.price} coins each`,
+        n > 0 ? `You'll get ${n * s.price} coins` : "Type how many to sell",
+        "Number keys type it · ↑ ↓ one more / less · ENTER sell · ESC cancel",
+      ],
+      buttons: [
+        { label: "−", disabled: n <= 1, onPick: () => this.setSellAmount(n - 1) },
+        { label: "+", disabled: n >= have, onPick: () => this.setSellAmount(n + 1) },
+        { label: `All (${have})`, onPick: () => this.setSellAmount(have) },
+        { label: "Cancel", onPick: () => this.shop && (this.shop.selling = undefined) },
+        { label: `Sell ${n}`, primary: true, disabled: n < 1, onPick: () => this.confirmSell() },
+      ],
+    };
+  }
+
+  private confirmSell() {
+    const s = this.shop?.selling;
+    if (!s) return;
+    const n = this.sellAmount();
+    if (n < 1) return;
+    this.shop!.selling = undefined;
+    this.shopSell(s.id, s.price, n);
+  }
+
+  private shopSell(id: InventoryItemId, price: number, count = 1) {
     const name = this.itemLabel(id);
     if (this.inventory[id] < 1) {
       this.shop!.message = `Market Keeper: You don't have any ${name} to sell.`;
       return;
     }
-    this.inventory = removeInventoryItem(this.inventory, id);
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), price));
+    count = Math.min(count, this.inventory[id]);
+    for (let k = 0; k < count; k++) this.inventory = removeInventoryItem(this.inventory, id);
+    const total = price * count;
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), total));
     playHeal();
     const spare = this.inventory[id];
+    const what = count > 1 ? `${count} ${name}` : `the ${name}`;
     this.shop!.message =
-      isHandEquipment(id) && spare === 0 && this.selectedItem !== id ? `Market Keeper: Sold! That was your last ${name}, so you'll have to buy another to use one. (+${price} coins)`
-      : id === "foolsGold" ? `Market Keeper: Hmm, that's fool's gold, dear. I'll give you ${price} coins for it.`
-      : id === "emerald" ? `Market Keeper: An emerald! What a beauty. Here are ${price} coins!`
-      : `Market Keeper: Thank you! Here are ${price} coins for the ${name}.`;
+      isHandEquipment(id) && spare === 0 && this.selectedItem !== id ? `Market Keeper: Sold! That was your last ${name}, so you'll have to buy another to use one. (+${total} coins)`
+      : id === "foolsGold" ? `Market Keeper: Hmm, that's fool's gold, dear. I'll give you ${total} coins for ${count > 1 ? "them" : "it"}.`
+      : id === "emerald" ? `Market Keeper: ${count > 1 ? "Emeralds" : "An emerald"}! What a beauty. Here are ${total} coins!`
+      : `Market Keeper: Thank you! Here are ${total} coins for ${what}.`;
+  }
+
+  /** The "how many?" box is open: number keys type the amount. */
+  private updateSellPopup() {
+    const s = this.shop!.selling!;
+    const input = this.input;
+    if (input.justPressed("Escape") || input.justPressed("KeyB")) {
+      this.shop!.selling = undefined;
+      return;
+    }
+    for (let d = 0; d <= 9; d++) {
+      if (input.justPressed(`Digit${d}`) || input.justPressed(`Numpad${d}`)) {
+        const typed = (s.fresh ? "" : s.typed) + d;
+        s.typed = String(Math.min(Number(typed), this.inventory[s.id]));
+        s.fresh = false;
+      }
+    }
+    if (input.justPressed("Backspace")) {
+      s.typed = s.fresh ? "" : s.typed.slice(0, -1);
+      s.fresh = false;
+    }
+    if (input.justPressed("ArrowUp") || input.justPressed("ArrowRight")) this.setSellAmount(this.sellAmount() + 1);
+    if (input.justPressed("ArrowDown") || input.justPressed("ArrowLeft")) this.setSellAmount(Math.max(1, this.sellAmount() - 1));
+    if (input.justPressed("Enter") || input.justPressed("NumpadEnter") || input.justPressed("Space")) this.confirmSell();
   }
 
   /** While the shop is open the game waits; returns true so the rest of the frame is skipped. */
   private updateShop(): boolean {
     if (!this.shop) return false;
     const input = this.input;
+    if (this.shop.selling) {
+      this.updateSellPopup();
+      setHudLineVisible("prompt", false);
+      showShop(this.shopView());
+      return true;
+    }
     if (input.justPressed("KeyB") || input.justPressed("Escape")) {
       this.closeShop();
       return true;
@@ -2138,7 +2263,7 @@ export class Game {
       });
     } else if (this.shop.page === 1) {
       SHOP_BUYS.forEach((g, i) => {
-        if (SELL_KEYS[i] && input.justPressed(SELL_KEYS[i])) this.shopSell(g.id, g.price);
+        if (SELL_KEYS[i] && input.justPressed(SELL_KEYS[i])) this.startSelling(g.id, g.price);
       });
     }
     setHudLineVisible("prompt", false);
@@ -2247,6 +2372,71 @@ export class Game {
     setHudLineVisible("storage", false);
     showChest(this.chestView(), { bag: (id) => this.chestTapBag(id), chest: (i) => this.chestTapSlot(i) });
     return true;
+  }
+
+  /** The "!" floating over someone: yellow means "I have a quest for you", green means "you've got what I need". */
+  private questMarkerState(npc: Npc): "" | "new" | "ready" {
+    if (npc.questId) {
+      const q = SIDE_QUESTS[npc.questId];
+      const state = getSideQuest(npc.questId);
+      // Secret quests stay secret: no "!" until the elder has told you about it.
+      if (state.completed || (q.secret && !state.given)) return "";
+      return state.given && this.inventory[q.item] >= q.needed ? "ready" : "new";
+    }
+    if (npc.name === "Elder Moss") {
+      const q = getElderQuest();
+      if (q.completed) return "";
+      return q.given && this.kills >= QUEST_KILL_TARGET ? "ready" : "new";
+    }
+    return "";
+  }
+
+  private questMarkerTexture(color: string): THREE.Texture {
+    const cached = this.questMarkerTextures.get(color);
+    if (cached) return cached;
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    ctx.font = "bold 112px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = "#2a1a08";
+    ctx.strokeText("!", 32, 66);
+    ctx.fillStyle = color;
+    ctx.fillText("!", 32, 66);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.questMarkerTextures.set(color, texture);
+    return texture;
+  }
+
+  private updateQuestMarkers() {
+    for (const npc of this.npcs) {
+      const state = this.questMarkerState(npc);
+      let marker = this.questMarkers.get(npc);
+      if (!state) {
+        if (marker) marker.visible = false;
+        continue;
+      }
+      if (!marker) {
+        marker = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
+        marker.scale.set(0.45, 0.9, 1);
+        marker.userData.occSkip = true;
+        npc.rig.root.add(marker);
+        this.questMarkers.set(npc, marker);
+      }
+      const material = marker.material as THREE.SpriteMaterial;
+      const texture = this.questMarkerTexture(state === "ready" ? "#7dff7a" : "#ffd84a");
+      if (material.map !== texture) {
+        material.map = texture;
+        material.needsUpdate = true;
+      }
+      marker.visible = true;
+      // Bobs gently up and down over their head.
+      marker.position.set(0, 2.55 + Math.sin(this.now / 300) * 0.08, 0);
+    }
   }
 
   private elderLine(): string {
@@ -2573,7 +2763,7 @@ export class Game {
     const elder = getElderQuest();
     const kills = Math.min(this.kills, QUEST_KILL_TARGET);
     if (elder.completed) lines.push("★ MAIN: Clear the pests (Elder Moss) ✓ DONE\n   Orc brutes and wraiths now roam the islands. Charge your sword to beat them!");
-    else if (elder.given) lines.push(`★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   Finish it to unlock tougher monsters.`);
+    else if (elder.given) lines.push(`★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   📍 ${this.whereIs("Elder Moss")}\n   Finish it to unlock tougher monsters.`);
     const givers: Record<SideQuestId, string> = {
       islandFish: "Tidewatch Fisher", lighthouseWood: "Lighthouse Keeper", meadowWood: "Meadow Guide",
       fernBonfire: "Granny Fern", galeRocks: "Keeper Gale", brookFood: "Old Brook",
@@ -2584,15 +2774,52 @@ export class Game {
       if (!state.given) continue;
       const who = givers[id];
       const item = this.itemLabel(q.item).toLowerCase();
-      lines.push(state.completed ? `• ${who}: ${q.needed} ${item} ✓ DONE` : `• ${who}: bring ${q.needed} ${item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.`);
+      lines.push(
+        state.completed
+          ? `• ${who}: ${q.needed} ${item} ✓ DONE`
+          : `• ${who}: bring ${q.needed} ${item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.\n   📍 ${this.whereIs(who)}`,
+      );
     }
-    if (!lines.length) lines.push("You don't have any quests yet.\n\nTalk to people around the islands. Some of them might need your help!");
+    if (!lines.length) lines.push("You don't have any quests yet.");
+    // People with a quest you haven't picked up yet (the ones with a yellow ! over them).
+    const waiting: string[] = [];
+    if (!elder.given) waiting.push(`   • Elder Moss: ${this.whereIs("Elder Moss")}`);
+    for (const id of Object.keys(SIDE_QUESTS) as SideQuestId[]) {
+      const state = getSideQuest(id);
+      if (!state.given && !SIDE_QUESTS[id].secret) waiting.push(`   • ${givers[id]}: ${this.whereIs(givers[id])}`);
+    }
+    if (waiting.length) lines.push(`❗ PEOPLE WITH A QUEST FOR YOU (look for the yellow !)\n${waiting.join("\n")}`);
     return lines;
+  }
+
+  /** Where someone is, in words: which island, which part of it, and which way to go from here. */
+  private whereIs(name: string): string {
+    const npc = this.npcs.find((n) => n.name === name);
+    if (!npc) return "somewhere on the islands";
+    const { x, z } = npc.pos;
+    const island = islandAt(x, z);
+    const compass = (dx: number, dz: number) => {
+      const ns = dz < -0.35 * Math.hypot(dx, dz) ? "north" : dz > 0.35 * Math.hypot(dx, dz) ? "south" : "";
+      const ew = dx > 0.35 * Math.hypot(dx, dz) ? "east" : dx < -0.35 * Math.hypot(dx, dz) ? "west" : "";
+      return ns + ew;
+    };
+    let place = island ? island.name : "out by the water";
+    if (island) {
+      const part = compass(x - island.x, z - island.y);
+      const near = Math.hypot((x - island.x) / island.radiusX, (z - island.y) / island.radiusY) < 0.3;
+      place = near || !part ? `the middle of ${island.name}` : `the ${part} side of ${island.name}`;
+    }
+    if (this.area !== "world") return `On ${place}.`;
+    const p = this.player.pos;
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < 12) return `On ${place}. They're right near you!`;
+    const way = compass(x - p.x, z - p.z) || "nearby";
+    return `On ${place}, about ${Math.round(d)} steps ${way} of you.`;
   }
 
   /** G (or the bar's notebook slot): open the Bird Journal notebook, or put it away. */
   private toggleNotebook() {
-    if (this.inventoryOpen && this.inventoryPage === "birds") {
+    if (this.inventoryOpen && (this.inventoryPage === "birds" || this.inventoryPage === "notes")) {
       this.closeInventory();
       return;
     }
@@ -2624,8 +2851,10 @@ export class Game {
       this.saveStatus = this.player.isDead ? "You can't save while defeated." : this.saveCurrentGame();
       setSaveStatusText(this.saveStatus);
     }
-    // Arrow keys flip pages, except in the notebook (Bird Journal), where they'd jump you out of it.
-    if (this.inventoryPage !== "birds") {
+    // Arrow keys flip pages. In the Bird Journal, A (or ←) opens MY NOTES, and D (or →) on MY NOTES goes back.
+    if (this.inventoryPage === "birds" && (input.justPressed("KeyA") || input.justPressed("ArrowLeft"))) this.inventoryPage = "notes";
+    else if (this.inventoryPage === "notes" && (input.justPressed("KeyD") || input.justPressed("ArrowRight"))) this.inventoryPage = "birds";
+    else {
       if (input.justPressed("ArrowLeft")) this.inventoryPage = INVENTORY_PAGES[Math.max(0, pageIndex - 1)];
       if (input.justPressed("ArrowRight")) this.inventoryPage = INVENTORY_PAGES[Math.min(INVENTORY_PAGES.length - 1, pageIndex + 1)];
     }
@@ -2831,8 +3060,20 @@ export class Game {
       this.camera.lookAt(this.camTarget);
       return;
     }
-    // With the mouse option on, moving the mouse (after a click grabs it) turns the camera.
-    if (settings.camera === "mouse" && this.input.lookDX) this.cameraYaw -= this.input.lookDX * 0.006;
+    // With the mouse option on, just moving the mouse turns the camera (no button needed),
+    // and resting it near the left or right edge keeps turning.
+    let turned = false;
+    if (settings.camera === "mouse" && this.area === "world" && !this.busy) {
+      if (this.input.lookDX) {
+        this.cameraYaw -= this.input.lookDX * 0.006;
+        turned = true;
+      }
+      const mx = this.input.mouseX;
+      if (mx >= 0 && (mx < 0.06 || mx > 0.94)) {
+        this.cameraYaw += (mx < 0.5 ? 1 : -1) * 1.8 * dt;
+        turned = true;
+      }
+    }
     this.player.cameraYaw = this.activeYaw;
     // Locked onto the player sideways, so uneven frame times can't make the view shake.
     // Only height (stairs, balconies) and zoom ease in.
@@ -2842,7 +3083,7 @@ export class Game {
     this.camTarget.y += (0.6 + this.player.elevation - this.camTarget.y) * (1 - Math.exp(-dt * 10));
     // Turning snaps the offset straight to the new angle; zoom still eases in.
     const wanted = this.cameraOffset();
-    if (this.input.lookDX) this.camOffset.copy(wanted);
+    if (turned) this.camOffset.copy(wanted);
     else this.camOffset.lerp(wanted, 1 - Math.exp(-dt * 10));
     this.camera.position.copy(this.camTarget).add(this.camOffset);
     this.camera.lookAt(this.camTarget);
