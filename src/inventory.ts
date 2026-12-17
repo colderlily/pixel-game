@@ -10,12 +10,22 @@ export const INVENTORY_ITEMS = [
   { id: "wood", label: "Wood" },
   { id: "bonfire", label: "Bonfire" },
   { id: "rock", label: "Rock" },
+  { id: "pickaxe", label: "Pickaxe" },
+  { id: "gold", label: "Gold" },
+  { id: "foolsGold", label: "Fool's Gold" },
+  { id: "emerald", label: "Emerald" },
 ] as const;
+
+/** What the market pays for the rare finds from mining. */
+export const GEM_PRICES = { gold: 25, foolsGold: 5, emerald: 60 } as const;
+
+/** Rocks it takes to build your own house. */
+export const HOUSE_ROCKS = 45;
 
 export type InventoryItemId = (typeof INVENTORY_ITEMS)[number]["id"];
 export type Inventory = Record<InventoryItemId, number>;
 
-const HAND_EQUIPMENT = new Set<InventoryItemId>(["sword", "bow", "axe", "shield", "fishingRod"]);
+const HAND_EQUIPMENT = new Set<InventoryItemId>(["sword", "bow", "axe", "shield", "fishingRod", "pickaxe"]);
 
 export function isHandEquipment(itemId: InventoryItemId): boolean {
   return HAND_EQUIPMENT.has(itemId);
@@ -34,6 +44,10 @@ export function readInventory(value: unknown): Inventory {
     wood: 0,
     bonfire: 0,
     rock: 0,
+    pickaxe: 0,
+    gold: 0,
+    foolsGold: 0,
+    emerald: 0,
   };
   if (typeof value !== "object" || value === null) return inventory;
 

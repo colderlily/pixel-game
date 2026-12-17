@@ -1,10 +1,13 @@
 import * as THREE from "three";
+import { tagStaticScenery } from "../render/occlusion";
 import { Rng } from "../core/rng";
 import type { Collision, Solid } from "../game/collision";
 import { buildChicken, buildSheep, TreeField, type TreeKind } from "../render/models";
 import { Batcher, boxMesh, mat, textSign } from "../render/voxel";
 import {
   ALL_BUILDINGS,
+  BALCONY,
+  BALCONY_SIGN,
   BARN,
   BUILDING_DEPTH,
   BUILDING_DOOR_COL,
@@ -38,6 +41,7 @@ import {
   type BuildingSpot,
   type BuildingVariant,
   type TileRect,
+  isTwoStory,
 } from "./layout";
 
 export interface LightSource {
@@ -69,6 +73,12 @@ export interface TreeResource {
   index: number;
   x: number;
   z: number;
+  /** Height of the top of the leaves (where a bird can perch). */
+  top: number;
+  size: number;
+  kind: TreeKind;
+  /** Set when a bird nests here; such trees can't be chopped. */
+  birdId?: string;
   hits: number;
   solid: Solid;
   shakeUntil: number;
@@ -112,6 +122,8 @@ export interface WorldObjects {
   water: THREE.Mesh;
   pondWater: THREE.Mesh;
   windowMaterial: THREE.MeshStandardMaterial;
+  /** Walking into the mine mouth takes you down into the cave. */
+  mineDoor: Door;
   stumps: THREE.Group;
   bonfireGroup: THREE.Group;
 }
@@ -317,7 +329,84 @@ const BUILDING_STYLE: Record<BuildingVariant, { wall: number; roof: number; trim
   red: { wall: 0xb5533f, roof: 0xc0473a, trim: 0x6e3a26 },
   stone: { wall: 0xa9a9a2, roof: 0x4a78c2, trim: 0x6f6d68 },
   tree: { wall: 0x9a6a3c, roof: 0x4f8a3a, trim: 0x5b3a22 },
+  windmill: { wall: 0xe9e1cf, roof: 0x8a4a32, trim: 0x5b3a22 },
+  lighthouse: { wall: 0xf4efe2, roof: 0xc0392b, trim: 0x3a3a3a },
+  mine: { wall: 0x5d5f5e, roof: 0x4a4c4b, trim: 0x6b4226 },
 };
+
+// --- Shade -----------------------------------------------------------------------------
+
+/** Roofs and awnings that block the sun (trees are checked separately, since they can be chopped). */
+const shadeRects: Array<{ x0: number; z0: number; x1: number; z1: number }> = [];
+
+function addShade(x0: number, z0: number, x1: number, z1: number) {
+  shadeRects.push({ x0, z0, x1, z1 });
+}
+
+/** True if something overhead keeps the sun off this spot: leaves, a roof or an awning. */
+export function isShaded(x: number, z: number, trees: TreeResource[]): boolean {
+  for (const r of shadeRects) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return true;
+  for (const t of trees) {
+    if (t.kind === "bush") continue;
+    const half = 0.85 * t.size;
+    if (Math.abs(x - t.x) < half && Math.abs(z - t.z) < half) return true;
+  }
+  return false;
+}
+
+// --- Two-story houses ------------------------------------------------------------------
+
+/** Height of the second floor and the balconies. */
+const UPPER_Y = 3.0;
+
+interface HousePlatform {
+  deck: { x0: number; x1: number; z0: number; z1: number };
+  /** Stairs up the east side: ground at z0, the balcony at z1. */
+  ramp: { x0: number; x1: number; z0: number; z1: number };
+}
+const housePlatforms: HousePlatform[] = [];
+
+/** The front balcony of a two-story house and the stairs up to it (not grouped with the house, so it hides on its own). */
+function buildHouseBalcony(batch: Batcher, collision: Collision, spot: BuildingSpot) {
+  const style = BUILDING_STYLE[spot.variant];
+  const wood = 0x8a5a32;
+  const dark = 0x5e3b22;
+  const front = spot.y + BUILDING_DEPTH - 0.02;
+  const deck = { x0: spot.x + 0.35, x1: spot.x + 10.3, z0: front, z1: front + 1.4 };
+  const ramp = { x0: spot.x + 9.0, x1: spot.x + 10.3, z0: spot.y + 0.8, z1: front };
+  housePlatforms.push({ deck, ramp });
+
+  // Deck, planks and two posts at the front corners
+  const dw = deck.x1 - deck.x0;
+  const dcx = (deck.x0 + deck.x1) / 2;
+  const dcz = (deck.z0 + deck.z1) / 2;
+  batch.box(dw, 0.2, deck.z1 - deck.z0, wood, dcx, UPPER_Y - 0.2, dcz);
+  for (let i = 0; i < Math.floor(dw / 0.9); i++) batch.box(0.84, 0.04, 1.36, i % 2 ? 0xa86f42 : 0x98633b, deck.x0 + 0.45 + i * 0.9, UPPER_Y, dcz, { cast: false });
+  for (const px of [deck.x0 + 0.15, deck.x1 - 0.15]) {
+    batch.box(0.26, UPPER_Y - 0.2, 0.26, dark, px, 0, deck.z1 - 0.15);
+    collision.add(px, deck.z1 - 0.15, 0.3, 0.3);
+  }
+  // Railing along the front and the west end
+  const railTop = UPPER_Y + 0.8;
+  for (let rx = deck.x0 + 0.05; rx <= deck.x1 - 0.05; rx += 0.55) batch.box(0.09, 0.8, 0.09, dark, rx, UPPER_Y, deck.z1 - 0.05);
+  batch.box(dw, 0.1, 0.14, style.trim, dcx, railTop, deck.z1 - 0.05);
+  for (let rz = deck.z0 + 0.3; rz < deck.z1; rz += 0.5) batch.box(0.09, 0.8, 0.09, dark, deck.x0 + 0.05, UPPER_Y, rz);
+  batch.box(0.14, 0.1, 1.4, style.trim, deck.x0 + 0.05, railTop, dcz);
+  for (let rz = deck.z0 + 0.3; rz < deck.z1; rz += 0.5) batch.box(0.09, 0.8, 0.09, dark, deck.x1 - 0.05, UPPER_Y, rz);
+  batch.box(0.14, 0.1, 1.4, style.trim, deck.x1 - 0.05, railTop, dcz);
+
+  // Stairs climbing toward the front along the east wall, with a rail on the outside
+  const steps = 9;
+  const len = ramp.z1 - ramp.z0;
+  const sx = (ramp.x0 + ramp.x1) / 2;
+  for (let i = 0; i < steps; i++) {
+    const hgt = (UPPER_Y * (i + 1)) / steps;
+    batch.box(ramp.x1 - ramp.x0, hgt, len / steps + 0.01, i % 2 ? 0x98633b : 0xa86f42, sx, 0, ramp.z0 + ((i + 0.5) * len) / steps);
+    if (i >= 2) batch.box(0.09, 0.8, 0.09, dark, ramp.x1 - 0.05, hgt, ramp.z0 + ((i + 0.5) * len) / steps);
+  }
+  // Villagers and monsters walk around the stairs, not into them.
+  collision.add(sx, ramp.z0 + len / 2, ramp.x1 - ramp.x0, len).othersOnly = true;
+}
 
 function buildHouse(
   group: THREE.Group,
@@ -337,7 +426,10 @@ function buildHouse(
   const d = z1 - z0;
   const cx = (x0 + x1) / 2;
   const cz = (z0 + z1) / 2;
-  const h = 3.1;
+  const twoStory = isTwoStory(spot);
+  const h = twoStory ? 5.7 : 3.1;
+  // The roof hangs out past the walls (and the balcony and stairs of a two-story house).
+  addShade(x0 - 0.4, z0 - 0.5, x1 + (twoStory ? 1.6 : 0.4), z1 + (twoStory ? 1.5 : 0.5));
 
   batch.box(w, h, d, style.wall, cx, 0, cz);
   for (const [sx, sz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) batch.box(0.35, h, 0.35, style.trim, sx, 0, sz);
@@ -370,8 +462,22 @@ function buildHouse(
   batch.box(w + 0.9, 0.26, 0.4, style.trim, cx, h + 1.65, cz);
   batch.box(0.7, 1.5, 0.7, 0x8c8a86, x1 - 1.6, h + 0.7, cz - 0.6);
 
-  // Door, doorway and lamp
   const doorX = spot.x + BUILDING_DOOR_COL + 0.5;
+  if (twoStory) {
+    // A band between the floors, upstairs windows and the balcony door.
+    batch.box(w + 0.12, 0.2, d + 0.12, style.trim, cx, UPPER_Y - 0.1, cz);
+    for (const wx of [x0 + 1.6, x1 - 1.6]) {
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(wx, UPPER_Y + 1.35, z1 + 0.03), new THREE.Quaternion(), new THREE.Vector3(1.1, 1, 0.08));
+      batch.add(new THREE.BoxGeometry(1, 1, 1), windowMaterial, m, wx, z1, false);
+      batch.box(1.3, 0.14, 0.22, style.trim, wx, UPPER_Y + 0.78, z1 + 0.1);
+      batch.box(0.1, 1, 0.1, style.trim, wx, UPPER_Y + 0.85, z1 + 0.07);
+    }
+    batch.box(1.2, 1.9, 0.08, 0x6b4226, doorX, UPPER_Y, z1 + 0.04);
+    batch.box(1.4, 0.18, 0.18, style.trim, doorX, UPPER_Y + 1.9, z1 + 0.08);
+    batch.box(0.1, 0.1, 0.08, 0xe6c35c, doorX + 0.35, UPPER_Y + 0.9, z1 + 0.1);
+  }
+
+  // Door, doorway and lamp
   batch.box(1.5, 2.0, 0.08, 0x1a1412, doorX, 0, z1 + 0.02, { cast: false });
   batch.box(1.8, 0.2, 0.2, style.trim, doorX, 2.0, z1 + 0.08);
   const door = boxMesh(1.3, 1.9, 0.12, 0x6b4226, doorX, 0, z1 + 0.08);
@@ -410,6 +516,16 @@ function buildHouse(
     returnX: doorX,
     returnZ: bottom + 0.75,
   };
+}
+
+/** A stone cottage the player built: same as the village houses, built while the game runs. */
+export function buildPlayerHouse(group: THREE.Group, collision: Collision, spot: BuildingSpot, buildingId: number, windowMaterial: THREE.MeshStandardMaterial, lights: LightSource[]): Door {
+  const batch = new Batcher();
+  batch.beginGroup(group);
+  const door = buildHouse(group, batch, collision, spot, buildingId, windowMaterial, lights);
+  batch.endGroup();
+  batch.build(group);
+  return door;
 }
 
 // --- Village props -------------------------------------------------------------------
@@ -480,6 +596,7 @@ function buildMarket(group: THREE.Group, batch: Batcher, collision: Collision) {
   sign.rotation.x = -0.25;
   group.add(sign);
   collision.add(x, z, 4.1, 0.9);
+  addShade(x - 2.2, z - 1.0, x + 2.2, z + 0.9);
 }
 
 // --- South district -------------------------------------------------------------------
@@ -555,7 +672,37 @@ function buildScarecrow(batch: Batcher, sx: number, sz: number) {
   batch.box(0.15, 0.2, 0.1, 0xe8c95a, sx + 0.72, 1.05, sz);
 }
 
-function buildWindmill(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[]): THREE.Object3D {
+/**
+ * A walk-in door on the front (+z) of a square tower `size` wide, standing on
+ * a base `baseY` high. Leaves a doorway gap in the tower's collision.
+ */
+function towerDoor(group: THREE.Group, batch: Batcher, collision: Collision, spot: BuildingSpot, buildingId: number, x: number, z: number, size: number, baseY: number): Door {
+  const front = z + size / 2;
+  batch.box(1.1, 1.6, 0.06, 0x1a1412, x, baseY, front - 0.02, { cast: false });
+  batch.box(1.3, 0.16, 0.2, 0x3a3a3a, x, baseY + 1.6, front + 0.04);
+  const door = boxMesh(0.9, 1.5, 0.1, 0x5b3a22, x, baseY, front + 0.03);
+  door.add(boxMesh(0.12 / 0.9, 0.12 / 1.5, 1.2, 0xe6c35c, 0.3, 0.05, 0.4));
+  group.add(door);
+  // Solid tower, minus a one-tile doorway at the front.
+  collision.add(x, z - 0.3, size, size - 0.6);
+  const side = (size - 1.1) / 2;
+  for (const s of [-1, 1]) collision.add(x + s * (0.55 + side / 2), front - 0.3, side, 0.6);
+  const solid = collision.add(x, front - 0.3, 1.1, 0.6);
+  return {
+    spot,
+    buildingId,
+    x,
+    z: front,
+    open: false,
+    mesh: door,
+    solid,
+    zone: { minX: x - 0.5, maxX: x + 0.5, minZ: front - 0.35, maxZ: front + 0.35 },
+    returnX: x,
+    returnZ: front + 0.8,
+  };
+}
+
+function buildWindmill(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[], doors: Door[], buildingId: number): THREE.Object3D {
   const { x, y: z } = WINDMILL;
   batch.box(3.4, 0.4, 3.4, 0x8c8a86, x, 0, z);
   for (let i = 0; i < 6; i++) {
@@ -564,10 +711,9 @@ function buildWindmill(group: THREE.Group, batch: Batcher, collision: Collision,
   }
   batch.box(2.1, 0.6, 2.4, 0x8a4a32, x, 6.4, z);
   batch.box(1.3, 0.55, 1.7, 0x8a4a32, x, 7.0, z);
-  batch.box(0.9, 1.4, 0.1, 0x5b3a22, x, 0.4, z + 1.42);
   batch.box(0.6, 0.6, 0.1, 0xfff0b8, x, 3.2, z + 1.05, { emissive: 0x6b5a20, cast: false });
   lights.push({ x, y: 3.5, z: z + 1.6, color: 0xffc070, intensity: 4, range: 6 });
-  collision.add(x, z, 2.9, 2.9);
+  doors.push(towerDoor(group, batch, collision, { id: "windmill", x, y: z, variant: "windmill" }, buildingId, x, z, 2.9, 0.4));
 
   const hub = new THREE.Group();
   hub.position.set(x, 6.2, z + 1.35);
@@ -591,6 +737,7 @@ function buildBarn(batch: Batcher, collision: Collision, lights: LightSource[]) 
   const cx = x0 + w / 2;
   const cz = z0 + d / 2;
   const z1 = z0 + d;
+  addShade(x0 - 0.3, z0 - 0.7, x0 + w + 0.3, z1 + 0.7);
   batch.box(w, 3.4, d, 0xa8382c, cx, 0, cz);
   for (let px = x0 + 0.6; px < x0 + w; px += 0.6) batch.box(0.05, 3.3, 0.02, 0x93302a, px, 0, z1 + 0.005, { cast: false });
   batch.box(w + 0.1, 0.2, d + 0.1, 0xf0ece0, cx, 3.3, cz);
@@ -638,52 +785,74 @@ function buildPen(group: THREE.Group, batch: Batcher, collision: Collision, rng:
     const z = bounds.y + rng.frac() * bounds.height;
     model.root.position.set(x, 0, z);
     model.root.rotation.y = rng.frac() * Math.PI * 2;
+    model.root.userData.occSkip = true; // animals wander, so they never hide
     group.add(model.root);
     animals.push({ root: model.root, head: model.head, kind, x, z, tx: x, tz: z, waitUntil: rng.frac() * 3000, speed: kind === "sheep" ? 0.9 : 1.4, bounds });
   }
   return animals;
 }
 
-function buildMine(batch: Batcher, collision: Collision, rng: Rng, lights: LightSource[]) {
+function buildMine(group: THREE.Group, batch: Batcher, collision: Collision, rng: Rng, lights: LightSource[], buildingId: number): Door {
   const { x: cx, y: mouthZ } = MINE;
   const greys = [0x6f7473, 0x7b8180, 0x8c8a86, 0x949a99];
+  // The hill rises behind (north of) the mouth, so the entrance faces the camera.
   for (let i = 0; i < 160; i++) {
     const bx = cx + rng.float(-9.5, 9.5);
-    const bz = mouthZ + rng.float(-0.3, 9.5);
+    const back = rng.float(-0.3, 9.5);
+    const bz = mouthZ - back;
     const fromCentre = Math.abs(bx - cx) / 9.5;
-    if (bz < mouthZ + 1.6 && Math.abs(bx - cx) < 1.5) continue;
-    if (bz < mouthZ + fromCentre * 2.5) continue;
-    const peak = 4.2 - fromCentre * 3 + Math.min(2, (bz - mouthZ) * 0.4);
+    if (back < 1.6 && Math.abs(bx - cx) < 1.5) continue;
+    if (back < fromCentre * 2.5) continue;
+    const peak = 4.2 - fromCentre * 3 + Math.min(2, back * 0.4);
     const s = rng.float(1.0, 2.0);
     batch.box(s, rng.float(0.6, peak), s * rng.float(0.8, 1.2), rng.pick(greys), bx, 0, bz);
   }
-  // Timber-framed mouth
-  batch.box(1.7, 1.9, 0.4, 0x0d0a09, cx, 0, mouthZ + 0.1, { cast: false });
-  batch.box(0.28, 2.2, 0.28, 0x6b4226, cx - 1.0, 0, mouthZ - 0.1);
-  batch.box(0.28, 2.2, 0.28, 0x6b4226, cx + 1.0, 0, mouthZ - 0.1);
-  batch.box(2.5, 0.3, 0.32, 0x6b4226, cx, 2.15, mouthZ - 0.1);
+  // Timber-framed mouth with a dark doorway, facing south
+  batch.box(1.7, 1.9, 0.4, 0x0d0a09, cx, 0, mouthZ - 0.1, { cast: false });
+  batch.box(0.28, 2.2, 0.28, 0x6b4226, cx - 1.0, 0, mouthZ + 0.1);
+  batch.box(0.28, 2.2, 0.28, 0x6b4226, cx + 1.0, 0, mouthZ + 0.1);
+  batch.box(2.5, 0.3, 0.32, 0x6b4226, cx, 2.15, mouthZ + 0.1);
   for (const lx of [cx - 1.4, cx + 1.4]) {
-    batch.box(0.2, 0.28, 0.2, 0xffd27a, lx, 1.5, mouthZ - 0.25, { emissive: 0xff9a30, cast: false });
-    lights.push({ x: lx, y: 1.8, z: mouthZ + 0.4, color: 0xffb050, intensity: 6, range: 7, flicker: true });
+    batch.box(0.2, 0.28, 0.2, 0xffd27a, lx, 1.5, mouthZ + 0.25, { emissive: 0xff9a30, cast: false });
+    lights.push({ x: lx, y: 1.8, z: mouthZ + 0.8, color: 0xffb050, intensity: 6, range: 7, flicker: true });
   }
-  // Rails and an ore cart
-  for (let z = mouthZ - 17; z < mouthZ + 0.2; z += 0.4) batch.box(1.0, 0.06, 0.16, 0x6b4226, cx, 0, z, { cast: false });
-  for (const rx of [cx - 0.38, cx + 0.38]) batch.box(0.06, 0.07, 17, 0x9aa3a6, rx, 0.06, mouthZ - 8.5, { cast: false });
-  const cartZ = mouthZ - 8;
-  batch.box(1.1, 0.6, 1.4, 0x5e5a56, cx, 0.2, cartZ);
-  batch.box(0.9, 0.08, 1.2, 0x2c2a28, cx, 0.8, cartZ);
-  for (let i = 0; i < 6; i++) batch.box(0.28, 0.28, 0.28, rng.pick([0x6b6f74, 0x3fb7d6, 0xe2c25a]), cx - 0.3 + (i % 3) * 0.3, 0.82 + (i > 2 ? 0.14 : 0), cartZ - 0.3 + (i % 2) * 0.5);
-  for (const [wx, wz] of [[-0.6, -0.45], [0.6, -0.45], [-0.6, 0.45], [0.6, 0.45]]) batch.box(0.1, 0.3, 0.3, 0x202020, cx + wx, 0.05, cartZ + wz);
-  collision.add(cx, cartZ, 1.2, 1.4);
+  const sign = textSign("MINE", 1.6, 0.45, "#51341f", "#fff2b3");
+  sign.position.set(cx, 2.65, mouthZ + 0.3);
+  sign.rotation.x = -0.2;
+  group.add(sign);
+  // Rails coming out of the mouth, and an ore cart parked beside them (off the road)
+  for (let z = mouthZ - 0.2; z < mouthZ + 3.6; z += 0.4) batch.box(1.0, 0.06, 0.16, 0x6b4226, cx, 0, z, { cast: false });
+  for (const rx of [cx - 0.38, cx + 0.38]) batch.box(0.06, 0.07, 3.8, 0x9aa3a6, rx, 0.06, mouthZ + 1.7, { cast: false });
+  const cartX = cx - 2.7;
+  const cartZ = mouthZ + 0.9;
+  batch.box(1.1, 0.6, 1.4, 0x5e5a56, cartX, 0.2, cartZ);
+  batch.box(0.9, 0.08, 1.2, 0x2c2a28, cartX, 0.8, cartZ);
+  for (let i = 0; i < 6; i++) batch.box(0.28, 0.28, 0.28, rng.pick([0x6b6f74, 0x3fb7d6, 0xe2c25a]), cartX - 0.3 + (i % 3) * 0.3, 0.82 + (i > 2 ? 0.14 : 0), cartZ - 0.3 + (i % 2) * 0.5);
+  for (const [wx, wz] of [[-0.6, -0.45], [0.6, -0.45], [-0.6, 0.45], [0.6, 0.45]]) batch.box(0.1, 0.3, 0.3, 0x202020, cartX + wx, 0.05, cartZ + wz);
+  collision.add(cartX, cartZ, 1.2, 1.4);
   // Crates with a pickaxe
-  for (const [ox, oz, oy] of [[2.2, -0.8, 0], [3.0, -0.8, 0], [2.6, -0.8, 0.7]]) batch.box(0.7, 0.7, 0.7, 0xa8794c, cx + ox, oy, mouthZ + oz);
-  batch.box(0.07, 1.0, 0.07, 0x8a5a32, cx + 1.9, 0, mouthZ - 0.3, { rotZ: 0.3 });
-  batch.box(0.08, 0.1, 0.7, 0xb9c3c9, cx + 1.75, 0.95, mouthZ - 0.3, { rotZ: 0.3 });
-  collision.add(cx + 2.6, mouthZ - 0.8, 1.6, 0.8);
+  for (const [ox, oz, oy] of [[2.2, 0.8, 0], [3.0, 0.8, 0], [2.6, 0.8, 0.7]]) batch.box(0.7, 0.7, 0.7, 0xa8794c, cx + ox, oy, mouthZ + oz);
+  batch.box(0.07, 1.0, 0.07, 0x8a5a32, cx + 1.9, 0, mouthZ + 0.3, { rotZ: 0.3 });
+  batch.box(0.08, 0.1, 0.7, 0xb9c3c9, cx + 1.75, 0.95, mouthZ + 0.3, { rotZ: 0.3 });
+  collision.add(cx + 2.6, mouthZ + 0.8, 1.6, 0.8);
   // The hill itself
-  collision.add(cx - 5.5, mouthZ + 4.8, 8, 9.6);
-  collision.add(cx + 5.5, mouthZ + 4.8, 8, 9.6);
-  collision.add(cx, mouthZ + 5.6, 3.2, 9);
+  collision.add(cx - 5.5, mouthZ - 4.8, 8, 9.6);
+  collision.add(cx + 5.5, mouthZ - 4.8, 8, 9.6);
+  collision.add(cx, mouthZ - 5.6, 3.2, 9);
+
+  // Not a real door: walking into the dark mouth takes you inside.
+  return {
+    spot: { id: "mine", x: Math.floor(cx), y: Math.floor(mouthZ), variant: "mine" },
+    buildingId,
+    x: cx,
+    z: mouthZ,
+    open: true,
+    mesh: new THREE.Object3D(),
+    solid: { minX: 0, minZ: 0, maxX: 0, maxZ: 0, enabled: false },
+    zone: { minX: cx - 0.8, maxX: cx + 0.8, minZ: mouthZ - 1.3, maxZ: mouthZ + 0.3 },
+    returnX: cx,
+    returnZ: mouthZ + 1.6,
+  };
 }
 
 function buildSignpost(group: THREE.Group, batch: Batcher) {
@@ -695,17 +864,99 @@ function buildSignpost(group: THREE.Group, batch: Batcher) {
   batch.box(1.9, 0.5, 0.06, 0x8a5a32, x + 0.2, 1.06, z + 0.02);
 }
 
+/** A raised wooden lookout with mounted binoculars, for spotting birds in the trees. */
+const BALCONY_DECK_Y = 1.4;
+
+function buildBalcony(group: THREE.Group, batch: Batcher, collision: Collision) {
+  const { x, y: z } = BALCONY;
+  const deckY = BALCONY_DECK_Y;
+  addShade(x - 2.3, z - 1.6, x + 2.3, z + 1.6);
+  const wood = 0x8a5a32;
+  const dark = 0x5e3b22;
+  // Posts and deck
+  for (const [dx, dz] of [[-2.1, -1.4], [2.1, -1.4], [-2.1, 1.4], [2.1, 1.4]]) batch.box(0.28, deckY, 0.28, dark, x + dx, 0, z + dz);
+  batch.box(4.6, 0.2, 3.2, wood, x, deckY - 0.2, z);
+  for (let i = 0; i < 5; i++) batch.box(0.86, 0.04, 3.1, i % 2 ? 0xa86f42 : 0x98633b, x - 1.84 + i * 0.92, deckY, z, { cast: false });
+  // Railing on three sides, with a gap at the top of the stairs (north side)
+  for (let i = 0; i <= 8; i++) {
+    const rx = x - 2.15 + i * 0.5375;
+    batch.box(0.1, 0.8, 0.1, dark, rx, deckY, z + 1.5);
+    if (Math.abs(rx - x) > 0.7) batch.box(0.1, 0.8, 0.1, dark, rx, deckY, z - 1.5);
+  }
+  for (let i = 0; i <= 5; i++) for (const s of [-1, 1]) batch.box(0.1, 0.8, 0.1, dark, x + s * 2.2, deckY, z - 1.5 + i * 0.6);
+  batch.box(4.5, 0.1, 0.14, wood, x, deckY + 0.8, z + 1.5);
+  for (const s of [-1, 1]) {
+    batch.box(1.5, 0.1, 0.14, wood, x + s * 1.45, deckY + 0.8, z - 1.5);
+    batch.box(0.14, 0.1, 3.1, wood, x + s * 2.2, deckY + 0.8, z);
+  }
+  // Stairs down to the north
+  for (let i = 0; i < 4; i++) {
+    const h = deckY - i * 0.35;
+    batch.box(1.3, h, 0.4, i % 2 ? 0x98633b : 0xa86f42, x, 0, z - 1.8 - i * 0.4);
+  }
+  // Binoculars on a post at the front rail, looking out over the trees
+  batch.box(0.12, 0.9, 0.12, 0x3a3a3e, x, deckY, z + 1.1);
+  batch.box(0.4, 0.08, 0.2, 0x3a3a3e, x, deckY + 0.9, z + 1.1);
+  for (const s of [-1, 1]) {
+    batch.box(0.16, 0.16, 0.44, 0x24242a, x + s * 0.12, deckY + 0.95, z + 1.15, { rotX: -0.2 });
+    batch.box(0.12, 0.12, 0.03, 0x8fd3f0, x + s * 0.12, deckY + 0.97, z + 1.38, { emissive: 0x2a6a8a, emissiveIntensity: 0.6, cast: false });
+  }
+  // Sign on the front rail
+  const sign = textSign("BIRDWATCH", 2.2, 0.45, "#6b4226", "#fff2b3");
+  sign.position.set(x, deckY + 0.45, z + 1.6);
+  group.add(sign);
+  // You can walk up the stairs and stand on the deck: only the rails (and the
+  // sides of the stairs) block you, so the deck can't be walked under or off.
+  collision.add(x, z + 1.6, 4.7, 0.2);
+  for (const s of [-1, 1]) {
+    collision.add(x + s * 2.3, z, 0.2, 3.4);
+    collision.add(x + s * 1.5, z - 1.6, 1.6, 0.2);
+    collision.add(x + s * 0.78, z - 2.5, 0.16, 1.9);
+  }
+  collision.add(x, z + 1.1, 0.3, 0.3); // binocular post
+  // A sign by the stairs that explains the binoculars (press E to read it).
+  const sx = BALCONY_SIGN.x;
+  const sz = BALCONY_SIGN.y;
+  batch.box(0.14, 1.3, 0.14, dark, sx, 0, sz);
+  batch.box(1.3, 0.75, 0.08, 0xb17a45, sx, 0.75, sz + 0.06);
+  const howTo = textSign("BINOCULARS: E", 1.2, 0.3, "#b17a45", "#3a2414");
+  howTo.position.set(sx, 1.2, sz + 0.11);
+  group.add(howTo);
+  collision.add(sx, sz, 0.3, 0.3);
+  // Villagers and monsters walk on the ground, so keep them off the deck and
+  // stairs (otherwise they'd look like they were walking underneath it).
+  collision.add(x, z, 4.7, 3.4).othersOnly = true;
+  collision.add(x, z - 2.5, 1.6, 2).othersOnly = true;
+}
+
+/** How high the ground is at a point: the balcony deck and its stairs are raised. */
+/**
+ * How high the ground is here: the Birdwatch Balcony, house stairs and house balconies.
+ * `current` is the player's height now: a house balcony only holds you up if you are already
+ * up there, so you can still walk underneath it to the front door.
+ */
+export function groundHeightAt(px: number, pz: number, current = 0): number {
+  const { x, y: z } = BALCONY;
+  const dx = Math.abs(px - x);
+  if (dx < 2.3 && Math.abs(pz - z) < 1.6) return BALCONY_DECK_Y;
+  if (dx < 0.7 && pz <= z - 1.6 && pz > z - 3.4) return BALCONY_DECK_Y * (1 - (z - 1.6 - pz) / 1.8);
+  for (const { deck, ramp } of housePlatforms) {
+    if (px > ramp.x0 && px < ramp.x1 && pz > ramp.z0 && pz <= ramp.z1) return (UPPER_Y * (pz - ramp.z0)) / (ramp.z1 - ramp.z0);
+    if (current > UPPER_Y / 2 && px > deck.x0 && px < deck.x1 && pz > deck.z0 && pz < deck.z1) return UPPER_Y;
+  }
+  return 0;
+}
+
 // --- Island landmarks ------------------------------------------------------------------
 
 /** A red-and-white lighthouse; returns the lamp beam so it can turn at night. */
-function buildLighthouse(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[], x: number, z: number): THREE.Object3D {
+function buildLighthouse(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[], x: number, z: number, doors: Door[], buildingId: number, id: string): THREE.Object3D {
+  doors.push(towerDoor(group, batch, collision, { id, x, y: z, variant: "lighthouse" }, buildingId, x, z, 2.8, 0.5));
   batch.box(4.2, 0.5, 4.2, 0x8c8a86, x, 0, z);
   for (let i = 0; i < 8; i++) {
     const w = 2.8 - i * 0.12;
     batch.box(w, 1, w, i % 2 ? 0xf4efe2 : 0xc0392b, x, 0.5 + i, z);
   }
-  batch.box(0.9, 1.5, 0.08, 0x5b3a22, x, 0.5, z + 1.42);
-  batch.box(1.1, 0.14, 0.2, 0x3a3a3a, x, 2.0, z + 1.45);
   for (const wy of [3.3, 5.6]) {
     const half = (2.8 - (wy - 0.5) * 0.12) / 2;
     batch.box(0.45, 0.6, 0.06, 0xfff0b8, x, wy, z + half + 0.03, { emissive: 0x6b5a20, cast: false });
@@ -733,7 +984,6 @@ function buildLighthouse(group: THREE.Group, batch: Batcher, collision: Collisio
   batch.box(0.25, 0.25, 0.25, 0xd6a832, x, 11.25, z);
   lights.push({ x, y: 9.4, z, color: 0xfff0b0, intensity: 14, range: 18 });
   lights.push({ x, y: 1.6, z: z + 2.2, color: 0xffb060, intensity: 4, range: 6 });
-  collision.add(x, z, 3.4, 3.4);
 
   // Two cones of light pointing opposite ways from the lamp.
   const beam = new THREE.Group();
@@ -746,6 +996,7 @@ function buildLighthouse(group: THREE.Group, batch: Batcher, collision: Collisio
     beam.add(cone);
   }
   beam.visible = false;
+  beam.userData.occSkip = true; // the long light beams shouldn't make the whole lighthouse hide from far away
   group.add(beam);
   return beam;
 }
@@ -778,6 +1029,8 @@ function buildTreehouse(
 ): Door {
   const { x, y: z } = TREEHOUSE;
   const deck = 4.6;
+  // Under the deck and the big canopy around it.
+  addShade(x - 3.4, z - 3.1, x + 3.4, z + 3.1);
   const bark = 0x6b4226;
 
   // Trunk, roots and the branches that hold the deck
@@ -888,7 +1141,8 @@ function buildTrees(group: THREE.Group, collision: Collision, exclusions: TileRe
   for (let y = 0; y < WORLD_ROWS; y++) for (let x = 0; x < WORLD_COLS; x++) if (isIslandTile(x, y)) landTiles++;
   const forest = ISLANDS.find((island) => island.id === "forest")!;
   const forestAttempts = 420;
-  const attempts = Math.floor(landTiles * 0.026) + forestAttempts;
+  // Lots of trees, so birds have plenty of places to hide.
+  const attempts = Math.floor(landTiles * 0.08) + forestAttempts;
   const field = new TreeField(attempts);
   const trees: TreeResource[] = [];
   const taken = new Set<number>();
@@ -904,7 +1158,8 @@ function buildTrees(group: THREE.Group, collision: Collision, exclusions: TileRe
     const x = tileX + 0.5;
     const z = tileY + 0.5;
     const index = field.add(kind, x, z, size);
-    trees.push({ index, x, z, hits: 0, solid: collision.add(x, z, 0.75, 0.75), shakeUntil: 0 });
+    const top = kind === "bush" ? 0.7 : 3.0 * size;
+    trees.push({ index, x, z, top, size, kind, hits: 0, solid: collision.add(x, z, 0.75, 0.75), shakeUntil: 0 });
   }
   field.finish();
   group.add(field.group);
@@ -942,6 +1197,7 @@ function buildDecor(batch: Batcher, exclusions: TileRect[]) {
 // --- Everything -------------------------------------------------------------------------
 
 export function buildWorld(group: THREE.Group, collision: Collision): WorldObjects {
+  shadeRects.length = 0;
   const batch = new Batcher();
   const lights: LightSource[] = [];
   const objects: Partial<WorldObjects> = {};
@@ -951,19 +1207,34 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
   buildWater(group, objects);
 
   const windowMaterial = new THREE.MeshStandardMaterial({ color: 0xfff0b8, emissive: 0x6b5a20, flatShading: true });
-  const doors = ALL_BUILDINGS.map((spot, id) => buildHouse(group, batch, collision, spot, id, windowMaterial, lights));
+  // Each big structure is one see-through object: all of it hides when it blocks the view of the player.
+  const asOne = <T>(build: () => T): T => {
+    batch.beginGroup(group);
+    const result = build();
+    batch.endGroup();
+    return result;
+  };
+  const doors = ALL_BUILDINGS.map((spot, id) => asOne(() => buildHouse(group, batch, collision, spot, id, windowMaterial, lights)));
+  housePlatforms.length = 0;
+  for (const spot of ALL_BUILDINGS) if (isTwoStory(spot)) buildHouseBalcony(batch, collision, spot);
   buildPondRim(batch, collision, new Rng("pond"));
-  buildCraftingTable(batch, collision);
-  buildMarket(group, batch, collision);
-  buildSignpost(group, batch);
+  asOne(() => buildCraftingTable(batch, collision));
+  asOne(() => buildMarket(group, batch, collision));
+  asOne(() => buildSignpost(group, batch));
+  buildBalcony(group, batch, collision); // walkable, so its parts hide one by one, not all at once
   buildFields(batch, collision, new Rng("fields"));
-  const windmillSails = buildWindmill(group, batch, collision, lights);
-  buildBarn(batch, collision, lights);
+  // Doors for the tree house come first (its id is right after the houses), then the windmill and lighthouses.
+  const towerDoors: Door[] = [];
+  const windmillSails = asOne(() => buildWindmill(group, batch, collision, lights, towerDoors, ALL_BUILDINGS.length + 1));
+  asOne(() => buildBarn(batch, collision, lights));
   const animals = buildPen(group, batch, collision, new Rng("pen"));
-  buildMine(batch, collision, new Rng("mine"), lights);
-  const beams = LIGHTHOUSES.map((spot) => buildLighthouse(group, batch, collision, lights, spot.x, spot.y));
+  const mineDoor = asOne(() => buildMine(group, batch, collision, new Rng("mine"), lights, ALL_BUILDINGS.length + 4));
+  const beams = LIGHTHOUSES.map((spot, i) =>
+    asOne(() => buildLighthouse(group, batch, collision, lights, spot.x, spot.y, towerDoors, ALL_BUILDINGS.length + 2 + i, i === 0 ? "north-lighthouse" : "south-lighthouse")),
+  );
   buildDock(batch, collision);
-  doors.push(buildTreehouse(group, batch, collision, windowMaterial, lights, doors.length));
+  doors.push(asOne(() => buildTreehouse(group, batch, collision, windowMaterial, lights, doors.length)));
+  doors.push(...towerDoors);
   const { field, trees } = buildTrees(group, collision, exclusions);
   buildDecor(batch, exclusions);
   buildEdges(batch);
@@ -975,11 +1246,13 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
     const z = spot.y + 0.5;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 1.5)) continue;
     const mesh = buildRock(x, z);
+    mesh.userData.occSkip = true; // rocks get picked up and thrown, so they never hide
     group.add(mesh);
     rocks.push({ mesh, solid: collision.add(x, z, 0.6, 0.5), x, z, thrown: false, vx: 0, vz: 0, flyUntil: 0 });
   }
 
   batch.build(group);
+  tagStaticScenery(group);
 
   const stumps = new THREE.Group();
   group.add(stumps);
@@ -999,6 +1272,7 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
     water: objects.water!,
     pondWater: objects.pondWater!,
     windowMaterial,
+    mineDoor,
     stumps,
     bonfireGroup,
   };

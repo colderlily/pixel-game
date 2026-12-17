@@ -35,6 +35,17 @@ export function playSwing() {
   beep(500, 0.08, "square", 0.05, 250);
 }
 
+export function playPickaxe() {
+  beep(900, 0.06, "square", 0.06, 600);
+  beep(140, 0.12, "triangle", 0.08, 90);
+}
+
+export function playBuild() {
+  beep(330, 0.12, "square", 0.06);
+  setTimeout(() => beep(440, 0.12, "square", 0.06), 120);
+  setTimeout(() => beep(660, 0.25, "square", 0.06), 240);
+}
+
 export function playHit() {
   beep(180, 0.1, "sawtooth", 0.08, 80);
 }
@@ -68,4 +79,14 @@ export function playQuestComplete() {
 
 export function playDeath() {
   beep(200, 0.5, "sawtooth", 0.1, 50);
+}
+
+export function playChargeReady() {
+  beep(880, 0.08, "sine", 0.07);
+  setTimeout(() => beep(1320, 0.14, "sine", 0.07), 70);
+}
+
+export function playSpin() {
+  beep(260, 0.3, "sawtooth", 0.07, 900);
+  setTimeout(() => beep(700, 0.18, "square", 0.04, 300), 120);
 }

@@ -15,6 +15,8 @@ export interface SavedPlayerState {
 
 interface SaveData {
   version: 1;
+  /** When this save was written (ms since 1970), so an older tab never overwrites a newer save. */
+  savedAt?: number;
   /** Missing in saves made before the seven-island map. */
   mapVersion?: number;
   player: SavedPlayerState;
@@ -50,6 +52,7 @@ export function saveGame(
   try {
     const data: SaveData = {
       version: 1,
+      savedAt: Date.now(),
       mapVersion: MAP_VERSION,
       player,
       inventory: readInventory(registry.get("inventory")),
@@ -70,6 +73,18 @@ export function saveGame(
   } catch (error) {
     console.error("Could not save game progress.", error);
     return "Save failed. Check your browser storage settings.";
+  }
+}
+
+/** When the save in this browser was last written, or 0 if there is none. */
+export function savedAt(): number {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) return 0;
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) && typeof parsed.savedAt === "number" ? parsed.savedAt : 0;
+  } catch {
+    return 0;
   }
 }
 

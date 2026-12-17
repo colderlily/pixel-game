@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { setOcclusionBox, tagObjectBox } from "./occlusion";
 
 // Shared materials and a batcher that merges static blocks into a few big
 // meshes (grouped by material and by map chunk, so off-screen chunks are
@@ -61,6 +62,14 @@ interface BatchEntry {
   material: THREE.Material;
   cast: boolean;
   geometries: THREE.BufferGeometry[];
+  /** World bounds of the object each geometry belongs to (for see-through occluders). */
+  boxes: THREE.Box3[];
+}
+
+interface OpenGroup {
+  boxes: THREE.Box3[];
+  parent: THREE.Object3D;
+  childCount: number;
 }
 
 export interface BoxOptions extends MatOptions {
@@ -75,6 +84,7 @@ const tmpObject = new THREE.Object3D();
 export class Batcher {
   private entries = new Map<string, BatchEntry>();
   private chunkSize: number;
+  private openGroup?: OpenGroup;
 
   constructor(chunkSize = 24) {
     this.chunkSize = chunkSize;
@@ -100,7 +110,7 @@ export class Batcher {
     const key = this.key(material, cast, x, z);
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = { material, cast, geometries: [] };
+      entry = { material, cast, geometries: [], boxes: [] };
       this.entries.set(key, entry);
     }
     const g = geometry.clone();
@@ -114,11 +124,40 @@ export class Batcher {
     for (const name of Object.keys(g.attributes)) {
       if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     }
+    g.computeBoundingBox();
+    const box = g.boundingBox!.clone();
     entry.geometries.push(g);
+    entry.boxes.push(box);
+    this.openGroup?.boxes.push(box);
+  }
+
+  /**
+   * Treat everything added from here to endGroup() as one object: batched
+   * parts, plus any meshes added to `parent` meanwhile. When it stands
+   * between the camera and the player, the whole object turns see-through.
+   */
+  beginGroup(parent: THREE.Object3D) {
+    this.openGroup = { boxes: [], parent, childCount: parent.children.length };
+  }
+
+  endGroup() {
+    const group = this.openGroup;
+    this.openGroup = undefined;
+    if (!group) return;
+    const union = new THREE.Box3();
+    for (const box of group.boxes) union.union(box);
+    const extras = group.parent.children.slice(group.childCount).filter((child) => !child.userData.occSkip);
+    for (const child of extras) {
+      child.updateMatrixWorld(true);
+      union.expandByObject(child);
+    }
+    for (const box of group.boxes) box.copy(union);
+    for (const child of extras) tagObjectBox(child, union);
   }
 
   build(parent: THREE.Object3D) {
     for (const entry of this.entries.values()) {
+      entry.geometries.forEach((g, i) => setOcclusionBox(g, entry.boxes[i]));
       const merged = mergeGeometries(entry.geometries);
       for (const g of entry.geometries) g.dispose();
       if (!merged) continue;

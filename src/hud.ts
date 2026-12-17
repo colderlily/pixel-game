@@ -1,4 +1,5 @@
-import { INVENTORY_ITEMS, type Inventory } from "./inventory";
+import { settings, setCameraMode, type CameraMode } from "./settings";
+import { INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
 import { renderItemIcons } from "./render/itemIcons";
 
 export interface HudState {
@@ -10,7 +11,51 @@ export interface HudState {
   night?: boolean;
 }
 
-export type InventoryModalPage = "equipment" | "save";
+export const INVENTORY_PAGES = ["options", "equipment", "help", "quests", "birds", "save"] as const;
+export type InventoryModalPage = (typeof INVENTORY_PAGES)[number];
+
+const PAGE_TITLES: Record<InventoryModalPage, string> = {
+  options: "OPTIONS",
+  equipment: "ITEMS",
+  help: "HOW TO USE",
+  quests: "QUESTS",
+  birds: "BIRD JOURNAL",
+  save: "SAVE GAME",
+};
+
+const HOW_TO_USE = [
+  "Pick an item with 1-0 or -, then press SPACE (or click) to use it.",
+  "",
+  "Sword: tap SPACE to slash from left to right.",
+  "   Hold SPACE to charge (the blade glows). Let go when it flashes to SPIN and hit everything around you.",
+  "Axe: stand next to a tree and press SPACE to chop it for wood.",
+  "Rock: press SPACE to throw it. Pick rocks up with E.",
+  "Food: press SPACE to eat and get back 1 heart.",
+  "Shield: press C to raise or lower it and block hits.",
+  "Armor: select it to put it on.",
+  "Fishing Rod: at the pond, wait for bubbles, then press E.",
+  "   By the sea (any shore, bridge or pier): press E to cast, then E again when the bobber dips.",
+  "Fish: sell at the market with F (4 coins), or hand in for quests.",
+  "Wood: craft a bonfire at the crafting table with E (3 wood).",
+  "",
+  "Birds: walk up to a bird and press E, or press E at the Birdwatch Balcony by the market",
+  "   to use the binoculars: arrow keys look around, SPACE shows the photo and facts of a bird on screen, B stops.",
+  "   B closes a bird card (and the inventory). Found birds go in your Bird Journal, where you can write your own notes beside them.",
+  "   You only earn coins for a bird once you write something about it in the notebook.",
+  "   G (or the Notebook slot on your item bar) opens your notebook. Press G again to put it away.",
+  "⛏ PICKAXE: Press H to hold it, then SPACE next to a big grey boulder. 3 hits breaks it for 3 rocks.",
+  "   Boulders sit outside the old mine and all over the islands, and grow back after a while.",
+  "   Really rare: a boulder can have GOLD (25 coins) or an EMERALD (60 coins) inside, with better luck in the cave.",
+  "   Watch out for FOOL'S GOLD: it looks like gold but the market only pays 5 coins. Sell them at the market.",
+  "🛒 SHOP: Press E by the Market Keeper to open her shop. Click a slot (or press 1-8) to buy, and Q W E R T Y to sell.",
+  "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
+  "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then hold the right mouse button and drag.",
+  "🏠 BUILD A HOUSE: With 45 rocks, stand on open ground and press U. The house goes up just north of you.",
+  "   Some village houses have two floors: climb the stairs on the side to the balcony, and the loft inside.",
+  "   Skeletons burn up in the sun unless they're in the shade, and rise again at night.",
+  "",
+  "E talk / open / pick up · P inventory · K save · M map · wheel zoom",
+].join("\n");
 
 export interface InventoryModalState {
   visible: boolean;
@@ -21,6 +66,236 @@ export interface InventoryModalState {
   armorEquipped: boolean;
   shieldRaised: boolean;
   saveStatus: string;
+  /** One line per quest, already worded for the player. */
+  quests: string[];
+  birdJournal: BirdJournal;
+}
+
+export interface BirdJournalEntry {
+  id: string;
+  found: boolean;
+  /** Name (or ??? if not found yet). */
+  title: string;
+  /** A fact once found, a hint until then. */
+  detail: string;
+  /** The player's own note. */
+  note: string;
+}
+
+export interface BirdJournal {
+  header: string;
+  entries: BirdJournalEntry[];
+}
+
+/** Item pictures, shared by the item bar and the inventory screen. */
+let itemIconUrls: Partial<Record<InventoryItemId, string>> = {};
+
+/** The item bar's picture of an item (for other screens like the shop). */
+export function getItemIconUrl(id: InventoryItemId): string | undefined {
+  return itemIconUrls[id];
+}
+/** What the items page was last drawn from, so it is only rebuilt when something changes. */
+let drawnItemsKey = "";
+
+/** The Armor & Weapons page: a card for every item with its picture, how many you have, and its status. */
+function drawItemsPage(content: HTMLDivElement, state: InventoryModalState) {
+  const selectedItem = INVENTORY_ITEMS[state.selectedIndex]?.id;
+  const items = INVENTORY_ITEMS.map((item) => {
+    // The item in your hand, and armor you're wearing, aren't in the bag but are still yours.
+    const holding = selectedItem === item.id && isHandEquipment(item.id);
+    const wearing = item.id === "armor" && state.armorEquipped;
+    const count = state.inventory[item.id] + (holding || wearing ? 1 : 0);
+    const status = wearing
+      ? "WORN"
+      : item.id === "shield" && (holding || state.inventory.shield > 0)
+        ? holding ? `IN HAND · ${state.shieldRaised ? "RAISED" : "lowered"} (C)` : `${state.shieldRaised ? "RAISED" : "lowered"} (C)`
+        : holding
+          ? "IN HAND"
+          : selectedItem === item.id
+            ? "SELECTED"
+            : "";
+    return { id: item.id, label: item.label, count, status };
+  });
+  const key = `${state.coins}|${items.map((i) => `${i.id}:${i.count}:${i.status}`).join(",")}`;
+  if (key === drawnItemsKey && content.dataset.page === "equipment") return;
+  drawnItemsKey = key;
+  content.dataset.page = "equipment";
+  content.replaceChildren();
+  const coins = document.createElement("div");
+  coins.textContent = `🪙 Coins: ${state.coins}`;
+  Object.assign(coins.style, { fontWeight: "bold", color: "#ffe08a", marginBottom: "10px" });
+  const grid = document.createElement("div");
+  Object.assign(grid.style, { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "8px" });
+  for (const item of items) {
+    const cell = document.createElement("div");
+    const active = item.status !== "";
+    Object.assign(cell.style, {
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      gap: "2px",
+      padding: "8px 4px",
+      background: active ? "#3b5a3a" : "#24332c",
+      border: `2px solid ${active ? "#ffe08a" : "#4f5f4f"}`,
+      borderRadius: "6px",
+      opacity: item.count > 0 ? "1" : "0.5",
+    });
+    const url = itemIconUrls[item.id];
+    if (url) {
+      const icon = document.createElement("img");
+      icon.src = url;
+      icon.alt = "";
+      Object.assign(icon.style, { width: "48px", height: "48px" });
+      cell.appendChild(icon);
+    }
+    const name = document.createElement("div");
+    name.textContent = item.label;
+    name.style.fontSize = "0.8em";
+    const count = document.createElement("div");
+    count.textContent = `× ${item.count}`;
+    Object.assign(count.style, { fontSize: "1.4em", fontWeight: "bold", color: item.count > 0 ? "#fffbe3" : "#9a9a8a" });
+    cell.append(name, count);
+    if (item.status) {
+      const status = document.createElement("div");
+      status.textContent = item.status;
+      Object.assign(status.style, { fontSize: "0.7em", color: "#9fe6a0" });
+      cell.appendChild(status);
+    }
+    grid.appendChild(cell);
+  }
+  content.append(coins, grid);
+}
+
+let birdNoteHandler: ((id: string, text: string) => void) | null = null;
+let pageHandler: ((page: InventoryModalPage) => void) | null = null;
+let modalTabs: HTMLDivElement | null = null;
+const tabButtons = new Map<InventoryModalPage, HTMLButtonElement>();
+
+/** Called when the player clicks one of the inventory's page tabs. */
+/** Options page: how the camera works, and the controls for jumping. */
+function drawOptionsPage(content: HTMLDivElement) {
+  const key = `options:${settings.camera}`;
+  if (content.dataset.page === key) return;
+  content.dataset.page = key;
+  content.replaceChildren();
+  const heading = (text: string) => {
+    const h = document.createElement("div");
+    h.textContent = text;
+    Object.assign(h.style, { color: "#ffe08a", fontWeight: "bold", margin: "4px 0 8px" });
+    content.appendChild(h);
+  };
+  const note = (text: string) => {
+    const p = document.createElement("div");
+    p.textContent = text;
+    Object.assign(p.style, { color: "#d8ccaa", margin: "6px 0 14px", whiteSpace: "pre-wrap" });
+    content.appendChild(p);
+  };
+  heading("📷 CAMERA");
+  const row = document.createElement("div");
+  Object.assign(row.style, { display: "flex", gap: "10px", flexWrap: "wrap" });
+  const choices: Array<[CameraMode, string]> = [
+    ["fixed", "Fixed (always looks north)"],
+    ["mouse", "Turn with the mouse"],
+  ];
+  for (const [mode, label] of choices) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const on = settings.camera === mode;
+    button.textContent = `${on ? "● " : "○ "}${label}`;
+    Object.assign(button.style, {
+      padding: "8px 14px",
+      border: "2px solid #ffe08a",
+      borderRadius: "4px",
+      background: on ? "#ffe08a" : "#2c3b34",
+      color: on ? "#1d2924" : "#fff2b3",
+      fontFamily: "monospace",
+      fontSize: "13px",
+      cursor: "pointer",
+    });
+    button.addEventListener("click", () => {
+      setCameraMode(mode);
+      content.dataset.page = "";
+      drawOptionsPage(content);
+    });
+    row.appendChild(button);
+  }
+  content.appendChild(row);
+  note(
+    settings.camera === "mouse"
+      ? "Hold the RIGHT mouse button and drag to turn the camera around you.\nW always walks the way the camera is looking. Inside buildings the camera stays fixed."
+      : "The camera always faces north, like before. W walks north.",
+  );
+  heading("🦘 JUMP");
+  note("Press SHIFT to jump.");
+}
+
+export function setInventoryPageHandler(handler: (page: InventoryModalPage) => void) {
+  pageHandler = handler;
+}
+/** What the journal page was last drawn from, so typing in a note isn't interrupted by redraws. */
+let drawnJournalKey = "";
+
+/** Called whenever the player edits a note in the Bird Journal. */
+export function setBirdNoteHandler(handler: (id: string, text: string) => void) {
+  birdNoteHandler = handler;
+}
+
+/** Bird Journal page: each bird on the left, the player's own note beside it. */
+function drawBirdJournal(content: HTMLDivElement, journal: BirdJournal) {
+  const key = journal.header + journal.entries.map((e) => `${e.id}:${e.found}`).join(",");
+  if (key === drawnJournalKey && content.dataset.page === "birds") return;
+  drawnJournalKey = key;
+  content.dataset.page = "birds";
+  content.replaceChildren();
+  const header = document.createElement("div");
+  header.textContent = journal.header;
+  header.style.marginBottom = "10px";
+  content.appendChild(header);
+  const grid = document.createElement("div");
+  Object.assign(grid.style, { display: "grid", gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)", gap: "8px 14px", alignItems: "start", lineHeight: "1.4" });
+  for (const entry of journal.entries) {
+    const info = document.createElement("div");
+    const title = document.createElement("div");
+    title.textContent = `${entry.found ? "✓" : "?"} ${entry.title}`;
+    Object.assign(title.style, { fontWeight: "bold", color: entry.found ? "#ffe08a" : "#9a9a8a" });
+    const detail = document.createElement("div");
+    detail.textContent = entry.detail;
+    Object.assign(detail.style, { fontSize: "0.85em", color: entry.found ? "#fffbe3" : "#9a9a8a", whiteSpace: "pre-line" });
+    info.append(title, detail);
+    grid.appendChild(info);
+    if (entry.found) {
+      const note = document.createElement("textarea");
+      note.value = entry.note;
+      note.placeholder = "✏ Write in your notebook...";
+      note.rows = 8;
+      note.maxLength = 500;
+      Object.assign(note.style, {
+        width: "100%",
+        boxSizing: "border-box",
+        resize: "vertical",
+        padding: "4px 6px",
+        background: "repeating-linear-gradient(#f6efd6 0, #f6efd6 21px, #a9c4e0 21px, #a9c4e0 22px)",
+        color: "#2a3a6a",
+        border: "2px solid #b8a06a",
+        borderLeft: "8px solid #8a5a32",
+        borderRadius: "4px",
+        fontFamily: "'Comic Sans MS', 'Segoe Print', cursive, monospace",
+        fontSize: "14px",
+        lineHeight: "22px",
+      });
+      note.addEventListener("input", () => birdNoteHandler?.(entry.id, note.value));
+      note.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") note.blur();
+      });
+      grid.appendChild(note);
+    } else {
+      const empty = document.createElement("div");
+      empty.textContent = "Find this bird to write a note.";
+      Object.assign(empty.style, { fontSize: "0.8em", color: "#6f7a6f", fontStyle: "italic" });
+      grid.appendChild(empty);
+    }
+  }
+  content.appendChild(grid);
 }
 
 export interface HudLineOptions {
@@ -145,7 +420,7 @@ function createInventoryBar() {
     position: "absolute",
     boxSizing: "border-box",
     display: "grid",
-    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.length}, minmax(0, 1fr))`,
+    gridTemplateColumns: `repeat(${INVENTORY_ITEMS.length + 1}, minmax(0, 1fr))`,
     background: "rgba(18, 15, 26, 0.96)",
     border: "1px solid #d7c994",
     borderRadius: "4px",
@@ -156,6 +431,7 @@ function createInventoryBar() {
   inventoryKeys = [];
   inventoryLabels = [];
   const icons = renderItemIcons(INVENTORY_ITEMS.map((item) => item.id));
+  itemIconUrls = icons;
   for (const [index, item] of INVENTORY_ITEMS.entries()) {
     const slot = document.createElement("div");
     Object.assign(slot.style, {
@@ -175,7 +451,7 @@ function createInventoryBar() {
     });
     slot.tabIndex = 0;
     slot.setAttribute("role", "button");
-    slot.setAttribute("aria-label", `Select ${item.label} with ${index === 9 ? "0" : index === 10 ? "-" : index + 1}`);
+    slot.setAttribute("aria-label", `Select ${item.label} with ${index === 9 ? "0" : index === 10 ? "-" : index === 11 ? "H" : "a click"}`);
     slot.addEventListener("click", () => inventorySelectHandler?.(index));
     slot.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -185,7 +461,7 @@ function createInventoryBar() {
     });
 
     const key = document.createElement("span");
-    key.textContent = index === 9 ? "0" : index === 10 ? "-" : String(index + 1);
+    key.textContent = index === 9 ? "0" : index === 10 ? "-" : index === 11 ? "H" : index < 9 ? String(index + 1) : "";
     Object.assign(key.style, {
       position: "absolute",
       left: "2px",
@@ -219,7 +495,71 @@ function createInventoryBar() {
     inventoryLabels.push(label);
   }
 
+  // The notebook (Bird Journal), opened with G.
+  const notebook = document.createElement("div");
+  Object.assign(notebook.style, {
+    minWidth: "0",
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    border: "1px solid #756447",
+    borderRadius: "2px",
+    color: "#fff2b3",
+    fontFamily: "monospace",
+    lineHeight: "1.2",
+    overflow: "hidden",
+    cursor: "pointer",
+  });
+  notebook.tabIndex = 0;
+  notebook.setAttribute("role", "button");
+  notebook.setAttribute("aria-label", "Open your notebook with G");
+  notebook.addEventListener("click", () => notebookHandler?.());
+  const gKey = document.createElement("span");
+  gKey.textContent = "G";
+  Object.assign(gKey.style, { position: "absolute", left: "2px", top: "1px", color: "#b8aa87", fontSize: "6px" });
+  const book = document.createElement("img");
+  book.src = drawNotebookIcon();
+  book.alt = "";
+  book.draggable = false;
+  Object.assign(book.style, { height: "62%", maxWidth: "90%", objectFit: "contain", pointerEvents: "none" });
+  const bookLabel = document.createElement("span");
+  bookLabel.textContent = "Notebook";
+  Object.assign(bookLabel.style, { maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden" });
+  notebook.append(gKey, book, bookLabel);
+  inventoryBar.appendChild(notebook);
+  inventoryKeys.push(gKey);
+  inventoryLabels.push(bookLabel);
+
   root.appendChild(inventoryBar);
+}
+
+let notebookHandler: (() => void) | null = null;
+
+/** Called when the notebook slot on the item bar is clicked. */
+export function setNotebookHandler(handler: () => void) {
+  notebookHandler = handler;
+}
+
+/** A little brown notebook with ruled pages, for the item bar. */
+function drawNotebookIcon(): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#8a5a32";
+  ctx.fillRect(12, 8, 40, 50);
+  ctx.fillStyle = "#f6efd6";
+  ctx.fillRect(18, 11, 31, 44);
+  ctx.fillStyle = "#a9c4e0";
+  for (let y = 18; y < 52; y += 6) ctx.fillRect(21, y, 25, 1);
+  ctx.fillStyle = "#5b3a22";
+  ctx.fillRect(12, 8, 6, 50);
+  ctx.fillStyle = "#2a3a6a";
+  ctx.fillRect(23, 24, 14, 2);
+  ctx.fillRect(23, 30, 18, 2);
+  return canvas.toDataURL();
 }
 
 export function updateInventoryBar(selectedIndex: number) {
@@ -276,6 +616,19 @@ function createInventoryModal() {
     color: "#ffe08a",
   });
 
+  // Page tabs: click one, or use the arrow keys.
+  modalTabs = document.createElement("div");
+  Object.assign(modalTabs.style, { display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "6px" });
+  for (const page of INVENTORY_PAGES) {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.textContent = PAGE_TITLES[page];
+    Object.assign(tab.style, { padding: "5px 10px", border: "2px solid #d7c994", borderRadius: "4px", fontFamily: "monospace", fontWeight: "bold", cursor: "pointer" });
+    tab.addEventListener("click", () => pageHandler?.(page));
+    tabButtons.set(page, tab);
+    modalTabs.appendChild(tab);
+  }
+
   modalContent = document.createElement("div");
   Object.assign(modalContent.style, {
     width: "100%",
@@ -313,14 +666,18 @@ function createInventoryModal() {
   Object.assign(modalFooter.style, {
     color: "#c5c6b7",
   });
-  modalFooter.textContent = "← Armor & Weapons    → Save Game    P close";
+  modalFooter.textContent = "";
 
-  modalPanel.append(modalTitle, modalContent, modalSaveButton, modalSaveStatus, modalFooter);
+  modalPanel.append(modalTitle, modalTabs, modalContent, modalSaveButton, modalSaveStatus, modalFooter);
   inventoryModal.appendChild(modalPanel);
   inventoryModal.addEventListener("click", (event) => {
     if (event.target === inventoryModal) modalCloseHandler?.();
   });
   root.appendChild(inventoryModal);
+}
+
+export function setSaveStatusText(text: string) {
+  if (modalSaveStatus) modalSaveStatus.textContent = text;
 }
 
 export function setInventoryModalHandlers(onSave: () => string, onClose: () => void) {
@@ -340,47 +697,62 @@ export function updateInventoryModal(state: InventoryModalState) {
   }
 
   inventoryModal.style.display = state.visible ? "flex" : "none";
+  // Closing the inventory while typing a note: give the keyboard back to the game.
+  const active = document.activeElement;
+  if (!state.visible && active instanceof HTMLElement && inventoryModal.contains(active)) active.blur();
   if (hudSuppressed !== state.visible) {
     hudSuppressed = state.visible;
     for (const entry of lines.values()) entry.el.style.visibility = hudSuppressed ? "hidden" : "visible";
     if (inventoryBar) inventoryBar.style.visibility = hudSuppressed ? "hidden" : "visible";
   }
 
-  modalTitle.textContent = state.page === "equipment" ? "ARMOR & WEAPONS" : "SAVE GAME";
+  modalTitle.textContent = PAGE_TITLES[state.page];
+  for (const [page, tab] of tabButtons) {
+    const current = page === state.page;
+    tab.style.background = current ? "#ffe08a" : "#2c3b34";
+    tab.style.color = current ? "#1d2924" : "#fff2b3";
+  }
+  if (modalFooter) {
+    modalFooter.textContent = "Click a tab or use ← → to change pages · B, P or Esc to close";
+  }
+  if (state.page === "options") {
+    modalContent.style.textAlign = "left";
+    modalSaveButton.style.display = "none";
+    modalSaveStatus.textContent = "";
+    drawOptionsPage(modalContent);
+    return;
+  }
+  if (state.page === "birds") {
+    modalContent.style.textAlign = "left";
+    modalSaveButton.style.display = "none";
+    modalSaveStatus.textContent = "";
+    drawBirdJournal(modalContent, state.birdJournal);
+    return;
+  }
+  if (state.page === "help" || state.page === "quests") {
+    modalContent.dataset.page = state.page;
+    modalContent.textContent = state.page === "help" ? HOW_TO_USE : state.quests.join("\n\n");
+    modalContent.style.textAlign = "left";
+    modalSaveButton.style.display = "none";
+    modalSaveStatus.textContent = "";
+    return;
+  }
+  modalContent.style.textAlign = "center";
   if (state.page === "equipment") {
-    const equipment = ["sword", "bow", "axe", "armor", "shield", "fishingRod"];
-    const otherItems = INVENTORY_ITEMS.filter((item) => !equipment.includes(item.id));
-    const equippedStatus = state.armorEquipped ? "WORN" : "not worn";
-    const shieldStatus = state.shieldRaised ? "RAISED" : "lowered";
-    const selectedItem = INVENTORY_ITEMS[state.selectedIndex]?.id;
-    const selected = INVENTORY_ITEMS[state.selectedIndex]?.label ?? "None";
-    modalContent.textContent = [
-      `Coins: ${state.coins}`,
-      "",
-      ...INVENTORY_ITEMS.filter((item) => equipment.includes(item.id)).map((item) => {
-        const status =
-          item.id === "armor" && state.armorEquipped
-            ? ` — ${equippedStatus}`
-            : item.id === "shield" && selectedItem === item.id
-              ? ` — EQUIPPED, ${shieldStatus} (C)`
-              : item.id === "shield" && state.inventory.shield > 0
-                ? ` — ${shieldStatus} (C)`
-                : ["sword", "bow", "axe", "fishingRod"].includes(item.id) &&
-                    selectedItem === item.id
-                  ? " — EQUIPPED"
-                  : "";
-        return `${item.label}: ${state.inventory[item.id]}${status}`;
-      }),
-      "",
-      ...otherItems.map((item) => `${item.label}: ${state.inventory[item.id]}`),
-      "",
-      `Selected: ${selected}`,
-    ].join("\n");
+    drawItemsPage(modalContent, state);
     modalSaveButton.style.display = "none";
     modalSaveStatus.textContent = "";
   } else {
-    modalContent.textContent =
-      "Save your items, equipment, health, quests, chests, and village location in this browser.";
+    modalContent.dataset.page = state.page;
+    modalContent.textContent = [
+      "Save your items, equipment, health, quests and chests in this browser.",
+      "",
+      "Press ENTER or click SAVE GAME to save now.",
+      "Quick save any time with K.",
+      "The game also saves itself every minute and when you close the tab.",
+      "Your save loads automatically next time you open the game.",
+      "You always start in Greenmeadow village, by the market.",
+    ].join("\n");
     modalSaveButton.style.display = "inline-block";
     if (!modalSaveStatus.textContent) modalSaveStatus.textContent = state.saveStatus;
   }

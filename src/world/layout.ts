@@ -5,23 +5,32 @@
 // middle (the original village, farm and mine) and six smaller islands around
 // it, each joined to Greenmeadow by a bridge.
 
-export const WORLD_COLS = 250;
+export const WORLD_COLS = 310;
 export const WORLD_ROWS = 250;
 
 /** Player positions in save files are still stored in the old 16px units. */
 export const SAVE_SCALE = 16;
 /** Bumped when the map moves things around, so old saves can be moved too. */
-export const MAP_VERSION = 2;
+export const MAP_VERSION = 3;
 
 /**
  * Greenmeadow's contents were designed on a map that started at 0,0. This is
  * how far they were moved to sit in the middle of the ocean (old saves add it).
  */
-export const MAIN_OFFSET = { x: 84, y: 46 };
+export const MAIN_OFFSET = { x: 114, y: 46 };
 const OX = MAIN_OFFSET.x;
 const OY = MAIN_OFFSET.y;
 const at = (x: number, y: number) => ({ x: x + OX, y: y + OY });
 const rect = (x: number, y: number, width: number, height: number): TileRect => ({ x: x + OX, y: y + OY, width, height });
+
+/**
+ * Map version 3 spread the islands apart: the west islands stayed put,
+ * Greenmeadow moved 30 tiles east and the east islands 60. Moves a tile
+ * position from a version 2 map to where it is now.
+ */
+export function fromMapVersion2(x: number, y: number) {
+  return { x: x < 77 ? x : x > 175 ? x + 60 : x + 30, y };
+}
 
 export interface TileRect {
   x: number;
@@ -49,31 +58,37 @@ export interface Island {
 }
 
 export const ISLANDS: Island[] = [
-  { id: "main", name: "Greenmeadow", x: 125, y: 122, radiusX: 48, radiusY: 84, power: 4 },
+  { id: "main", name: "Greenmeadow", x: 155, y: 122, radiusX: 48, radiusY: 84, power: 4 },
   { id: "village", name: "Hearth Isle", x: 38, y: 45, radiusX: 24, radiusY: 19, power: 2 },
-  { id: "lighthouseNorth", name: "North Light", x: 210, y: 40, radiusX: 15, radiusY: 13, power: 2 },
+  { id: "lighthouseNorth", name: "North Light", x: 270, y: 40, radiusX: 15, radiusY: 13, power: 2 },
   { id: "farm", name: "Harvest Isle", x: 36, y: 130, radiusX: 27, radiusY: 23, power: 2 },
-  { id: "fisher", name: "Tidewatch", x: 212, y: 128, radiusX: 19, radiusY: 16, power: 2 },
+  { id: "fisher", name: "Tidewatch", x: 272, y: 128, radiusX: 19, radiusY: 16, power: 2 },
   { id: "forest", name: "Whisperwood", x: 42, y: 212, radiusX: 21, radiusY: 17, power: 2 },
-  { id: "lighthouseSouth", name: "South Light", x: 208, y: 212, radiusX: 16, radiusY: 14, power: 2 },
+  { id: "lighthouseSouth", name: "South Light", x: 268, y: 212, radiusX: 16, radiusY: 14, power: 2 },
 ];
 
 /**
  * Bridges from Greenmeadow to each island, plus the fishing pier on Tidewatch.
- * Each is a straight, three-tile-wide strip; some islands need two strips
- * joined in an L.
+ * Each is a straight, three-tile-wide strip. A bridge to a corner island
+ * leaves Greenmeadow straight out to the side, then turns up or down to
+ * reach it. One more bridge climbs north from the top of Greenmeadow and
+ * splits west to Hearth Isle and east to North Light.
  */
 export const BRIDGES: TileRect[] = [
-  { x: 54, y: 54, width: 38, height: 3 }, // Hearth Isle
-  { x: 161, y: 44, width: 39, height: 3 }, // North Light
-  { x: 161, y: 44, width: 3, height: 17 },
-  { x: 55, y: 129, width: 32, height: 3 }, // Harvest Isle
-  { x: 166, y: 127, width: 31, height: 3 }, // Tidewatch
-  { x: 43, y: 189, width: 51, height: 3 }, // Whisperwood
+  { x: 52, y: 62, width: 67, height: 3 }, // Hearth Isle: west from the village road...
+  { x: 52, y: 56, width: 3, height: 9 }, // ...then up onto the island
+  { x: 194, y: 60, width: 77, height: 3 }, // North Light: east from the village road...
+  { x: 268, y: 48, width: 3, height: 15 }, // ...then up onto the island
+  { x: 154, y: 29, width: 3, height: 12 }, // North bridge: up from the top of Greenmeadow...
+  { x: 52, y: 29, width: 209, height: 3 }, // ...then west to Hearth Isle and east to North Light
+  { x: 52, y: 29, width: 3, height: 5 }, // onto Hearth Isle's north shore
+  { x: 55, y: 129, width: 62, height: 3 }, // Harvest Isle
+  { x: 196, y: 127, width: 61, height: 3 }, // Tidewatch
+  { x: 43, y: 189, width: 81, height: 3 }, // Whisperwood
   { x: 43, y: 189, width: 3, height: 11 },
-  { x: 162, y: 185, width: 47, height: 3 }, // South Light
-  { x: 206, y: 185, width: 3, height: 16 },
-  { x: 227, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
+  { x: 192, y: 185, width: 77, height: 3 }, // South Light
+  { x: 266, y: 185, width: 3, height: 16 },
+  { x: 287, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
 ];
 
 /** How far a point is from an island's centre: under 1 is inside its outline. */
@@ -157,7 +172,7 @@ export function isOverWaterBridge(tileX: number, tileY: number): boolean {
 
 // --- Buildings ---------------------------------------------------------------
 
-export type BuildingVariant = "wood" | "red" | "stone" | "tree";
+export type BuildingVariant = "wood" | "red" | "stone" | "tree" | "windmill" | "lighthouse" | "mine";
 export const BUILDING_WIDTH = 9;
 export const BUILDING_DEPTH = 6;
 /** The door is in the bottom row, this many tiles from the left edge. */
@@ -192,27 +207,31 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = [
   { id: "hearth-wood", x: 24, y: 34, variant: "wood" },
   { id: "hearth-red", x: 40, y: 32, variant: "red" },
   { id: "hearth-stone", x: 30, y: 48, variant: "stone" },
-  { id: "north-light-cottage", x: 210, y: 40, variant: "stone" },
+  { id: "north-light-cottage", x: 270, y: 40, variant: "stone" },
   { id: "harvest-farmhouse", x: 24, y: 120, variant: "wood" },
-  { id: "tidewatch-red", x: 210, y: 118, variant: "red" },
-  { id: "south-light-cottage", x: 198, y: 206, variant: "wood" },
+  { id: "tidewatch-red", x: 270, y: 118, variant: "red" },
+  { id: "south-light-cottage", x: 258, y: 206, variant: "wood" },
 ];
 
 export const ALL_BUILDINGS = [...VILLAGE_BUILDINGS, ...ISLAND_BUILDINGS];
+
+/** Just a few houses have a second floor, with a front balcony and stairs up the east side. */
+const TWO_STORY_IDS = new Set(["north-stone", "middle-west-red", "south-red", "southeast-stone", "hearth-red", "tidewatch-red"]);
+export const isTwoStory = (spot: BuildingSpot) => TWO_STORY_IDS.has(spot.id);
 
 // --- Island landmarks ----------------------------------------------------------
 
 /** Tower centres. */
 export const LIGHTHOUSES = [
-  { x: 202, y: 35 },
-  { x: 216, y: 211 },
+  { x: 262, y: 35 },
+  { x: 276, y: 211 },
 ];
 
 /** The trunk centre of the tree house on Whisperwood; you climb in from the south. */
 export const TREEHOUSE = { id: "treehouse", x: 38.5, y: 210.5 };
 
 /** Wooden decking where the Tidewatch pier meets the shore. */
-export const DOCK = { x: 224, y: 130 };
+export const DOCK = { x: 284, y: 130 };
 
 // --- Greenmeadow features ------------------------------------------------------
 
@@ -221,8 +240,15 @@ export const POND_CENTER = { x: POND.x + POND.width / 2, y: POND.y + POND.height
 export const CRAFTING_TABLE = at(14.5, 37.5);
 /** Just south of the village, beside the road down to the farm. */
 export const MARKET = at(30, 52);
-export const DEFAULT_SPAWN = at(10, 20);
+/** Where every game starts: on the path in front of the market, in Greenmeadow village. */
+export const DEFAULT_SPAWN = at(35.5, 57);
 export const SIGNPOST = at(38, 50);
+/** Center of the Birdwatch Balcony, just south of the market. Its stairs face north. */
+export const BALCONY = at(35, 62.5);
+/** Stand about here (at the foot of the stairs) to use the binoculars. */
+export const BALCONY_STAIRS = { x: BALCONY.x, y: BALCONY.y - 2.6 };
+/** The how-to sign beside the balcony stairs. */
+export const BALCONY_SIGN = { x: BALCONY.x - 1.9, y: BALCONY.y - 3.1 };
 
 export function isPondWater(tileX: number, tileY: number): boolean {
   const dx = (tileX + 0.5 - POND_CENTER.x) / (POND.width / 2);
@@ -254,7 +280,11 @@ export function getVillagePaths(): TileRect[] {
 export const SOUTH_PATHS: TileRect[] = [
   rect(39, 50, 2, 72),
   rect(8, 120, 62, 2),
-  rect(39, 122, 2, 16),
+  // The mine road: south, then around the west side of the hill to the mine's front door.
+  rect(39, 122, 2, 7),
+  rect(27, 127, 14, 2),
+  rect(27, 127, 2, 17),
+  rect(27, 142, 15, 2),
 ];
 
 /** Roads from Greenmeadow's paths out to each bridge. */
@@ -273,21 +303,20 @@ const ISLAND_PATHS: TileRect[] = [
   { x: 43, y: 37, width: 3, height: 5 },
   { x: 33, y: 53, width: 3, height: 4 },
   { x: 52, y: 41, width: 3, height: 15 },
-  { x: 90, y: 54, width: 2, height: 9 }, // Greenmeadow: Hearth bridge down to the road
-  { x: 157, y: 60, width: 7, height: 3 }, // Greenmeadow: road end up to the North Light bridge
-  { x: 201, y: 37, width: 2, height: 9 }, // North Light
-  { x: 213, y: 45, width: 3, height: 3 },
-  { x: 203, y: 46, width: 12, height: 2 },
+  { x: 187, y: 60, width: 7, height: 3 }, // Greenmeadow: road end up to the North Light bridge
+  { x: 261, y: 37, width: 2, height: 9 }, // North Light
+  { x: 273, y: 45, width: 3, height: 3 },
+  { x: 263, y: 46, width: 12, height: 2 },
   { x: 27, y: 125, width: 3, height: 8 }, // Harvest Isle farmhouse round the fields
   { x: 27, y: 131, width: 6, height: 2 },
   { x: 31, y: 131, width: 2, height: 12 },
   { x: 31, y: 141, width: 25, height: 2 },
   { x: 54, y: 129, width: 2, height: 14 },
-  { x: 213, y: 123, width: 3, height: 6 }, // Tidewatch house to the pier
-  { x: 197, y: 128, width: 30, height: 2 },
-  { x: 207, y: 200, width: 2, height: 13 }, // South Light
-  { x: 201, y: 211, width: 3, height: 3 },
-  { x: 196, y: 213, width: 18, height: 2 },
+  { x: 273, y: 123, width: 3, height: 6 }, // Tidewatch house to the pier
+  { x: 257, y: 128, width: 30, height: 2 },
+  { x: 267, y: 200, width: 2, height: 13 }, // South Light
+  { x: 261, y: 211, width: 3, height: 3 },
+  { x: 256, y: 213, width: 18, height: 2 },
   { x: 37, y: 212, width: 3, height: 8 }, // Whisperwood trail to the tree house
   { x: 34, y: 212, width: 5, height: 2 },
   { x: 34, y: 205, width: 2, height: 9 },
@@ -328,12 +357,12 @@ export const ROCK_SPOTS = [
   at(37, 132),
   at(44, 137),
   { x: 20, y: 52 },
-  { x: 214, y: 32 },
-  { x: 205, y: 135 },
-  { x: 222, y: 120 },
+  { x: 274, y: 32 },
+  { x: 265, y: 135 },
+  { x: 282, y: 120 },
   { x: 48, y: 220 },
   { x: 30, y: 205 },
-  { x: 214, y: 220 },
+  { x: 274, y: 220 },
   { x: 50, y: 118 },
 ];
 
@@ -349,8 +378,9 @@ export function getOpenGroundExclusions(): TileRect[] {
     ...FARMS.map(({ fence }) => ({ x: fence.x - 1, y: fence.y - 1, width: fence.width + 3, height: fence.height + 4 })),
     rect(11, 123, 10, 10),
     rect(42, 90, 18, 24),
-    rect(28, 131, 24, 21),
+    rect(26, 126, 27, 20), // the mine hill and its yard
     rect(36, 46, 6, 5),
+    rect(31, 58, 8, 8), // Birdwatch Balcony
     { x: Math.floor(CRAFTING_TABLE.x) + 1, y: Math.floor(CRAFTING_TABLE.y), width: 8, height: 3 }, // bonfires
     { x: lightN.x - 3, y: lightN.y - 3, width: 7, height: 7 },
     { x: lightS.x - 3, y: lightS.y - 3, width: 7, height: 7 },
@@ -365,9 +395,9 @@ export function isOpenGround(tileX: number, tileY: number, exclusions: TileRect[
   const nearBuilding = ALL_BUILDINGS.some(
     (spot) =>
       tileX >= spot.x - 1 &&
-      tileX <= spot.x + BUILDING_WIDTH &&
+      tileX <= spot.x + BUILDING_WIDTH + (isTwoStory(spot) ? 2 : 0) &&
       tileY >= spot.y - 1 &&
-      tileY <= spot.y + BUILDING_DEPTH,
+      tileY <= spot.y + BUILDING_DEPTH + (isTwoStory(spot) ? 1 : 0),
   );
   if (nearBuilding) return false;
   return !exclusions.some(
@@ -379,7 +409,7 @@ export function isOpenGround(tileX: number, tileY: number, exclusions: TileRect[
 
 export type Look = "wizard" | "villagerA" | "villagerB" | "elder" | "girl";
 export type NpcActivity = "wander" | "fishing" | "chopping" | "idle" | "shopkeeper";
-export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood";
+export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood";
 
 export interface NpcDef {
   x: number;
@@ -408,7 +438,7 @@ export const NPCS: NpcDef[] = [
   villager(6, 55, { look: "girl" }),
   villager(36, 62, { look: "villagerA" }),
   { x: POND.x - 0.6, y: POND_CENTER.y - 0.25, look: "villagerB", name: "Finn", activity: "fishing" },
-  { x: POND_CENTER.x - 0.5, y: POND.y - 0.55, look: "elder", name: "Old Brook", activity: "fishing" },
+  { x: POND_CENTER.x - 0.5, y: POND.y - 0.55, look: "elder", name: "Old Brook", activity: "fishing", questId: "brookFood" },
   villager(76, 55, { look: "villagerA", name: "Meadow Guide", activity: "chopping", questId: "meadowWood" }),
   villager(33, 108, {
     look: "villagerA", name: "Farmer Hale", activity: "idle",
@@ -417,7 +447,7 @@ export const NPCS: NpcDef[] = [
       "The windmill grinds our flour. Mind the sheep, they wander.",
     ],
   }),
-  villager(44, 136, {
+  villager(45, 143, {
     look: "elder", name: "Miner Dell", activity: "idle",
     lines: [
       "This is the old Greenmeadow mine.",
@@ -428,13 +458,13 @@ export const NPCS: NpcDef[] = [
     look: "girl", name: "Shepherd Wren", activity: "idle",
     lines: [
       "These are my sheep and chickens.",
-      "They're safe inside the fence, but slimes come out after dark.",
+      "They're safe inside the fence, but goblins come out after dark.",
     ],
   }),
   villager(44, 80, {
     look: "wizard", name: "Bridge Sage",
     lines: [
-      "Six bridges lead from Greenmeadow to the outer islands.",
+      "Bridges lead from Greenmeadow to all six outer islands. One even starts at the north tip.",
       "Press M to see the whole world map.",
     ],
   }),
@@ -442,21 +472,21 @@ export const NPCS: NpcDef[] = [
   // Hearth Isle
   { x: 36, y: 44, look: "girl", name: "Island Gardener", lines: ["Hearth Isle has the best flower beds in the sea.", "The houses here are open; step inside and say hello."] },
   { x: 47, y: 45, look: "villagerB", name: "Potter Jun", activity: "idle", lines: ["I fire my pots in the stone house kiln.", "Greenmeadow is just over the bridge to the east."] },
-  { x: 22, y: 45, look: "elder", name: "Granny Fern", lines: ["I've lived on Hearth Isle all my life.", "On clear nights you can see both lighthouses from here."] },
+  { x: 22, y: 45, look: "elder", name: "Granny Fern", questId: "fernBonfire", lines: ["I've lived on Hearth Isle all my life.", "On clear nights you can see both lighthouses from here."] },
   { x: 44, y: 55, look: "villagerA" },
 
   // North Light
-  { x: 205, y: 41, look: "elder", name: "Lighthouse Keeper", questId: "lighthouseWood" },
-  { x: 214, y: 50, look: "wizard", name: "Stargazer Nim", lines: ["The North Light guides the boats home.", "Its beam sweeps the sea all night long."] },
+  { x: 265, y: 41, look: "elder", name: "Lighthouse Keeper", questId: "lighthouseWood" },
+  { x: 274, y: 50, look: "wizard", name: "Stargazer Nim", lines: ["The North Light guides the boats home.", "Its beam sweeps the sea all night long."] },
 
   // Harvest Isle
   { x: 42, y: 142, look: "girl", name: "Farmer Tilly", activity: "idle", lines: ["Harvest Isle feeds half of Greenmeadow!", "Come back at harvest time, the pumpkins get huge."] },
   { x: 24, y: 133, look: "villagerA", name: "Farmhand Bo", lines: ["Up at dawn, in bed at dusk. That's farm life.", "The farmhouse chest has something for travelers."] },
 
   // Tidewatch
-  { x: 236, y: 132, look: "villagerA", name: "Tidewatch Fisher", activity: "idle", questId: "islandFish" },
-  { x: 199, y: 131, look: "villagerB", name: "Bridge Warden", lines: ["Welcome to Tidewatch!", "Walk out on the pier and you'll find our fisher."] },
-  { x: 217, y: 136, look: "girl", name: "Net-mender Pia", lines: ["These nets won't fix themselves.", "The sea's calm today. Good fishing weather."] },
+  { x: 296, y: 132, look: "villagerA", name: "Tidewatch Fisher", activity: "idle", questId: "islandFish" },
+  { x: 259, y: 131, look: "villagerB", name: "Bridge Warden", lines: ["Welcome to Tidewatch!", "Walk out on the pier and you'll find our fisher."] },
+  { x: 277, y: 136, look: "girl", name: "Net-mender Pia", lines: ["These nets won't fix themselves.", "The sea's calm today. Good fishing weather."] },
 
   // Whisperwood
   {
@@ -468,8 +498,8 @@ export const NPCS: NpcDef[] = [
   },
 
   // South Light
-  { x: 212, y: 216, look: "elder", name: "Keeper Gale", activity: "idle", lines: ["The South Light has burned for a hundred years.", "I keep the lamp lit and the gulls away."] },
-  { x: 205, y: 219, look: "villagerA", name: "Gull Watcher Tam", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
+  { x: 272, y: 216, look: "elder", name: "Keeper Gale", activity: "idle", questId: "galeRocks", lines: ["The South Light has burned for a hundred years.", "I keep the lamp lit and the gulls away."] },
+  { x: 265, y: 219, look: "villagerA", name: "Gull Watcher Tam", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
 ];
 
 export function defaultNpcName(look: Look): string {

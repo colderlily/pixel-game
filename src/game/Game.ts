@@ -1,3 +1,4 @@
+import { settings } from "../settings";
 import * as THREE from "three";
 import { Input, SLOT_KEYS } from "../core/input";
 import { Registry } from "../core/registry";
@@ -11,7 +12,13 @@ import {
   claimChest,
   formatClock,
   getClock,
+  foundBirdCount,
+  getBirdNote,
+  getGameProgressSnapshot,
   getElderQuest,
+  setBirdNote,
+  isBirdFound,
+  markBirdFound,
   getMaxHp,
   getNightAmount,
   getSideQuest,
@@ -32,11 +39,17 @@ import {
   setHudLineVisible,
   setInventoryModalHandlers,
   setInventorySelectHandler,
+  setBirdNoteHandler,
+  setInventoryPageHandler,
+  setNotebookHandler,
+  setSaveStatusText,
+  type BirdJournal,
   updateHud,
   updateInventoryBar,
   updateInventoryModal,
   type HudLineOptions,
   type InventoryModalPage,
+  INVENTORY_PAGES,
 } from "../hud";
 import {
   addInventoryItem,
@@ -50,13 +63,15 @@ import {
   type InventoryItemId,
 } from "../inventory";
 import { boxMesh } from "../render/voxel";
-import { loadSavedGame, saveGame } from "../saveGame";
-import { playChestOpen, playDoorOpen, playHeal, playQuestComplete, playSwing } from "../sound";
+import { loadSavedGame, saveGame, savedAt } from "../saveGame";
+import { playSpin, playChestOpen, playDoorOpen, playHeal, playQuestComplete, playSwing } from "../sound";
 import {
   bonfirePosition,
   buildBonfire,
   buildRock,
   buildWorld,
+  groundHeightAt,
+  isShaded,
   type Door,
   type LightSource,
   type RockResource,
@@ -64,29 +79,105 @@ import {
 } from "../world/buildWorld";
 import {
   CRAFTING_TABLE,
+  BALCONY,
+  isCoastTile,
+  BRIDGES,
+  BALCONY_SIGN,
   DEFAULT_SPAWN,
+  ISLANDS,
+  islandAt,
   isBridgeTile,
   isPondWater,
   isWaterTile,
-  MAIN_OFFSET,
-  MAP_VERSION,
   NPCS,
   POND,
   POND_CENTER,
   SAVE_SCALE,
   WORLD_COLS,
   WORLD_ROWS,
+  isTwoStory,
 } from "../world/layout";
 import { drawMinimap } from "./minimap";
 import { Collision } from "./collision";
-import { Enemy, type EnemyKind } from "./Enemy";
+import { BASIC_KINDS, ELITE_KINDS, Enemy, type EnemyKind } from "./Enemy";
+import { BIRD_EXPERT_HEARTS, BIRDS, buildBird, FEED_REWARD, JOURNAL_REWARD, type BirdInfo, type BirdModel } from "./birds";
+import { hideBirdCard, MIN_NOTE_LENGTH, preloadBirdPhotos, setBinocularView, showBirdCard } from "./birdUi";
 import { buildInterior, type InteriorRoom } from "./Interior";
 import { Npc } from "./Npc";
 import { Player } from "./Player";
+import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
+import { addPlayerHouse, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
+import { GEM_PRICES, HOUSE_ROCKS } from "../inventory";
+import { hideShop, showShop, type ShopView } from "./shopUi";
+import { getItemIconUrl } from "../hud";
+import { playBuild, playPickaxe } from "../sound";
+import { buildPlayerHouse } from "../world/buildWorld";
+import { ALL_BUILDINGS, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINE, type BuildingSpot } from "../world/layout";
 
-const SWORD_REACH = 0.65;
-const SWORD_RANGE = 0.95;
-const ENEMY_TOUCH = 0.8;
+/** A big rock you can break with the pickaxe. */
+interface Boulder {
+  x: number;
+  z: number;
+  mesh: THREE.Group;
+  solid: import("./collision").Solid;
+  hits: number;
+  /** When a mined-out boulder grows back (0 = it's there). */
+  respawnAt: number;
+}
+/** Pickaxe hits to break a boulder, and the rocks it gives. */
+const BOULDER_HITS = 3;
+const BOULDER_ROCKS = 3;
+const BOULDER_RESPAWN_MS = 90_000;
+
+/** What the Market Keeper sells (keys 1-8) and buys (keys Q, W, E...). */
+const SHOP_STOCK: Array<{ id: InventoryItemId; price: number }> = [
+  { id: "food", price: 5 },
+  { id: "fishingRod", price: 15 },
+  { id: "axe", price: 20 },
+  { id: "pickaxe", price: 20 },
+  { id: "shield", price: 30 },
+  { id: "bow", price: 30 },
+  { id: "sword", price: 40 },
+  { id: "armor", price: 50 },
+];
+const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
+  { id: "fish", price: 4 },
+  { id: "wood", price: 2 },
+  { id: "rock", price: 1 },
+  { id: "foolsGold", price: GEM_PRICES.foolsGold },
+  { id: "gold", price: GEM_PRICES.gold },
+  { id: "emerald", price: GEM_PRICES.emerald },
+];
+const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY"];
+/** Really rare finds when a boulder breaks (twice as likely down in the cave). */
+const GOLD_CHANCE = 0.04;
+const EMERALD_CHANCE = 0.015;
+/** Fool's gold looks like gold but is nearly worthless, and it's much easier to find. */
+const FOOLS_GOLD_CHANCE = 0.08;
+
+/** Side slash: hits anything this close and in front of (or beside) the player. */
+const SLASH_RADIUS = 1.6;
+/** Cosine of the widest angle off facing the slash still hits (about 100°). */
+const SLASH_ARC_COS = -0.17;
+const SPIN_RADIUS = 1.9;
+const SPIN_DAMAGE = 2;
+/** Autosave this often (game time, so not while paused in menus). */
+const AUTOSAVE_MS = 60_000;
+/** No monsters start within this many tiles of where the player spawns. */
+const SPAWN_SAFE_RADIUS = 20;
+/** Walk this close to a bird to spot it. */
+const BIRD_SPOT_RANGE = 2;
+/** The balcony binoculars can see birds this far away. */
+const BINOCULAR_RANGE = 34;
+
+interface BirdSpot {
+  info: BirdInfo;
+  model: BirdModel;
+  x: number;
+  y: number;
+  z: number;
+  phase: number;
+}
 const HEART_DROP_CHANCE = 0.35;
 const LIGHT_POOL = 8;
 
@@ -107,7 +198,7 @@ const PROMPT: HudLineOptions = { x: 400, y: 540, originX: 0.5, originY: 0.5, fon
 const DIALOGUE: HudLineOptions = { x: 400, y: 572, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
 const TOAST: HudLineOptions = { x: 400, y: 505, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5 };
 
-const SIDE_QUESTS: Record<SideQuestId, { item: "fish" | "wood"; needed: number; reward: number; completed: string; given: string; waiting: (n: number) => string }> = {
+const SIDE_QUESTS: Record<SideQuestId, { item: InventoryItemId; needed: number; secret?: boolean; reward: number; completed: string; given: string; waiting: (n: number) => string }> = {
   islandFish: {
     item: "fish", needed: 2, reward: 12,
     completed: "Thank you for the fish! The island pantry is full again.",
@@ -125,6 +216,25 @@ const SIDE_QUESTS: Record<SideQuestId, { item: "fish" | "wood"; needed: number; 
     completed: "The meadow trail is clear now. Thanks for bringing the wood!",
     given: "Help me clear the meadow trail. Bring me 3 wood and I'll pay you 8 coins.",
     waiting: (n) => `The trail still needs wood. You have ${n} of 3.`,
+  },
+  // Secret elder quests: they only show up in your quest log once the elder asks.
+  fernBonfire: {
+    item: "wood", needed: 6, reward: 20, secret: true,
+    completed: "My old bones are warm by the fire every night now. Bless you, dear.",
+    given: "My hearth went cold last winter. Could you bring me 6 wood for the fire? I'd give you 20 coins.",
+    waiting: (n) => `Still a chill in here, dear. You have ${n} of 6 wood.`,
+  },
+  galeRocks: {
+    item: "rock", needed: 5, reward: 15, secret: true,
+    completed: "The lamp sits steady on its new stones. The ships thank you.",
+    given: "The lamp base is wobbling. Bring me 5 rocks to shore it up and I'll pay you 15 coins.",
+    waiting: (n) => `I still need rocks for the lamp. You have ${n} of 5.`,
+  },
+  brookFood: {
+    item: "food", needed: 2, reward: 10, secret: true,
+    completed: "A full belly and a quiet pond. What more could an old man want?",
+    given: "Fish all day and I forget to eat! Bring me 2 food from the market and I'll give you 10 coins.",
+    waiting: (n) => `Still hungry here. You have ${n} of 2 food.`,
   },
 };
 
@@ -197,6 +307,15 @@ export class Game {
   private clouds: THREE.Group[] = [];
   private fishBubbles: THREE.Mesh[] = [];
   private fishSpot?: { x: number; z: number };
+  /** A line cast into the sea: the bobber bobs until a fish bites. */
+  /** Skeletons that burned up in the sun, waiting to rise again at night. */
+  private burnedSkeletons = 0;
+  private boulders: Boulder[] = [];
+  /** The market shop screen, while it's open. */
+  private shop?: { message: string };
+  /** Boulders in the mine cave (made fresh each time you go down). */
+  private caveBoulders: Boulder[] = [];
+  private seaLine?: { x: number; z: number; bobber: THREE.Group; biteAt: number; biteUntil: number };
   private fishBubblesUntil = 0;
   private nextFishBubblesAt = 0;
   private nextFishAt = 0;
@@ -216,6 +335,22 @@ export class Game {
   private inventoryOpen = false;
   private inventoryPage: InventoryModalPage = "equipment";
   private saveStatus = "No saved game yet.";
+  private nextAutosaveAt = AUTOSAVE_MS;
+  /** The save this tab last loaded or wrote; if the stored one is newer, another tab saved since. */
+  private knownSaveAt = 0;
+  /** What was in the last save (items, coins, progress), to save again as soon as any of it changes. */
+  private savedFingerprint = "";
+  private nextChangeCheck = 0;
+  private warnedOtherTab = false;
+  /** Last spot the player stood on dry land, to put them back if they ever end up in water. */
+  private lastSafePos = { x: 0, z: 0 };
+
+  // Birdwatching
+  private birds: BirdSpot[] = [];
+  /** The bird whose card is open. */
+  private birdCard?: { bird: BirdSpot; choices: Array<{ code: string; disabled?: boolean; needsNote?: boolean; pick: () => void }> };
+  /** Looking through the balcony binoculars: where the view is pointed, and since when it has been on a bird. */
+  private binoculars?: { x: number; z: number; target?: BirdSpot; since: number };
   private message = "";
   private messageUntil = 0;
   private dialogueUntil = 0;
@@ -223,6 +358,10 @@ export class Game {
   private busy = false;
   private zoom = 1;
   private camTarget = new THREE.Vector3();
+  /** How far the camera has been turned with the mouse (radians, 0 = looking north). */
+  private cameraYaw = 0;
+  /** The camera's offset from the player, eased toward the zoom setting. */
+  private camOffset = new THREE.Vector3();
 
   // Frame-rate watch: if the first few seconds run slowly, draw less detail.
   private perfTime = 0;
@@ -240,6 +379,7 @@ export class Game {
   private mapMode: "small" | "big" | "hidden" = "small";
 
   constructor(host: HTMLElement) {
+    installOcclusionFade();
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
@@ -259,6 +399,7 @@ export class Game {
 
     // Load the save before building anything that depends on it.
     const saved = loadSavedGame(this.registry);
+    this.knownSaveAt = savedAt();
     this.saveStatus = saved.status;
     const savedIndex = this.registry.get("selectedItemIndex");
     this.selectedItemIndex = typeof savedIndex === "number" ? savedIndex : 1;
@@ -274,26 +415,28 @@ export class Game {
 
     this.player = new Player(getMaxHp(), saved.player && saved.player.hp > 0 ? saved.player.hp : undefined);
     this.kills = saved.player?.kills ?? 0;
-    let spawnX = DEFAULT_SPAWN.x;
-    let spawnZ = DEFAULT_SPAWN.y;
-    if (saved.player) {
-      spawnX = saved.player.x / SAVE_SCALE;
-      spawnZ = saved.player.y / SAVE_SCALE;
-      // Saves from before the island map: Greenmeadow has moved to the middle.
-      if (saved.mapVersion !== MAP_VERSION) {
-        spawnX += MAIN_OFFSET.x;
-        spawnZ += MAIN_OFFSET.y;
-      }
-      if (isWaterTile(Math.floor(spawnX), Math.floor(spawnZ)) || this.collision.hits(spawnX, spawnZ, 0.3)) {
-        spawnX = DEFAULT_SPAWN.x;
-        spawnZ = DEFAULT_SPAWN.y;
-      }
-    }
+    // Always start in Greenmeadow village, in front of the market (items and progress still load).
+    const spawnX = DEFAULT_SPAWN.x;
+    const spawnZ = DEFAULT_SPAWN.y;
+    this.lastSafePos = { x: spawnX, z: spawnZ };
     this.player.setPosition(spawnX, spawnZ);
     this.worldScene.add(this.player.rig.root);
     this.applyEquipment();
 
     setInventorySelectHandler((index) => this.selectInventoryItem(index));
+    // Save when the tab is closed or hidden, so progress isn't lost.
+    const saveOnLeave = () => {
+      if (!this.player.isDead) this.saveCurrentGame(true);
+    };
+    window.addEventListener("pagehide", saveOnLeave);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") saveOnLeave();
+    });
+    setBirdNoteHandler((id, text) => setBirdNote(id, text));
+    setInventoryPageHandler((page) => (this.inventoryPage = page));
+    setNotebookHandler(() => {
+      if (!this.busy && !this.birdCard && !this.binoculars) this.toggleNotebook();
+    });
     setInventoryModalHandlers(
       () => this.saveCurrentGame(),
       () => this.closeInventory(),
@@ -355,6 +498,10 @@ export class Game {
       if (inventory.shield === 0) inventory = addInventoryItem(inventory, "shield");
       r.set("starterShieldGranted", true);
     }
+    if (!isPickaxeGranted()) {
+      inventory = addInventoryItem(inventory, "pickaxe");
+      markPickaxeGranted();
+    }
     if (r.get("equipmentInventoryMigrated") !== true) {
       const selected = INVENTORY_ITEMS[this.selectedItemIndex].id;
       if (isHandEquipment(selected) && inventory[selected] > 0) inventory = removeInventoryItem(inventory, selected);
@@ -406,26 +553,304 @@ export class Game {
     this.playerLight = new THREE.PointLight(0xffe0b0, 0, 7, 1.4);
     scene.add(this.playerLight);
 
-    // Drifting clouds like on the map page
-    const rng = new Rng("clouds");
-    for (let i = 0; i < 26; i++) {
-      const cloud = new THREE.Group();
-      for (let k = 0; k < 4; k++) {
-        const puff = boxMesh(rng.float(2, 4.5), rng.float(0.8, 1.4), rng.float(1.6, 3), 0xffffff, rng.float(-2, 2), rng.float(0, 0.6), rng.float(-1, 1));
-        puff.castShadow = true;
-        puff.receiveShadow = false;
-        cloud.add(puff);
-      }
-      cloud.position.set(rng.float(0, WORLD_COLS), rng.float(14, 18), rng.float(0, WORLD_ROWS));
-      cloud.userData.speed = rng.float(0.4, 0.9);
-      this.clouds.push(cloud);
-      scene.add(cloud);
-    }
-
     for (let i = 0; i < this.inventory.bonfire; i++) this.addBonfire(i);
+    this.placeBoulders();
+    getPlayerHouses().forEach((h, i) => this.raisePlayerHouse(h.x, h.y, i));
     for (const def of NPCS) this.npcs.push(new Npc(def, this.worldGroup, 0, (npc) => this.floatText("Caught one!", npc.pos.x, 2.1, npc.pos.z, "#fff6c8", 600)));
     this.spawnEnemies();
+    this.placeBirds();
+    // Fetch the birds' real photos in the background so their cards show them instantly.
+    preloadBirdPhotos(BIRDS.map((b) => b.wiki));
     this.nextFishBubblesAt = randomBetween(2500, 4500);
+  }
+
+  // --- Birdwatching ----------------------------------------------------------------
+
+  /** Perch each bird on top of a tree: six around the balcony, one on each outer island. */
+  private placeBirds() {
+    // A new random seed every game, so the birds are somewhere different each time.
+    const rng = new Rng(`birds-${Date.now()}-${Math.random()}`);
+    const used = new Set<number>();
+    const tall = this.world.trees.filter((t) => t.kind !== "bush");
+    const perch = (info: BirdInfo, candidates: typeof tall) => {
+      const free = candidates.filter((t) => !used.has(t.index) && [...used].every((i) => {
+        const other = this.world.trees.find((o) => o.index === i);
+        return !other || distance(other.x, other.z, t.x, t.z) > 4;
+      }));
+      const tree = free.length ? rng.pick(free) : candidates[0];
+      let x: number;
+      let y: number;
+      let z: number;
+      if (tree) {
+        used.add(tree.index);
+        tree.birdId = info.id;
+        // Tucked onto the ledge below the top leaves, often on the far side, so it's half hidden.
+        const angle = rng.float(0, Math.PI * 2);
+        const ledge = 0.5 * tree.size;
+        x = tree.x + Math.cos(angle) * ledge;
+        y = 2.6 * tree.size;
+        z = tree.z + Math.sin(angle) * ledge;
+      } else {
+        // No tree free: perch on the balcony's front rail, or on the ground near the island's middle.
+        const island = ISLANDS.find((i) => i.id === info.home);
+        const spare = this.birds.length;
+        x = island ? island.x + 2 : BALCONY.x - 1.8 + (spare % 4) * 1.2;
+        y = island ? 0 : 2.3;
+        z = island ? island.y + 2 : BALCONY.y + 1.5;
+      }
+      const model = buildBird(info.look);
+      model.root.position.set(x, y, z);
+      model.root.rotation.y = rng.float(-0.6, 0.6);
+      this.worldGroup.add(model.root);
+      this.birds.push({ info, model, x, y, z, phase: rng.float(0, 10) });
+    };
+    for (const info of BIRDS) {
+      const habitat = info.habitat ?? "tree";
+      if (habitat !== "tree") {
+        const spot = this.waterBirdSpot(info, rng);
+        const model = buildBird(info.look);
+        model.root.position.set(spot.x, spot.y, spot.z);
+        model.root.rotation.y = rng.float(0, Math.PI * 2);
+        this.worldGroup.add(model.root);
+        this.birds.push({ info, model, ...spot, phase: rng.float(0, 10) });
+      } else if (info.home === "balcony") {
+        perch(info, tall.filter((t) => {
+          const d = distance(t.x, t.z, BALCONY.x, BALCONY.y);
+          return d > 8 && d < BINOCULAR_RANGE - 2;
+        }));
+      } else {
+        perch(info, tall.filter((t) => islandAt(t.x, t.z)?.id === info.home));
+      }
+    }
+  }
+
+  /** Where a water or shore bird sits: on the pond, just off an island's coast, on its beach, or on the pier. */
+  private waterBirdSpot(info: BirdInfo, rng: Rng): { x: number; y: number; z: number } {
+    const habitat = info.habitat;
+    if (habitat === "pond") {
+      const side = this.birds.filter((b) => b.info.habitat === "pond").length ? 1 : -1;
+      return { x: POND_CENTER.x + side * 1.6, y: -0.18, z: POND_CENTER.y + 0.3 };
+    }
+    if (habitat === "pier") {
+      const pier = BRIDGES[BRIDGES.length - 1];
+      return { x: pier.x + pier.width - 0.6, y: 0, z: pier.y + 0.4 };
+    }
+    const island = ISLANDS.find((i) => i.id === info.home)!;
+    const nearLand = (x: number, z: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => !isWaterTile(x + dx, z + dz));
+    const nearSea = (x: number, z: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => isWaterTile(x + dx, z + dz));
+    const candidates: Array<{ x: number; z: number }> = [];
+    for (let z = Math.floor(island.y - island.radiusY - 3); z <= island.y + island.radiusY + 3; z++) {
+      for (let x = Math.floor(island.x - island.radiusX - 3); x <= island.x + island.radiusX + 3; x++) {
+        if (isBridgeTile(x, z) || distance(x, z, island.x, island.y) > Math.max(island.radiusX, island.radiusY) + 4) continue;
+        // Swimmers float one tile out from the beach; shore birds stand on the sand at the water's edge.
+        if (habitat === "sea" ? isWaterTile(x, z) && nearLand(x, z) : isCoastTile(x, z) && nearSea(x, z) && !this.collision.hits(x + 0.5, z + 0.5, 0.3)) {
+          candidates.push({ x, z });
+        }
+      }
+    }
+    const tile = candidates.length ? rng.pick(candidates) : { x: Math.floor(island.x), z: Math.floor(island.y) };
+    return { x: tile.x + 0.5, y: habitat === "sea" ? -0.32 : 0, z: tile.z + 0.5 };
+  }
+
+  private updateBirds(dt: number) {
+    for (const bird of this.birds) {
+      bird.phase += dt;
+      const { model, info } = bird;
+      // Look around now and then, and hop a little.
+      model.head.rotation.y = Math.sin(bird.phase * 0.9) > 0.6 ? 0.6 : Math.sin(bird.phase * 0.9) < -0.6 ? -0.6 : 0;
+      const swims = info.look.swims === true;
+      const hop = !swims && Math.max(0, Math.sin(bird.phase * 2.3)) > 0.97 ? 0.06 : 0;
+      // Swimmers bob on the water and slowly turn.
+      model.root.position.y = bird.y + hop + (swims ? Math.sin(bird.phase * 1.7) * 0.02 : 0);
+      if (swims) model.root.rotation.y += dt * 0.15;
+      const flutter = info.id === "hummingbird" ? Math.sin(bird.phase * 60) * 0.9 : hop ? 0.5 : 0;
+      model.wings.forEach((wing, i) => (wing.rotation.z = (i ? -1 : 1) * flutter));
+    }
+  }
+
+  /** While birdwatching: the bird on screen nearest the middle of the view, if any. */
+  private birdOnScreen(): BirdSpot | undefined {
+    const v = new THREE.Vector3();
+    let best: { bird: BirdSpot; d: number } | undefined;
+    for (const bird of this.birds) {
+      if (distance(this.camTarget.x, this.camTarget.z, bird.x, bird.z) > 20) continue;
+      v.set(bird.x, bird.y + 0.15, bird.z).project(this.camera);
+      if (v.z > 1 || Math.abs(v.x) > 0.92 || Math.abs(v.y) > 0.9) continue;
+      const d = Math.hypot(v.x, v.y);
+      if (!best || d < best.d) best = { bird, d };
+    }
+    return best?.bird;
+  }
+
+  /** The closest bird within spotting range of the player, if any (unknown birds first). */
+  private get nearbyBird(): BirdSpot | undefined {
+    const p = this.player.pos;
+    return this.birds
+      .map((b) => ({ b, d: distance(p.x, p.z, b.x, b.z) + (isBirdFound(b.info.id) ? 100 : 0) }))
+      .filter(({ b }) => distance(p.x, p.z, b.x, b.z) < BIRD_SPOT_RANGE)
+      .sort((a, b) => a.d - b.d)[0]?.b;
+  }
+
+  private openBirdCard(bird: BirdSpot, heading: string) {
+    const info = bird.info;
+    const found = isBirdFound(info.id);
+    const hasFood = this.inventory.food > 0;
+    const choices: Array<{ code: string; key: string; label: string; disabled?: boolean; needsNote?: boolean; pick: () => void }> = found
+      ? [{ code: "KeyB", key: "B", label: "Close", pick: () => this.closeBirdCard() }]
+      : [
+          { code: "Digit1", key: "1", label: `Write it in my Bird Journal (+${JOURNAL_REWARD} coins)`, needsNote: true, pick: () => this.recordBird(bird, false) },
+          {
+            code: "Digit2", key: "2",
+            label: hasFood ? `Toss it a crumb, then write it down (uses 1 food, +${FEED_REWARD} coins)` : "Toss it a crumb (you have no food)",
+            disabled: !hasFood,
+            needsNote: true,
+            pick: () => this.recordBird(bird, true),
+          },
+          { code: "KeyB", key: "B", label: "Close (leave it be for now)", pick: () => this.closeBirdCard() },
+        ];
+    this.birdCard = { bird, choices: choices.map((c) => ({ ...c, disabled: c.disabled })) };
+    this.player.clearAttackRequest();
+    showBirdCard(
+      info,
+      found ? `In your Bird Journal (${foundBirdCount()}/${BIRDS.length})` : heading,
+      choices.map((c) => ({ key: c.key, label: c.label, disabled: c.disabled, needsNote: c.needsNote, onPick: c.pick })),
+      found ? "" : `Bird Journal: ${foundBirdCount()}/${BIRDS.length} found. Find them all for a reward!`,
+      getBirdNote(info.id),
+      (text) => setBirdNote(info.id, text),
+    );
+  }
+
+  private closeBirdCard() {
+    this.birdCard = undefined;
+    hideBirdCard();
+  }
+
+  private recordBird(bird: BirdSpot, fed: boolean) {
+    // Coins only for real birdwatching: something has to be written in the notebook.
+    if (getBirdNote(bird.info.id).trim().length < MIN_NOTE_LENGTH) return;
+    if (fed) this.inventory = removeInventoryItem(this.inventory, "food");
+    markBirdFound(bird.info.id);
+    const coins = fed ? FEED_REWARD : JOURNAL_REWARD;
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.floatText(`+${coins} coins`, bird.x, bird.y + 0.6, bird.z, "#ffe08a");
+    playChestOpen();
+    this.closeBirdCard();
+    const count = foundBirdCount();
+    if (count === BIRDS.length) {
+      addBonusMaxHp(BIRD_EXPERT_HEARTS);
+      this.player.maxHp += BIRD_EXPERT_HEARTS;
+      this.player.heal(BIRD_EXPERT_HEARTS);
+      playQuestComplete();
+      this.say(`Bird Expert! You found all ${BIRDS.length} birds. (+${BIRD_EXPERT_HEARTS} max heart)`, 6000);
+    } else {
+      this.say(`${fed ? `The ${bird.info.name} hops closer and sings for you! ` : ""}Added to your Bird Journal (${count}/${BIRDS.length}).`, 3500);
+    }
+  }
+
+  /** While a bird card is open the game waits; returns true if it is open. */
+  private updateBirdCard(): boolean {
+    const card = this.birdCard;
+    if (!card) return false;
+    const written = getBirdNote(card.bird.info.id).trim().length >= MIN_NOTE_LENGTH;
+    for (const choice of card.choices) {
+      if (!choice.disabled && (!choice.needsNote || written) && this.input.justPressed(choice.code)) {
+        choice.pick();
+        return true;
+      }
+    }
+    if (this.input.justPressed("KeyB") || this.input.justPressed("KeyX") || this.input.justPressed("Escape")) {
+      this.closeBirdCard();
+    }
+    return true;
+  }
+
+  private get onBinocularDeck(): boolean {
+    const p = this.player.pos;
+    return this.area === "world" && distance(p.x, p.z, BALCONY.x, BALCONY.y) < 4.6;
+  }
+
+  private startBinoculars() {
+    // Start out looking south over the trees in front of the balcony.
+    this.binoculars = { x: BALCONY.x, z: BALCONY.y + 8, since: this.now };
+    this.player.clearAttackRequest();
+  }
+
+  private stopBinoculars() {
+    this.binoculars = undefined;
+    setBinocularView(false);
+  }
+
+  /**
+   * Looking through the balcony binoculars: arrow keys (or WASD) move the view,
+   * Hold the view on a bird and press SPACE (or E) to look at it.
+   * The game waits meanwhile; returns true while looking.
+   */
+  private updateBinoculars(dt: number): boolean {
+    const view = this.binoculars;
+    if (!view) return false;
+    const input = this.input;
+    if (this.birdCard) return true;
+    if (input.justPressed("KeyB") || input.justPressed("Escape")) {
+      this.stopBinoculars();
+      return true;
+    }
+    const inRange = this.birds.filter((b) => distance(b.x, b.z, BALCONY.x, BALCONY.y) < BINOCULAR_RANGE);
+    let mx = 0;
+    let mz = 0;
+    if (input.isDown("ArrowLeft", "KeyA")) mx -= 1;
+    if (input.isDown("ArrowRight", "KeyD")) mx += 1;
+    if (input.isDown("ArrowUp", "KeyW")) mz -= 1;
+    if (input.isDown("ArrowDown", "KeyS")) mz += 1;
+    const speed = 9;
+    view.x += mx * speed * dt;
+    view.z += mz * speed * dt;
+    // Stay within what the binoculars can reach.
+    const dx = view.x - BALCONY.x;
+    const dz = view.z - BALCONY.y;
+    const d = Math.hypot(dx, dz);
+    if (d > BINOCULAR_RANGE) {
+      view.x = BALCONY.x + (dx / d) * BINOCULAR_RANGE;
+      view.z = BALCONY.y + (dz / d) * BINOCULAR_RANGE;
+    }
+    // Any bird you can see in the binoculars (the one nearest the middle) can be looked at.
+    const centered = this.birdOnScreen();
+    if (centered !== view.target) {
+      view.target = centered;
+      view.since = this.now;
+    }
+    const found = centered && isBirdFound(centered.info.id);
+    const caption = centered
+      ? found ? `${centered.info.name} is in view · SPACE look again` : "A bird is in view! Press SPACE to see what it is"
+      : `${inRange.filter((b) => !isBirdFound(b.info.id)).length} unknown birds nearby. Look around the tree tops!`;
+    setBinocularView(true, `${caption}\n← ↑ → ↓ look around · B stop birdwatching`);
+    if (centered && (input.justPressed("KeyE") || input.justPressed("Space"))) this.openBirdCard(centered, found ? "Through the binoculars" : "Spotted through the binoculars!");
+    return true;
+  }
+
+  private readBalconySign() {
+    this.say(
+      "BIRDWATCH BALCONY: Walk up the stairs, or stand close by, and press E to look through the binoculars. " +
+        "Use the arrow keys to look around the tree tops. Birds hide in the leaves, so look carefully! " +
+        "When a bird is on screen, press SPACE to see its photo and facts and add it to your Bird Journal. Press B to close a bird card, and B again to stop birdwatching.",
+      9000,
+    );
+  }
+
+  /** Bird Journal page for the inventory screen. */
+  private birdJournal(): BirdJournal {
+    return {
+      header: `Found ${foundBirdCount()} of ${BIRDS.length}. Walk up to birds in the trees, or use the binoculars on the Birdwatch Balcony by the market. Write your own notes in the boxes beside each bird you find.`,
+      entries: BIRDS.map((b) => {
+        const found = isBirdFound(b.id);
+        return {
+          id: b.id,
+          found,
+          title: found ? `${b.name} (${b.scientific})` : "???",
+          detail: found ? b.facts.map((f) => `• ${f}`).join("\n") : `Hint: ${b.hint}`,
+          note: getBirdNote(b.id),
+        };
+      }),
+    };
   }
 
   private addBonfire(index: number) {
@@ -438,16 +863,34 @@ export class Game {
   private spawnEnemies() {
     for (const enemy of this.enemies) this.worldGroup.remove(enemy.root);
     this.enemies = [];
+    this.burnedSkeletons = 0;
     const rng = new Rng("enemy-seed");
-    const kinds: EnemyKind[] = ["slime", "crab", "mushroom"];
-    for (let i = 0; i < 34; i++) {
+    this.spawnEnemyBatch(rng, BASIC_KINDS, 34);
+    if (getElderQuest().completed) this.spawnEliteEnemies();
+  }
+
+  /** Orc brutes and wraiths: unlocked by finishing the Elder's quest. */
+  private spawnEliteEnemies() {
+    if (this.enemies.some((e) => e.elite)) return;
+    this.spawnEnemyBatch(new Rng("elite-seed"), ELITE_KINDS, 14);
+  }
+
+  private spawnEnemyBatch(rng: Rng, kinds: EnemyKind[], count: number) {
+    for (let i = 0; i < count; i++) {
       let tx = 0;
       let tz = 0;
-      for (let attempt = 0; attempt < 100; attempt++) {
+      let ok = false;
+      for (let attempt = 0; attempt < 100 && !ok; attempt++) {
         tx = rng.between(4, WORLD_COLS - 4);
         tz = rng.between(4, WORLD_ROWS - 4);
-        if (!isWaterTile(tx, tz) && !isBridgeTile(tx, tz) && !this.collision.hits(tx + 0.5, tz + 0.5, 0.3)) break;
+        ok =
+          !isWaterTile(tx, tz) &&
+          !isBridgeTile(tx, tz) &&
+          !this.collision.hits(tx + 0.5, tz + 0.5, 0.3) &&
+          // Keep the start (in front of the market) safe.
+          distance(tx + 0.5, tz + 0.5, DEFAULT_SPAWN.x, DEFAULT_SPAWN.y) > SPAWN_SAFE_RADIUS;
       }
+      if (!ok) continue;
       const enemy = new Enemy(tx + 0.5, tz + 0.5, rng.pick(kinds));
       this.enemies.push(enemy);
       this.worldGroup.add(enemy.root);
@@ -545,11 +988,12 @@ export class Game {
     if (input.wheel) this.zoom = clamp(this.zoom + input.wheel * 0.1, 0.45, 2.2);
     if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
-    if (!this.busy && !this.updateInventoryScreen()) this.update(dt);
+    if (!this.busy && !this.updateShop() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.updateLighting();
     this.updateCamera(dt);
+    updateOcclusion(this.camera, this.player.pos.x, this.player.pos.z, true, this.player.elevation + this.player.jumpY);
     this.updateOverlays();
     this.renderer.render(this.scene, this.camera);
     input.endFrame();
@@ -560,16 +1004,33 @@ export class Game {
     const input = this.input;
     advanceClock(dt * 1000);
 
-    const { attacking } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
+    // Height under the player (stairs, balconies, lofts), applied when the model is placed this frame.
+    const before = { x: this.player.pos.x, z: this.player.pos.z };
+    this.player.elevation = this.heightAt(before.x, before.z, this.player.elevation);
+    const { attacking, spin } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
+    this.keepOnLevel(before);
+    if (this.area === "world") this.keepOutOfWater();
     SLOT_KEYS.forEach((code, index) => {
       if (input.justPressed(code)) this.selectInventoryItem(index);
     });
     if (input.justPressed("KeyC")) this.toggleShield();
 
+    if (spin && this.area === "world") this.spinAttack();
+    else if (spin) playSpin();
     if (this.area === "world") this.updateWorld(dt, attacking);
     else this.updateInterior(attacking);
 
     if (this.player.isDead && input.justPressed("KeyR")) this.retry();
+    if (input.justPressed("KeyK")) this.toast(this.player.isDead ? "You can't save while defeated." : this.saveCurrentGame());
+    if (now >= this.nextAutosaveAt) {
+      this.nextAutosaveAt = now + AUTOSAVE_MS;
+      if (!this.player.isDead) this.saveCurrentGame(true);
+    }
+    // Save within a couple of seconds whenever items, coins or progress change (a fish caught, a bird found...).
+    if (now >= this.nextChangeCheck) {
+      this.nextChangeCheck = now + 2000;
+      if (!this.player.isDead && this.progressFingerprint() !== this.savedFingerprint) this.saveCurrentGame(true);
+    }
 
     const night = getNightAmount();
     updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
@@ -579,30 +1040,77 @@ export class Game {
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/click move · 1-0/- select · SPACE use · E interact · C shield · P inventory · M map · wheel zoom",
+        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · P inventory · K save · M map · wheel zoom",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
     if (now > this.dialogueUntil) setHudLineVisible("dialogue", false);
     if (now > this.toastUntil) setHudLineVisible("toast", false);
   }
 
+  /** Ground height at a spot for the current area (the world, or a room with a loft). */
+  private heightAt(x: number, z: number, current: number): number {
+    if (this.area === "world") return groundHeightAt(x, z, current);
+    return this.interior?.room.heightAt(x, z, current) ?? 0;
+  }
+
+  /**
+   * No stepping off a balcony or loft edge, and no hopping up onto one from below:
+   * a step that changes your height too much is undone (sliding along the edge if it can).
+   */
+  private keepOnLevel(before: { x: number; z: number }) {
+    const p = this.player.pos;
+    const elev = this.player.elevation;
+    if (Math.hypot(p.x - before.x, p.z - before.z) > 1.5) return; // teleported (door, respawn)
+    const ok = (x: number, z: number) => Math.abs(this.heightAt(x, z, elev) - elev) <= 0.8;
+    if (ok(p.x, p.z)) return;
+    if (ok(p.x, before.z)) p.z = before.z;
+    else if (ok(before.x, p.z)) p.x = before.x;
+    else {
+      p.x = before.x;
+      p.z = before.z;
+    }
+  }
+
+  /** The player can't swim: if anything pushes them into the sea or the pond, put them back on land. */
+  private keepOutOfWater() {
+    const p = this.player.pos;
+    const tx = Math.floor(p.x);
+    const tz = Math.floor(p.z);
+    if (isWaterTile(tx, tz) || isPondWater(tx, tz)) {
+      this.player.setPosition(this.lastSafePos.x, this.lastSafePos.z);
+    } else {
+      this.lastSafePos.x = p.x;
+      this.lastSafePos.z = p.z;
+    }
+  }
+
   private updateWorld(dt: number, attacking: boolean) {
     const now = this.now;
     const p = this.player;
 
+    // Skeletons burn up in daylight and rise again after dark.
+    const night = getNightAmount();
+    const day = night < 0.25;
+    if (night >= 0.6 && this.burnedSkeletons > 0) {
+      this.spawnEnemyBatch(new Rng(`skeletons-${Math.floor(now)}`), ["skeleton"], this.burnedSkeletons);
+      this.burnedSkeletons = 0;
+    }
     for (const enemy of this.enemies) {
+      // Under a tree, a roof or an awning, the sun can't reach them.
+      enemy.sunlight(day && !(enemy.burnsInDaylight && !enemy.dead && isShaded(enemy.pos.x, enemy.pos.z, this.world.trees)), now);
       enemy.update(dt, now, p.isDead ? -999 : p.pos.x, p.isDead ? -999 : p.pos.z, this.collision);
       if (enemy.dead || p.isDead || p.isInvulnerable(now)) continue;
-      if (distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) < ENEMY_TOUCH) {
+      if (distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) < enemy.reach) {
         if (p.isShieldRaised) {
           if (p.blockDamage(enemy.pos.x, enemy.pos.z, now)) this.setMessage("You blocked the hit with your shield!");
         } else {
-          p.takeDamage(0.5, enemy.pos.x, enemy.pos.z, now);
+          p.takeDamage(enemy.damage, enemy.pos.x, enemy.pos.z, now);
         }
       }
     }
     this.enemies = this.enemies.filter((enemy) => {
       if (!enemy.gone) return true;
+      if (enemy.burnedUp) this.burnedSkeletons++;
       this.worldGroup.remove(enemy.root);
       return false;
     });
@@ -613,11 +1121,16 @@ export class Game {
       else if (item === "sword") this.swingSword();
       else if (item === "axe") this.chopTree();
       else if (item === "rock") this.throwRock();
+      else if (item === "pickaxe") this.mineBoulder();
       else if (item === "fishingRod" || item === "bow" || item === "shield") p.swing(now);
     }
 
     for (const npc of this.npcs) npc.update(dt, now, this.collision);
+    this.updateBoulders();
+    if (this.input.justPressed("KeyU") && !p.isDead) this.buildHouse();
     this.updateFishBubbles();
+    this.updateSeaLine();
+    this.updateBirds(dt);
     this.updatePickups();
     this.updateRocks(dt);
     this.updateWorldAnimation(dt);
@@ -686,12 +1199,28 @@ export class Game {
 
   private swingSword() {
     const p = this.player;
-    p.swing(this.now);
+    if (!p.canSlash(this.now)) return;
+    p.slash(this.now);
     playSwing();
-    const hit = p.ahead(SWORD_REACH);
     for (const enemy of this.enemies) {
-      if (enemy.dead || distance(hit.x, hit.z, enemy.pos.x, enemy.pos.z) >= SWORD_RANGE) continue;
+      if (enemy.dead) continue;
+      const dx = enemy.pos.x - p.pos.x;
+      const dz = enemy.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= SLASH_RADIUS) continue;
+      if (d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < SLASH_ARC_COS) continue;
       enemy.takeDamage(1, p.pos.x, p.pos.z, this.now);
+      if (enemy.dead) this.onEnemyKilled(enemy);
+    }
+  }
+
+  /** Released a full sword charge: hit everything around the player. */
+  private spinAttack() {
+    const p = this.player;
+    playSpin();
+    for (const enemy of this.enemies) {
+      if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
+      enemy.takeDamage(SPIN_DAMAGE, p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
   }
@@ -716,6 +1245,10 @@ export class Game {
       .filter(({ forward, sideways }) => forward >= -0.25 && forward <= 1.75 && sideways <= 1.05)
       .sort((a, b) => a.d - b.d)[0]?.t;
     if (!tree) return;
+    if (tree.birdId) {
+      this.setMessage("A bird is nesting in this tree. Let's leave it be!");
+      return;
+    }
     tree.hits++;
     playSwing();
     if (tree.hits < 3) {
@@ -733,6 +1266,168 @@ export class Game {
     this.world.stumps.add(stump);
     for (let i = 0; i < 3; i++) this.spawnPickup("wood", tree.x + (i - 1) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
     this.setMessage("Tree chopped! Pick up the 3 wood nearby.");
+  }
+
+  // --- Mining and building --------------------------------------------------------
+
+  /** Big grey boulders: a cluster outside the old mine, and more scattered over every island. */
+  private placeBoulders() {
+    const rng = new Rng("boulders");
+    const exclusions = getOpenGroundExclusions();
+    const spots: Array<{ x: number; z: number }> = [];
+    // Never on (or right beside) a road or path, or on the mine's rails.
+    const paths = getVillagePaths();
+    const onPath = (x: number, z: number) =>
+      paths.some((r) => x > r.x - 1.2 && x < r.x + r.width + 1.2 && z > r.y - 1.2 && z < r.y + r.height + 1.2) ||
+      (Math.abs(x - MINE.x) < 2.2 && z > MINE.y - 1 && z < MINE.y + 5);
+    const free = (x: number, z: number) =>
+      !onPath(x, z) &&
+      !isWaterTile(Math.floor(x), Math.floor(z)) &&
+      !isBridgeTile(Math.floor(x), Math.floor(z)) &&
+      !this.collision.hits(x, z, 0.8) &&
+      // None around where you start (same as monsters).
+      distance(x, z, DEFAULT_SPAWN.x, DEFAULT_SPAWN.y) > SPAWN_SAFE_RADIUS &&
+      spots.every((s) => distance(s.x, s.z, x, z) > 2.2);
+    for (let i = 0; i < 400 && spots.length < 12; i++) {
+      // In the yard in front of the mine.
+      const x = MINE.x + rng.float(-11, 11);
+      const z = MINE.y + rng.float(1.5, 8);
+      if (free(x, z) && isIslandTile(Math.floor(x), Math.floor(z))) spots.push({ x, z });
+    }
+    for (let i = 0; i < 4000 && spots.length < 50; i++) {
+      const tx = rng.between(2, WORLD_COLS - 2);
+      const tz = rng.between(2, WORLD_ROWS - 2);
+      if (isOpenGround(tx, tz, exclusions) && free(tx + 0.5, tz + 0.5)) spots.push({ x: tx + 0.5, z: tz + 0.5 });
+    }
+    for (const { x, z } of spots) this.boulders.push(this.makeBoulder(rng, x, z, this.worldGroup, this.collision));
+  }
+
+  private makeBoulder(rng: Rng, x: number, z: number, parent: THREE.Object3D, collision: Collision): Boulder {
+    const mesh = new THREE.Group();
+    const greys = [0x7b8180, 0x8c8a86, 0x6f7473];
+    mesh.add(boxMesh(1.1, 0.75, 0.95, greys[rng.between(0, 2)], 0, 0, 0));
+    mesh.add(boxMesh(0.75, 0.45, 0.7, greys[rng.between(0, 2)], rng.float(-0.15, 0.15), 0.7, rng.float(-0.1, 0.1)));
+    mesh.add(boxMesh(0.45, 0.35, 0.4, greys[rng.between(0, 2)], 0.45, 0, 0.4));
+    // Little sparkly flecks so they stand out from the decoration rocks.
+    for (let k = 0; k < 3; k++) mesh.add(boxMesh(0.1, 0.1, 0.04, 0xd8dde0, rng.float(-0.35, 0.35), rng.float(0.2, 0.6), 0.49));
+    mesh.position.set(x, 0, z);
+    mesh.rotation.y = rng.float(-0.4, 0.4);
+    mesh.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
+    });
+    parent.add(mesh);
+    return { x, z, mesh, solid: collision.add(x, z, 1.0, 0.9), hits: 0, respawnAt: 0 };
+  }
+
+  /** Boulders where the player is: out in the world, or down in the cave. */
+  private get activeBoulders(): Boulder[] {
+    return this.area === "world" ? this.boulders : this.caveBoulders;
+  }
+
+  private mineBoulder() {
+    const p = this.player;
+    p.swing(this.now);
+    const boulder = this.activeBoulders
+      .filter((b) => !b.respawnAt)
+      .map((b) => {
+        const dx = b.x - p.pos.x;
+        const dz = b.z - p.pos.z;
+        return { b, d: Math.hypot(dx, dz), forward: dx * p.facing.x + dz * p.facing.z, sideways: Math.abs(dx * p.facing.z - dz * p.facing.x) };
+      })
+      .filter(({ d, forward, sideways }) => d < 1.9 && forward >= -0.25 && sideways <= 1.2)
+      .sort((a, b) => a.d - b.d)[0]?.b;
+    if (!boulder) return;
+    playPickaxe();
+    boulder.hits++;
+    if (boulder.hits < BOULDER_HITS) {
+      // Chips fly and the boulder shrinks a little with each hit.
+      boulder.mesh.scale.setScalar(1 - boulder.hits * 0.15);
+      this.floatText("*clink*", boulder.x, 1.3, boulder.z, "#d8dde0", 500);
+      return;
+    }
+    boulder.hits = 0;
+    boulder.respawnAt = this.now + BOULDER_RESPAWN_MS;
+    boulder.mesh.visible = false;
+    boulder.solid.enabled = false;
+    let inventory = this.inventory;
+    for (let i = 0; i < BOULDER_ROCKS; i++) inventory = addInventoryItem(inventory, "rock");
+    // Every so often there's something shiny inside.
+    const luck = this.area === "world" ? 1 : 2;
+    const roll = Math.random();
+    const find =
+      roll < EMERALD_CHANCE * luck ? "emerald"
+      : roll < (EMERALD_CHANCE + GOLD_CHANCE) * luck ? "gold"
+      : roll < (EMERALD_CHANCE + GOLD_CHANCE) * luck + FOOLS_GOLD_CHANCE ? "foolsGold"
+      : undefined;
+    if (find) inventory = addInventoryItem(inventory, find);
+    this.inventory = inventory;
+    this.floatText(`+${BOULDER_ROCKS} rocks`, boulder.x, 1.2, boulder.z, "#d8dde0");
+    if (find === "foolsGold") {
+      playChestOpen();
+      this.floatText("✨ gold...?", boulder.x, 2.0, boulder.z, "#d9c66a", 1800);
+      this.setMessage(`Something shiny! Oh... it's FOOL'S GOLD. The market only pays ${GEM_PRICES.foolsGold} coins for it.`);
+      return;
+    }
+    if (find) {
+      playQuestComplete();
+      this.floatText(find === "emerald" ? "💎 EMERALD!" : "✨ GOLD!", boulder.x, 2.0, boulder.z, find === "emerald" ? "#5cf09a" : "#ffd84a", 2200);
+      this.setMessage(find === "emerald" ? `WOW, a rare EMERALD! The market pays ${GEM_PRICES.emerald} coins for it.` : `You found GOLD! The market pays ${GEM_PRICES.gold} coins for it.`);
+      return;
+    }
+    const rocks = inventory.rock;
+    this.setMessage(rocks >= HOUSE_ROCKS ? `You have ${rocks} rocks! Press U to build a house right here.` : `+${BOULDER_ROCKS} rocks (${rocks}/${HOUSE_ROCKS} to build a house).`);
+  }
+
+  /** Mined boulders grow back after a while (once nobody is standing in the way). */
+  private updateBoulders() {
+    for (const b of this.activeBoulders) {
+      if (!b.respawnAt || this.now < b.respawnAt) continue;
+      if (distance(this.player.pos.x, this.player.pos.z, b.x, b.z) < 1.5) continue;
+      b.respawnAt = 0;
+      b.mesh.visible = true;
+      b.mesh.scale.setScalar(1);
+      b.solid.enabled = true;
+    }
+  }
+
+  /** U with enough rocks: build a stone house just north of you, with its door where you stand. */
+  private buildHouse() {
+    if (this.area !== "world" || this.player.elevation > 0.5) return;
+    const inventory = this.inventory;
+    if (inventory.rock < HOUSE_ROCKS) {
+      this.setMessage(`You need ${HOUSE_ROCKS} rocks to build a house (you have ${inventory.rock}). Mine boulders with your pickaxe.`);
+      return;
+    }
+    const p = this.player.pos;
+    const x = Math.floor(p.x) - 4;
+    const y = Math.floor(p.z) - BUILDING_DEPTH - 1;
+    // The whole plot (plus a step in front of the door) has to be clear, dry land.
+    for (let ty = y; ty <= y + BUILDING_DEPTH; ty++) {
+      for (let tx = x; tx < x + BUILDING_WIDTH; tx++) {
+        const blocked =
+          !isIslandTile(tx, ty) || isWaterTile(tx, ty) || isPondWater(tx, ty) || isBridgeTile(tx, ty) || this.collision.hits(tx + 0.5, ty + 0.5, 0.45);
+        if (blocked) {
+          this.setMessage("Not enough room here. Find a clear spot with open ground to the north (9 wide, 7 deep).");
+          return;
+        }
+      }
+    }
+    if (this.world.doors.some((d) => Math.abs(d.x - (x + 4.5)) < 9 && Math.abs(d.z - (y + 5.5)) < 7)) {
+      this.setMessage("Too close to another house. Try a little farther away.");
+      return;
+    }
+    this.inventory = { ...inventory, rock: inventory.rock - HOUSE_ROCKS };
+    addPlayerHouse(x, y);
+    this.raisePlayerHouse(x, y, getPlayerHouses().length - 1);
+    playBuild();
+    this.floatText("New house!", x + 4.5, 3.5, y + 6, "#fff2b3", 1500);
+    this.setMessage("You built a house! Walk up to the door and press E to go inside.");
+  }
+
+  private raisePlayerHouse(x: number, y: number, index: number) {
+    const spot: BuildingSpot = { id: `player-house-${index}`, x, y, variant: "stone" };
+    const door = buildPlayerHouse(this.worldGroup, this.collision, spot, ALL_BUILDINGS.length + 10 + index, this.world.windowMaterial, this.world.lights);
+    this.world.doors.push(door);
   }
 
   private throwRock() {
@@ -872,6 +1567,121 @@ export class Game {
     this.setMessage("You caught a fish!");
   }
 
+  /** The sea tile next to the player that best matches where they are facing. */
+  private nearestSeaWater(): { x: number; z: number } | undefined {
+    const p = this.player;
+    let best: { x: number; z: number; score: number } | undefined;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const tx = Math.floor(p.pos.x) + dx;
+        const tz = Math.floor(p.pos.z) + dz;
+        if (!isWaterTile(tx, tz)) continue;
+        const cx = tx + 0.5 - p.pos.x;
+        const cz = tz + 0.5 - p.pos.z;
+        const d = Math.hypot(cx, cz);
+        if (d > 2.2) continue;
+        const score = d - (cx * p.facing.x + cz * p.facing.z) / (d || 1);
+        if (!best || score < best.score) best = { x: tx + 0.5, z: tz + 0.5, score };
+      }
+    }
+    return best && { x: best.x, z: best.z };
+  }
+
+  /**
+   * Where the cast lands: out past the white shore foam, in open water
+   * (no land on any side), as far as about 4 tiles in the way you face.
+   */
+  private seaCastSpot(near: { x: number; z: number }): { x: number; z: number } {
+    const p = this.player;
+    const openWater = (tx: number, tz: number) => {
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!isWaterTile(tx + dx, tz + dz)) return false;
+      return true;
+    };
+    // Aim the way the player faces, or straight from them toward the water if they face land.
+    let ax = p.facing.x;
+    let az = p.facing.z;
+    const tx0 = near.x - p.pos.x;
+    const tz0 = near.z - p.pos.z;
+    if (ax * tx0 + az * tz0 <= 0) {
+      const len = Math.hypot(tx0, tz0) || 1;
+      ax = tx0 / len;
+      az = tz0 / len;
+    }
+    let best: { x: number; z: number; score: number } | undefined;
+    for (let dz = -5; dz <= 5; dz++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        const tx = Math.floor(p.pos.x) + dx;
+        const tz = Math.floor(p.pos.z) + dz;
+        if (!openWater(tx, tz)) continue;
+        const cx = tx + 0.5 - p.pos.x;
+        const cz = tz + 0.5 - p.pos.z;
+        const d = Math.hypot(cx, cz);
+        if (d < 1.5 || d > 4.6) continue;
+        // Prefer straight ahead, about 3.5 tiles out.
+        const off = 1 - (cx * ax + cz * az) / d;
+        const score = off * 4 + Math.abs(d - 3.5);
+        if (!best || score < best.score) best = { x: tx + 0.5, z: tz + 0.5, score };
+      }
+    }
+    if (best) return { x: best.x, z: best.z };
+    // Nowhere open (a narrow channel): at least go past the shore tile.
+    return { x: near.x + ax * 1.2, z: near.z + az * 1.2 };
+  }
+
+  /** E with the rod by the sea: cast, or reel in (catching a fish only if one is biting). */
+  private useSeaLine() {
+    const line = this.seaLine;
+    this.player.swing(this.now);
+    if (!line) {
+      const near = this.nearestSeaWater();
+      if (!near) return;
+      const spot = this.seaCastSpot(near);
+      const bobber = new THREE.Group();
+      bobber.add(boxMesh(0.16, 0.12, 0.16, 0xe8402a, 0, 0, 0));
+      bobber.add(boxMesh(0.16, 0.08, 0.16, 0xffffff, 0, 0.12, 0));
+      bobber.position.set(spot.x, -0.34, spot.z);
+      this.worldGroup.add(bobber);
+      const biteAt = this.now + randomBetween(2200, 6000);
+      this.seaLine = { ...spot, bobber, biteAt, biteUntil: biteAt + 1500 };
+      return;
+    }
+    const biting = this.now >= line.biteAt && this.now < line.biteUntil;
+    this.reelInSeaLine();
+    if (!biting) {
+      this.setMessage(this.now < line.biteAt ? "Nothing yet. Wait for the bobber to dip!" : "Too slow, the fish got away.");
+      return;
+    }
+    // Sea fish are bigger than pond fish: sometimes you land two.
+    const count = Math.random() < 0.2 ? 2 : 1;
+    for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
+    this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
+    this.setMessage(count === 2 ? "A huge sea fish! It counts as 2 fish." : "You caught a sea fish!");
+  }
+
+  private reelInSeaLine() {
+    if (!this.seaLine) return;
+    this.worldGroup.remove(this.seaLine.bobber);
+    this.seaLine = undefined;
+  }
+
+  /** Bob the sea bobber; it dips hard while a fish is biting. Walking away or switching items reels it in. */
+  private updateSeaLine() {
+    const line = this.seaLine;
+    if (!line) return;
+    const p = this.player.pos;
+    if (this.selectedItem !== "fishingRod" || distance(p.x, p.z, line.x, line.z) > 6) {
+      this.reelInSeaLine();
+      return;
+    }
+    const biting = this.now >= line.biteAt && this.now < line.biteUntil;
+    line.bobber.position.y = biting ? -0.5 + Math.sin(this.now / 60) * 0.08 : -0.34 + Math.sin(this.now / 400) * 0.04;
+    if (this.now >= line.biteUntil) {
+      // Missed it: another fish will come along.
+      line.biteAt = this.now + randomBetween(2500, 6000);
+      line.biteUntil = line.biteAt + 1500;
+    }
+  }
+
   private craftBonfire() {
     let inventory = this.inventory;
     if (inventory.wood < 3) {
@@ -892,6 +1702,7 @@ export class Game {
     const e = this.input.justPressed("KeyE") && !p.isDead;
 
     const door = this.world.doors
+      .filter(() => p.elevation < 0.5) // not from up on a balcony
       .map((d) => ({ d, dist: distance(p.pos.x, p.pos.z, d.x, d.z + 0.5) }))
       .filter(({ dist }) => dist < 1.6)
       .sort((a, b) => a.dist - b.dist)[0]?.d;
@@ -902,6 +1713,27 @@ export class Game {
         door.solid.enabled = false;
         playDoorOpen();
       }
+      return;
+    }
+
+    const bird = this.nearbyBird;
+    if (bird) {
+      const known = isBirdFound(bird.info.id);
+      const where = (bird.info.habitat ?? "tree") === "tree" ? "in the tree" : bird.info.look.swims ? "on the water" : "over there";
+      setHudLine("prompt", this.showingMessage ? this.message : known ? `E  Look at the ${bird.info.name}` : `E  Look at the bird ${where}`, PROMPT);
+      if (!this.showingMessage && e) this.openBirdCard(bird, known ? "In your Bird Journal" : "You spotted a bird!");
+      return;
+    }
+
+    if (distance(p.pos.x, p.pos.z, BALCONY_SIGN.x, BALCONY_SIGN.y) < 1.5) {
+      setHudLine("prompt", "E  Read the sign", PROMPT);
+      if (e) this.readBalconySign();
+      return;
+    }
+
+    if (this.onBinocularDeck) {
+      setHudLine("prompt", this.showingMessage ? this.message : `E  Look through the binoculars (Bird Journal ${foundBirdCount()}/${BIRDS.length})`, PROMPT);
+      if (!this.showingMessage && e) this.startBinoculars();
       return;
     }
 
@@ -934,6 +1766,18 @@ export class Game {
       return;
     }
 
+    if (this.selectedItem === "fishingRod" && (this.seaLine || this.nearestSeaWater())) {
+      const line = this.seaLine;
+      const biting = line && this.now >= line.biteAt && this.now < line.biteUntil;
+      setHudLine(
+        "prompt",
+        this.showingMessage ? this.message : !line ? "E  Cast your line into the sea" : biting ? "A bite! Press E to reel it in!" : "Waiting for a bite... (E to reel in)",
+        PROMPT,
+      );
+      if (!this.showingMessage && e) this.useSeaLine();
+      return;
+    }
+
     const rock = this.world.rocks.find((r) => distance(p.pos.x, p.pos.z, r.x, r.z) < 1.3);
     if (rock) {
       setHudLine("prompt", "E  Pick up rock", PROMPT);
@@ -962,6 +1806,13 @@ export class Game {
       return;
     }
 
+    const boulder = this.boulders.find((b) => !b.respawnAt && distance(p.pos.x, p.pos.z, b.x, b.z) < 1.7);
+    if (boulder && !nearest) {
+      const selected = this.selectedItem === "pickaxe";
+      setHudLine("prompt", selected ? "SPACE / click  Mine rock" : this.inventory.pickaxe > 0 ? "Press H for your pickaxe to mine this rock" : "You need a pickaxe to mine rocks", PROMPT);
+      return;
+    }
+
     const tree = this.world.trees.find((t) => distance(p.pos.x, p.pos.z, t.x, t.z) < 1.6);
     if (tree && !nearest) {
       const axeSelected = this.selectedItem === "axe";
@@ -978,9 +1829,8 @@ export class Game {
 
     if (nearest.activity === "shopkeeper") {
       const coins = getCoins(this.registry.get("coins"));
-      setHudLine("prompt", `E Buy Food (5 coins) · F Sell Fish (4 coins) · You have ${coins}`, { ...PROMPT, fontSize: 11 });
-      if (e) this.buyFood();
-      if (this.input.justPressed("KeyF")) this.sellFish();
+      setHudLine("prompt", `E  Shop at the market (you have ${coins} coins)`, PROMPT);
+      if (e) this.openShop();
       return;
     }
 
@@ -995,26 +1845,87 @@ export class Game {
     }
   }
 
-  private buyFood() {
-    const coins = getCoins(this.registry.get("coins"));
-    if (coins < 5) {
-      this.say("Market Keeper: You need 5 coins to buy food.", 2400);
-      return;
-    }
-    this.registry.set("coins", changeCoins(coins, -5));
-    this.inventory = addInventoryItem(this.inventory, "food");
-    this.say("Market Keeper: You bought food for 5 coins.", 2400);
+  // --- The market shop ------------------------------------------------------------
+
+  private openShop() {
+    this.shop = { message: "" };
+    this.player.clearAttackRequest();
   }
 
-  private sellFish() {
-    const inventory = this.inventory;
-    if (inventory.fish < 1) {
-      this.say("Market Keeper: Bring me a fish and I'll pay 4 coins.", 2400);
+  private closeShop() {
+    this.shop = undefined;
+    hideShop();
+  }
+
+  /** How many of an item you have, counting the one in your hand and armor you're wearing. */
+  private ownedCount(id: InventoryItemId): number {
+    const inv = this.inventory;
+    let n = inv[id];
+    if (isHandEquipment(id) && this.selectedItem === id) n++;
+    if (id === "armor" && this.registry.get("armorEquipped") === true) n++;
+    return n;
+  }
+
+  private shopView(): ShopView {
+    const coins = getCoins(this.registry.get("coins"));
+    const label = (id: InventoryItemId) => INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+    return {
+      coins,
+      message: this.shop?.message ?? "",
+      buy: SHOP_STOCK.map((g, i) => ({ key: String(i + 1), id: g.id, label: label(g.id), price: g.price, have: this.ownedCount(g.id), disabled: coins < g.price })),
+      sell: SHOP_BUYS.map((g, i) => ({ key: SELL_KEYS[i].replace("Key", ""), id: g.id, label: label(g.id), price: g.price, have: this.inventory[g.id], disabled: this.inventory[g.id] < 1 })),
+    };
+  }
+
+  private shopBuy(id: InventoryItemId, price: number) {
+    const coins = getCoins(this.registry.get("coins"));
+    const name = INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+    if (coins < price) {
+      this.shop!.message = `Market Keeper: That ${name} costs ${price} coins. Come back when you have a few more!`;
       return;
     }
-    this.inventory = removeInventoryItem(inventory, "fish");
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), 4));
-    this.say("Market Keeper: You sold a fish for 4 coins.", 2400);
+    this.registry.set("coins", changeCoins(coins, -price));
+    this.inventory = addInventoryItem(this.inventory, id);
+    playChestOpen();
+    this.shop!.message = `Market Keeper: One ${name}, here you go! (-${price} coins)`;
+  }
+
+  private shopSell(id: InventoryItemId, price: number) {
+    const name = INVENTORY_ITEMS.find((i) => i.id === id)!.label;
+    if (this.inventory[id] < 1) {
+      this.shop!.message = `Market Keeper: You don't have any ${name} to sell.`;
+      return;
+    }
+    this.inventory = removeInventoryItem(this.inventory, id);
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), price));
+    playHeal();
+    this.shop!.message =
+      id === "foolsGold" ? `Market Keeper: Hmm, that's fool's gold, dear. I'll give you ${price} coins for it.`
+      : id === "emerald" ? `Market Keeper: An emerald! What a beauty. Here are ${price} coins!`
+      : `Market Keeper: Thank you! Here are ${price} coins for the ${name}.`;
+  }
+
+  /** While the shop is open the game waits; returns true so the rest of the frame is skipped. */
+  private updateShop(): boolean {
+    if (!this.shop) return false;
+    const input = this.input;
+    if (input.justPressed("KeyB") || input.justPressed("Escape")) {
+      this.closeShop();
+      return true;
+    }
+    SHOP_STOCK.forEach((g, i) => {
+      if (input.justPressed(`Digit${i + 1}`)) this.shopBuy(g.id, g.price);
+    });
+    SHOP_BUYS.forEach((g, i) => {
+      if (input.justPressed(SELL_KEYS[i])) this.shopSell(g.id, g.price);
+    });
+    setHudLineVisible("prompt", false);
+    showShop(this.shopView(), getItemIconUrl, (slot) => {
+      // Buy slots have number keys; sell slots have letter keys.
+      if (/^\d$/.test(slot.key)) this.shopBuy(slot.id, slot.price);
+      else this.shopSell(slot.id, slot.price);
+    });
+    return true;
   }
 
   private elderLine(): string {
@@ -1030,7 +1941,8 @@ export class Game {
       this.player.maxHp += 1;
       this.player.heal(1);
       playQuestComplete();
-      return "Wonderful, you've done it! Here — take this, it will serve you well. (+1 max HP)";
+      this.spawnEliteEnemies();
+      return "Wonderful, you've done it! Take this (+1 max HP). But beware: orc brutes and wraiths have come out of hiding. Charge your sword (hold SPACE) to fight them.";
     }
     return `You've cleared ${this.kills} of ${QUEST_KILL_TARGET} so far. Keep at it!`;
   }
@@ -1062,10 +1974,17 @@ export class Game {
       const target = door.open ? -1.9 : 0;
       door.mesh.rotation.y += (target - door.mesh.rotation.y) * 0.2;
       const z = door.zone;
-      if (door.open && !p.isDead && p.pos.x > z.minX && p.pos.x < z.maxX && p.pos.z > z.minZ && p.pos.z < z.maxZ && p.facing.z < 0) {
+      if (door.open && !p.isDead && p.elevation < 0.5 && p.pos.x > z.minX && p.pos.x < z.maxX && p.pos.z > z.minZ && p.pos.z < z.maxZ && p.facing.z < 0) {
         this.enterBuilding(door);
         return;
       }
+    }
+    // Walk into the dark mine mouth (heading north) to go down into the cave.
+    const mine = this.world.mineDoor;
+    const z = mine.zone;
+    if (!p.isDead && p.elevation < 0.5 && p.facing.z < 0 && p.pos.x > z.minX && p.pos.x < z.maxX && p.pos.z > z.minZ && p.pos.z < z.maxZ) {
+      this.enterBuilding(mine);
+      this.toast("You climb down into the old mine. Walk back out the bottom to leave.");
     }
   }
 
@@ -1086,13 +2005,16 @@ export class Game {
   private enterBuilding(door: Door) {
     this.transition(() => {
       const spot = door.spot;
-      const room = buildInterior(spot.variant, spot.id);
+      const room = buildInterior(spot.variant, spot.id, isTwoStory(spot));
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(0x0b0910);
       scene.add(room.group);
       const { hemi, sun } = this.addSkyLights(scene, 12);
-      hemi.intensity = 0.6;
-      sun.intensity = 1.1;
+      // The cave is lit only by torches; houses get a little daylight.
+      hemi.intensity = room.dark ? 0.22 : 0.6;
+      sun.intensity = room.dark ? 0.25 : 1.1;
+      const caveRng = new Rng(`cave-${Math.floor(this.now)}`);
+      this.caveBoulders = room.boulders.map((b) => this.makeBoulder(caveRng, b.x, b.z, room.group, room.collision));
       sun.position.set(room.cols / 2 - 6, 14, room.rows + 8);
       sun.target.position.set(room.cols / 2, 0, room.rows / 2);
       for (const l of room.lights) {
@@ -1106,7 +2028,8 @@ export class Game {
 
       const rng = new Rng(spot.id);
       const loot: InventoryItemId[] = ["food", rng.pick(["sword", "bow", "axe"] as const), rng.pick(["armor", "shield"] as const)];
-      const claimed = isChestClaimed(door.buildingId) || readClaimedChests(this.registry.get("claimedChests")).includes(spot.id);
+      // A house you built has an empty chest for storing your things, not loot.
+      const claimed = spot.id.startsWith("player-house") || isChestClaimed(door.buildingId) || readClaimedChests(this.registry.get("claimedChests")).includes(spot.id);
       this.interior = {
         room,
         scene,
@@ -1152,8 +2075,11 @@ export class Game {
     const p = this.player;
     if (attacking) {
       if (this.selectedItem === "food") this.eatFood();
+      else if (this.selectedItem === "sword") p.slash(this.now);
+      else if (this.selectedItem === "pickaxe") this.mineBoulder();
       else p.swing(this.now);
     }
+    this.updateBoulders();
     const lidTarget = state.chestOpen ? -1.2 : 0;
     room.chest.lid.rotation.x += (lidTarget - room.chest.lid.rotation.x) * 0.15;
     for (const child of state.scene.children) {
@@ -1162,6 +2088,14 @@ export class Game {
 
     if (p.pos.z > room.exit.minZ && p.pos.x > room.exit.minX && p.pos.x < room.exit.maxX) {
       this.exitBuilding();
+      return;
+    }
+
+    const caveRock = this.caveBoulders.find((b) => !b.respawnAt && distance(p.pos.x, p.pos.z, b.x, b.z) < 1.7);
+    if (caveRock) {
+      setHudLineVisible("storage", false);
+      const selected = this.selectedItem === "pickaxe";
+      setHudLine("prompt", this.showingMessage ? this.message : selected ? "SPACE / click  Mine rock" : "Press H for your pickaxe to mine this rock", PROMPT);
       return;
     }
 
@@ -1263,11 +2197,53 @@ export class Game {
       armorEquipped: this.registry.get("armorEquipped") === true,
       shieldRaised: this.player?.isShieldRaised ?? false,
       saveStatus: this.saveStatus,
+      quests: this.questLines(),
+      birdJournal: this.birdJournal(),
     });
+  }
+
+  /** Quest log for the inventory screen. */
+  private questLines(): string[] {
+    const elder = getElderQuest();
+    const kills = Math.min(this.kills, QUEST_KILL_TARGET);
+    const main = elder.completed
+      ? "★ MAIN: Clear the pests (Elder Moss) ✓ DONE\n   Orc brutes and wraiths now roam the islands. Charge your sword to beat them!"
+      : !elder.given
+        ? "★ MAIN: Talk to Elder Moss on the village green.\n   Finish it to unlock tougher monsters."
+        : `★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   Finish it to unlock tougher monsters.`;
+    const givers: Record<SideQuestId, string> = {
+      islandFish: "Tidewatch Fisher", lighthouseWood: "Lighthouse Keeper", meadowWood: "Meadow Guide",
+      fernBonfire: "Granny Fern", galeRocks: "Keeper Gale", brookFood: "Old Brook",
+    };
+    // Secret quests stay hidden until the elder has asked you.
+    const ids = (Object.keys(SIDE_QUESTS) as SideQuestId[]).filter((id) => !SIDE_QUESTS[id].secret || getSideQuest(id).given);
+    const side = ids.map((id) => {
+      const q = SIDE_QUESTS[id];
+      const state = getSideQuest(id);
+      const who = givers[id];
+      if (state.completed) return `• ${who}: ${q.needed} ${q.item} ✓ DONE`;
+      if (!state.given) return `• ${who}: talk to them to start this quest.`;
+      return `• ${who}: bring ${q.needed} ${q.item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.`;
+    });
+    return [main, ...side];
+  }
+
+  /** G (or the bar's notebook slot): open the Bird Journal notebook, or put it away. */
+  private toggleNotebook() {
+    if (this.inventoryOpen && this.inventoryPage === "birds") {
+      this.closeInventory();
+      return;
+    }
+    this.inventoryOpen = true;
+    this.inventoryPage = "birds";
+    this.player.clearAttackRequest();
   }
 
   private updateInventoryScreen(): boolean {
     const input = this.input;
+    // G takes items out of an open chest, so it only opens the notebook elsewhere.
+    const atOpenChest = this.interior?.chestOpen && distance(this.player.pos.x, this.player.pos.z, this.interior.room.chest.x, this.interior.room.chest.z) < 1.7;
+    if (input.justPressed("KeyG") && (this.inventoryOpen || !atOpenChest)) this.toggleNotebook();
     if (input.justPressed("KeyP")) {
       if (this.inventoryOpen) this.closeInventory();
       else {
@@ -1277,12 +2253,17 @@ export class Game {
       }
     }
     if (!this.inventoryOpen) return false;
-    if (input.justPressed("Escape")) {
+    if (input.justPressed("Escape") || input.justPressed("KeyB")) {
       this.closeInventory();
       return true;
     }
-    if (input.justPressed("ArrowLeft")) this.inventoryPage = "equipment";
-    if (input.justPressed("ArrowRight")) this.inventoryPage = "save";
+    const pageIndex = INVENTORY_PAGES.indexOf(this.inventoryPage);
+    if (this.inventoryPage === "save" && input.justPressed("Enter")) {
+      this.saveStatus = this.player.isDead ? "You can't save while defeated." : this.saveCurrentGame();
+      setSaveStatusText(this.saveStatus);
+    }
+    if (input.justPressed("ArrowLeft")) this.inventoryPage = INVENTORY_PAGES[Math.max(0, pageIndex - 1)];
+    if (input.justPressed("ArrowRight")) this.inventoryPage = INVENTORY_PAGES[Math.min(INVENTORY_PAGES.length - 1, pageIndex + 1)];
     this.refreshInventoryModal(true);
     return true;
   }
@@ -1294,11 +2275,32 @@ export class Game {
     this.refreshInventoryModal(false);
   }
 
-  private saveCurrentGame(): string {
+  /** Everything worth saving except the clock and position, to notice when something changed. */
+  private progressFingerprint(): string {
+    const { clock: _clock, ...progress } = getGameProgressSnapshot();
+    return JSON.stringify([this.inventory, this.registry.get("coins"), this.selectedItemIndex, this.registry.get("armorEquipped"), this.registry.get("houseStorage"), this.kills, this.player.maxHp, progress]);
+  }
+
+  /**
+   * Save the game. Automatic saves (auto = true) never overwrite a newer save
+   * made in another tab, so an old tab can't wipe out new progress; pressing
+   * K or SAVE GAME always saves.
+   */
+  private saveCurrentGame(auto = false): string {
+    if (auto && savedAt() > this.knownSaveAt) {
+      if (!this.warnedOtherTab) {
+        this.warnedOtherTab = true;
+        this.toast("This game was saved in another tab. Not autosaving here (press K to save this one).", 5000);
+      }
+      return this.saveStatus;
+    }
     const inside = this.area === "interior" && this.interior;
     const x = inside ? this.interior!.door.returnX : this.player.pos.x;
     const z = inside ? this.interior!.door.returnZ : this.player.pos.z;
     this.saveStatus = saveGame(this.registry, { x: x * SAVE_SCALE, y: z * SAVE_SCALE, hp: this.player.hp, kills: this.kills });
+    this.knownSaveAt = savedAt();
+    this.savedFingerprint = this.progressFingerprint();
+    this.warnedOtherTab = false;
     return this.saveStatus;
   }
 
@@ -1314,6 +2316,7 @@ export class Game {
       this.player.rest(this.now);
       this.player.rig.body.rotation.z = 0;
       this.player.setPosition(DEFAULT_SPAWN.x, DEFAULT_SPAWN.y);
+      this.lastSafePos = { x: DEFAULT_SPAWN.x, z: DEFAULT_SPAWN.y };
       this.kills = 0;
       for (const pickup of this.pickups) this.worldGroup.remove(pickup.mesh);
       this.pickups = [];
@@ -1430,24 +2433,50 @@ export class Game {
   private cameraOffset() {
     const inside = this.area === "interior";
     const z = this.zoom * (inside ? 0.7 : 1);
-    return new THREE.Vector3(0, 17 * z, 14 * z);
+    const yaw = this.activeYaw;
+    return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
+  }
+
+  /** Camera turn: only with the mouse option on, and only outdoors (rooms are built to be seen from the front). */
+  private get activeYaw(): number {
+    return settings.camera === "mouse" && this.area === "world" ? this.cameraYaw : 0;
   }
 
   private snapCamera() {
     const p = this.player.pos;
-    this.camTarget.set(p.x, 0.6, p.z);
-    this.camera.position.copy(this.camTarget).add(this.cameraOffset());
+    this.camTarget.set(p.x, 0.6 + this.player.elevation, p.z);
+    this.camOffset.copy(this.cameraOffset());
+    this.camera.position.copy(this.camTarget).add(this.camOffset);
     this.camera.lookAt(this.camTarget);
   }
 
   private updateCamera(dt: number) {
+    const view = this.binoculars;
+    if (view) {
+      const k = 1 - Math.exp(-dt * 6);
+      const lookY = view.target ? view.target.y + 0.2 : 2.6;
+      this.camTarget.x += (view.x - this.camTarget.x) * k;
+      this.camTarget.z += (view.z - this.camTarget.z) * k;
+      this.camTarget.y += (lookY - this.camTarget.y) * k;
+      const close = new THREE.Vector3(0, 3.2, 3.8);
+      this.camera.position.lerp(this.camTarget.clone().add(close), 1 - Math.exp(-dt * 6));
+      this.camera.lookAt(this.camTarget);
+      return;
+    }
+    // Right-drag turns the camera when the mouse option is on.
+    if (settings.camera === "mouse" && this.input.lookDX) this.cameraYaw -= this.input.lookDX * 0.008;
+    this.player.cameraYaw = this.activeYaw;
+    // Locked onto the player sideways, so uneven frame times can't make the view shake.
+    // Only height (stairs, balconies) and zoom ease in.
     const p = this.player.pos;
-    const k = 1 - Math.exp(-dt * 8);
-    this.camTarget.x += (p.x - this.camTarget.x) * k;
-    this.camTarget.z += (p.z - this.camTarget.z) * k;
-    this.camTarget.y = 0.6;
-    const desired = this.camTarget.clone().add(this.cameraOffset());
-    this.camera.position.lerp(desired, 1 - Math.exp(-dt * 10));
+    this.camTarget.x = p.x;
+    this.camTarget.z = p.z;
+    this.camTarget.y += (0.6 + this.player.elevation - this.camTarget.y) * (1 - Math.exp(-dt * 10));
+    // Turning snaps the offset straight to the new angle; zoom still eases in.
+    const wanted = this.cameraOffset();
+    if (this.input.lookDX) this.camOffset.copy(wanted);
+    else this.camOffset.lerp(wanted, 1 - Math.exp(-dt * 10));
+    this.camera.position.copy(this.camTarget).add(this.camOffset);
     this.camera.lookAt(this.camTarget);
   }
 

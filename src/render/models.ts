@@ -171,6 +171,28 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
     case "rock":
       add(0.3, 0.24, 0.28, 0x7b8180, 0, -0.1, 0.06);
       break;
+    case "gold": {
+      const gold = mat(0xf2c230, { emissive: 0x6b4a00, emissiveIntensity: 0.6 });
+      add(0.26, 0.2, 0.22, gold, 0, -0.05, 0);
+      add(0.16, 0.14, 0.16, gold, 0.12, 0.08, 0.04);
+      add(0.12, 0.1, 0.12, mat(0xffe07a, { emissive: 0x8a6a10 }), -0.08, 0.06, -0.05);
+      break;
+    }
+    case "foolsGold": {
+      // Pyrite: brassy little cubes, a bit paler and blockier than real gold.
+      const pyrite = mat(0xc9b25a, { emissive: 0x3a3010, emissiveIntensity: 0.4 });
+      add(0.2, 0.2, 0.2, pyrite, 0, -0.05, 0);
+      add(0.15, 0.15, 0.15, pyrite, 0.13, 0.06, 0.05);
+      add(0.12, 0.12, 0.12, mat(0xb39d4a), -0.1, 0.05, -0.04);
+      break;
+    }
+    case "emerald": {
+      const gem = mat(0x1fbf6a, { emissive: 0x0a5a2a, emissiveIntensity: 0.8 });
+      add(0.22, 0.3, 0.22, gem, 0, 0, 0).rotation.y = Math.PI / 4;
+      add(0.14, 0.14, 0.14, mat(0x7af0aa, { emissive: 0x1a7a4a }), 0, 0.2, 0).rotation.set(Math.PI / 4, Math.PI / 4, 0);
+      add(0.14, 0.14, 0.14, gem, 0, -0.2, 0).rotation.set(Math.PI / 4, Math.PI / 4, 0);
+      break;
+    }
     case "pickaxe":
       add(0.07, 1.0, 0.07, 0x8a5a32, 0, -0.2, 0);
       add(0.08, 0.1, 0.7, steel(), 0, 0.72, 0);
@@ -199,44 +221,154 @@ export function buildFish(color: number): THREE.Group {
 
 // --- Enemies ---------------------------------------------------------------------
 
-export type EnemyKindModel = "slime" | "crab" | "mushroom";
+export type EnemyKindModel = "goblin" | "skeleton" | "spider" | "orc" | "wraith";
 
-export function buildEnemy(kind: EnemyKindModel): { root: THREE.Group; body: THREE.Group } {
+export interface EnemyModel {
+  root: THREE.Group;
+  body: THREE.Group;
+  /** Leg pivots, swung while walking (spiders scuttle all eight). */
+  legs: THREE.Group[];
+  /** Arm pivots; arms[0] holds the weapon. */
+  arms: THREE.Group[];
+}
+
+const glowingEyes = (color: number) => mat(color, { emissive: color, emissiveIntensity: 2.2 });
+
+export function buildEnemy(kind: EnemyKindModel): EnemyModel {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const add = (w: number, h: number, d: number, color: number | THREE.Material, x: number, y: number, z: number) => {
+  const legs: THREE.Group[] = [];
+  const arms: THREE.Group[] = [];
+  const add = (w: number, h: number, d: number, color: number | THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = body) => {
     const m = boxMesh(w, h, d, color, x, y, z);
-    body.add(m);
+    parent.add(m);
     return m;
   };
-  if (kind === "slime") {
-    const goo = mat(0x35d6c0, { transparent: true, opacity: 0.88, roughness: 0.3 });
-    add(0.9, 0.55, 0.8, goo, 0, 0, 0);
-    add(0.6, 0.25, 0.55, goo, 0, 0.55, 0);
-    add(0.12, 0.16, 0.03, 0x1a1a1a, -0.18, 0.28, 0.41);
-    add(0.12, 0.16, 0.03, 0x1a1a1a, 0.18, 0.28, 0.41);
-    body.scale.setScalar(0.8);
-  } else if (kind === "crab") {
-    add(0.95, 0.34, 0.65, 0xd8553a, 0, 0.18, 0);
-    add(0.7, 0.12, 0.5, 0xe8735a, 0, 0.52, 0);
-    for (const s of [-1, 1]) {
-      add(0.06, 0.24, 0.06, 0xd8553a, s * 0.16, 0.5, 0.22);
-      add(0.12, 0.12, 0.08, 0x1a1a1a, s * 0.16, 0.72, 0.22);
-      add(0.32, 0.22, 0.3, 0xc44a32, s * 0.6, 0.2, 0.36);
-      for (const z of [-0.2, 0, 0.2]) add(0.3, 0.06, 0.06, 0xb84630, s * 0.55, 0.08, z);
+  /** A limb pivot at (x, y, z); parts added to it hang down from y = 0. */
+  const pivot = (x: number, y: number, z: number, list: THREE.Group[]) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    body.add(g);
+    list.push(g);
+    return g;
+  };
+
+  if (kind === "goblin") {
+    const skin = 0x6fa64a;
+    for (const x of [-0.13, 0.13]) {
+      const leg = pivot(x, 0.38, 0, legs);
+      add(0.16, 0.38, 0.18, 0x4a3a28, 0, -0.38, 0, leg);
+      add(0.2, 0.08, 0.26, 0x2e241a, 0, -0.38, 0.04, leg);
     }
-    body.scale.setScalar(0.8);
+    add(0.5, 0.42, 0.34, 0x7a5a32, 0, 0.36, 0); // ragged tunic
+    add(0.54, 0.08, 0.36, 0x3a2a1a, 0, 0.42, 0); // belt
+    add(0.56, 0.48, 0.48, skin, 0, 0.78, 0.02); // big head
+    for (const s of [-1, 1]) {
+      const ear = add(0.34, 0.1, 0.08, skin, s * 0.4, 1.0, 0);
+      ear.rotation.z = s * 0.45;
+      add(0.11, 0.08, 0.03, glowingEyes(0xff3a1e), s * 0.13, 1.0, 0.27);
+    }
+    add(0.18, 0.06, 0.03, 0x2a1a12, 0, 0.86, 0.27); // grin
+    add(0.05, 0.06, 0.03, 0xf4eed8, 0.05, 0.82, 0.28); // fang
+    add(0.12, 0.12, 0.1, 0x5a8f3a, 0, 0.92, 0.29); // nose
+    const club = pivot(0.33, 0.7, 0, arms);
+    add(0.13, 0.38, 0.15, skin, 0, -0.38, 0, club);
+    add(0.08, 0.5, 0.08, 0x6b4a2a, 0, -0.38, 0.22, club).rotation.x = Math.PI / 2;
+    add(0.18, 0.2, 0.18, 0x5a3e24, 0, -0.42, 0.5, club);
+    const off = pivot(-0.33, 0.7, 0, arms);
+    add(0.13, 0.38, 0.15, skin, 0, -0.38, 0, off);
+    root.scale.setScalar(0.95);
+  } else if (kind === "skeleton") {
+    const bone = 0xe6e1cf;
+    for (const x of [-0.12, 0.12]) {
+      const leg = pivot(x, 0.62, 0, legs);
+      add(0.09, 0.6, 0.09, bone, 0, -0.62, 0, leg);
+      add(0.16, 0.06, 0.2, bone, 0, -0.62, 0.04, leg);
+    }
+    add(0.4, 0.1, 0.22, bone, 0, 0.6, 0); // pelvis
+    add(0.08, 0.5, 0.08, bone, 0, 0.66, -0.04); // spine
+    for (const y of [0.82, 0.94, 1.06]) add(0.46, 0.05, 0.28, bone, 0, y, 0); // ribs
+    add(0.56, 0.08, 0.24, bone, 0, 1.14, 0); // shoulders
+    add(0.42, 0.4, 0.4, bone, 0, 1.24, 0.02); // skull
+    for (const s of [-1, 1]) {
+      add(0.12, 0.12, 0.03, 0x14100c, s * 0.1, 1.4, 0.22);
+      add(0.06, 0.06, 0.03, glowingEyes(0xff2a1a), s * 0.1, 1.43, 0.235);
+    }
+    add(0.28, 0.08, 0.06, 0x14100c, 0, 1.28, 0.21); // teeth gap
+    const sword = pivot(0.33, 1.14, 0, arms);
+    add(0.08, 0.56, 0.08, bone, 0, -0.56, 0, sword);
+    add(0.05, 0.75, 0.03, 0x8a7a66, 0, -0.56, 0.4, sword).rotation.x = Math.PI / 2; // rusty blade
+    add(0.22, 0.05, 0.06, 0x5a4a3a, 0, -0.58, 0.06, sword);
+    const off = pivot(-0.33, 1.14, 0, arms);
+    add(0.08, 0.56, 0.08, bone, 0, -0.56, 0, off);
+    root.scale.setScalar(0.72);
+  } else if (kind === "spider") {
+    const shell = 0x2b2233;
+    add(0.5, 0.32, 0.5, shell, 0, 0.3, 0.22); // head and body
+    add(0.8, 0.6, 0.82, 0x3a2c44, 0, 0.32, -0.42); // abdomen
+    add(0.5, 0.08, 0.5, 0xb02a2a, 0, 0.92, -0.42); // red mark
+    for (const [x, y] of [[-0.12, 0.52], [0.12, 0.52], [-0.06, 0.44], [0.06, 0.44], [-0.2, 0.42], [0.2, 0.42]]) {
+      add(0.07, 0.07, 0.03, glowingEyes(0xff2a1a), x, y, 0.47);
+    }
+    add(0.06, 0.14, 0.06, 0x1a141f, -0.08, 0.2, 0.47); // fangs
+    add(0.06, 0.14, 0.06, 0x1a141f, 0.08, 0.2, 0.47);
+    for (const s of [-1, 1]) {
+      for (const [i, z] of [0.32, 0.12, -0.08, -0.28].entries()) {
+        const leg = pivot(s * 0.24, 0.42, z, legs);
+        leg.rotation.y = s * (0.35 - i * 0.25);
+        const upper = add(0.62, 0.08, 0.08, 0x1f1826, s * 0.3, 0.12, 0, leg);
+        upper.rotation.z = s * 0.55;
+        const lower = add(0.08, 0.5, 0.08, 0x1f1826, s * 0.6, -0.42, 0, leg);
+        lower.rotation.z = -s * 0.25;
+      }
+    }
+    root.scale.setScalar(0.7);
+  } else if (kind === "orc") {
+    const skin = 0x4f6e36;
+    const iron = mat(0x6d7177, { metalness: 0.5, roughness: 0.5 });
+    for (const x of [-0.22, 0.22]) {
+      const leg = pivot(x, 0.6, 0, legs);
+      add(0.3, 0.6, 0.32, 0x3a2e24, 0, -0.6, 0, leg);
+      add(0.34, 0.14, 0.4, 0x22201e, 0, -0.6, 0.04, leg);
+    }
+    add(0.95, 0.75, 0.6, skin, 0, 0.6, 0); // big chest
+    add(1.0, 0.5, 0.64, iron, 0, 0.72, 0); // chest plate
+    add(0.36, 0.36, 0.05, 0xb02a2a, 0, 0.86, 0.33); // war paint badge
+    for (const s of [-1, 1]) add(0.4, 0.18, 0.5, iron, s * 0.6, 1.3, 0); // pauldrons
+    add(0.6, 0.55, 0.55, skin, 0, 1.35, 0.06); // head
+    add(0.64, 0.12, 0.6, 0x2a2622, 0, 1.78, 0.04); // brow band
+    for (const s of [-1, 1]) {
+      add(0.14, 0.1, 0.03, glowingEyes(0xff3a10), s * 0.14, 1.62, 0.34);
+      add(0.08, 0.2, 0.08, 0xf2ecd6, s * 0.18, 1.38, 0.33); // tusks
+    }
+    add(0.4, 0.08, 0.04, 0x1a1410, 0, 1.46, 0.34);
+    const axe = pivot(0.62, 1.22, 0, arms);
+    add(0.26, 0.7, 0.28, skin, 0, -0.7, 0, axe);
+    add(0.1, 1.2, 0.1, 0x5a3a22, 0, -0.75, 0.55, axe).rotation.x = Math.PI / 2;
+    add(0.08, 0.6, 0.5, iron, 0, -0.95, 1.05, axe); // axe head
+    const off = pivot(-0.62, 1.22, 0, arms);
+    add(0.26, 0.7, 0.28, skin, 0, -0.7, 0, off);
+    root.scale.setScalar(0.95);
   } else {
-    add(0.38, 0.5, 0.38, 0xf0e2c8, 0, 0, 0);
-    add(0.1, 0.12, 0.03, 0x1a1a1a, -0.09, 0.26, 0.2);
-    add(0.1, 0.12, 0.03, 0x1a1a1a, 0.09, 0.26, 0.2);
-    add(0.95, 0.32, 0.95, 0xc8352b, 0, 0.5, 0);
-    add(0.65, 0.18, 0.65, 0xc8352b, 0, 0.82, 0);
-    for (const [x, z] of [[-0.25, 0.2], [0.28, -0.1], [0, 0.35], [-0.1, -0.3]]) add(0.16, 0.06, 0.16, 0xfaf6ee, x, 0.82, z);
-    body.scale.setScalar(0.85);
+    // Wraith: a floating hooded cloak with nothing inside but two eyes.
+    const cloak = mat(0x241d38, { transparent: true, opacity: 0.88, roughness: 0.6 });
+    const dark = mat(0x120e1e, { transparent: true, opacity: 0.85 });
+    add(0.7, 0.9, 0.55, cloak, 0, 0.35, 0);
+    add(0.56, 0.5, 0.5, cloak, 0, 1.2, 0); // hood
+    add(0.42, 0.36, 0.08, dark, 0, 1.25, 0.24); // face hole
+    for (const s of [-1, 1]) add(0.1, 0.08, 0.03, glowingEyes(0x7ef0ff), s * 0.1, 1.42, 0.29);
+    for (const [x, z, h] of [[-0.26, 0.18, 0.4], [0.2, 0.2, 0.3], [0, -0.2, 0.45], [0.28, -0.12, 0.35], [-0.22, -0.18, 0.3]]) {
+      add(0.18, h, 0.16, cloak, x, 0.35 - h, z); // ragged hem
+    }
+    for (const s of [-1, 1]) {
+      const arm = pivot(s * 0.4, 1.1, 0.05, arms);
+      add(0.16, 0.55, 0.18, cloak, 0, -0.55, 0, arm);
+      add(0.08, 0.16, 0.08, 0xd8d0e8, 0, -0.68, 0.04, arm); // bony fingers
+    }
+    root.scale.setScalar(0.85);
   }
-  return { root, body };
+  return { root, body, legs, arms };
 }
 
 // --- Animals -------------------------------------------------------------------
@@ -298,7 +430,12 @@ export class TreeField {
   constructor(count: number) {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
     this.meshes = Array.from({ length: 4 }, () => {
-      const mesh = new THREE.InstancedMesh(unitBox, material, count);
+      // Own geometry per mesh: each carries per-tree bounds for see-through trees.
+      const geometry = unitBox.clone();
+      geometry.setAttribute("occBoxMin", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
+      geometry.setAttribute("occBoxMax", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
+      mesh.userData.occInstanced = true;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.count = 0;
@@ -339,6 +476,28 @@ export class TreeField {
   /** Re-place one tree, nudged sideways by `shakeX` (for axe hits). */
   place(index: number, shakeX: number) {
     const { x, z } = this.positions[index];
+    // Whole-tree bounds, shared by its trunk and leaf boxes so they hide together.
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (const p of this.shapes[index]) {
+      if (!p.w) continue;
+      const cx = x + p.dx + shakeX;
+      const cz = z + p.dz;
+      min[0] = Math.min(min[0], cx - p.w / 2);
+      min[1] = Math.min(min[1], p.y);
+      min[2] = Math.min(min[2], cz - p.d / 2);
+      max[0] = Math.max(max[0], cx + p.w / 2);
+      max[1] = Math.max(max[1], p.y + p.h);
+      max[2] = Math.max(max[2], cz + p.d / 2);
+    }
+    for (const mesh of this.meshes) {
+      const minAttr = mesh.geometry.getAttribute("occBoxMin") as THREE.InstancedBufferAttribute;
+      const maxAttr = mesh.geometry.getAttribute("occBoxMax") as THREE.InstancedBufferAttribute;
+      minAttr.setXYZ(index, min[0], min[1], min[2]);
+      maxAttr.setXYZ(index, max[0], max[1], max[2]);
+      minAttr.needsUpdate = true;
+      maxAttr.needsUpdate = true;
+    }
     this.shapes[index].forEach((p, i) => {
       tmp.position.set(x + p.dx + shakeX, p.y + p.h / 2, z + p.dz);
       tmp.scale.set(p.w || 0.0001, p.h || 0.0001, p.d || 0.0001);

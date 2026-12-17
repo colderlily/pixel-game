@@ -1,6 +1,10 @@
 // Keyboard and pointer state, sampled once per frame.
 
-const BLOCKED_DEFAULTS = new Set(["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+const BLOCKED_DEFAULTS = new Set(["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+
+function isTextField(target: EventTarget | null): boolean {
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
+}
 
 export class Input {
   private down = new Set<string>();
@@ -8,22 +12,42 @@ export class Input {
   /** Last click on the game canvas, in normalized device coordinates. */
   click: { x: number; y: number } | null = null;
   wheel = 0;
+  /** Sideways mouse movement this frame while the right button is held (for turning the camera). */
+  lookDX = 0;
+  private dragging = false;
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener("keydown", (event) => {
+      // Typing in a text box (like a Bird Journal note) is not game input.
+      if (isTextField(event.target)) return;
       if (BLOCKED_DEFAULTS.has(event.code) && !(event.target instanceof HTMLButtonElement)) event.preventDefault();
       if (!event.repeat) this.pressed.add(event.code);
       this.down.add(event.code);
     });
     window.addEventListener("keyup", (event) => this.down.delete(event.code));
     window.addEventListener("blur", () => this.down.clear());
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) {
+        this.dragging = true;
+        canvas.setPointerCapture?.(event.pointerId);
+        return;
+      }
+      if (event.button !== 0) return;
       const rect = canvas.getBoundingClientRect();
       this.click = {
         x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
         y: -(((event.clientY - rect.top) / rect.height) * 2 - 1),
       };
     });
+    canvas.addEventListener("pointermove", (event) => {
+      if (this.dragging) this.lookDX += event.movementX;
+    });
+    const stopDrag = (event: PointerEvent) => {
+      if (event.button === 2 || event.buttons === 0) this.dragging = false;
+    };
+    canvas.addEventListener("pointerup", stopDrag);
+    canvas.addEventListener("pointercancel", () => (this.dragging = false));
     canvas.addEventListener(
       "wheel",
       (event) => {
@@ -55,8 +79,9 @@ export class Input {
     this.pressed.clear();
     this.click = null;
     this.wheel = 0;
+    this.lookDX = 0;
   }
 }
 
 /** Number row keys mapped to inventory slots 0..10. */
-export const SLOT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus"];
+export const SLOT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "KeyH"];

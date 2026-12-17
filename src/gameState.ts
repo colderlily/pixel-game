@@ -2,10 +2,11 @@
 // every transition, so anything that needs to survive a door trip — which
 // chests were claimed, quest progress — lives here instead, at module scope.
 
-import { ALL_BUILDINGS } from "./world/layout";
+import { ALL_BUILDINGS, LIGHTHOUSES } from "./world/layout";
 
-/** Every house has a treasure chest, and so does the tree house. */
-export const BUILDING_COUNT = ALL_BUILDINGS.length + 1;
+/** Every house has a treasure chest, and so do the tree house, the windmill and each lighthouse. */
+// The tree house, the windmill, the lighthouses and the mine cave each have a chest too.
+export const BUILDING_COUNT = ALL_BUILDINGS.length + 3 + LIGHTHOUSES.length;
 
 const claimedChests = new Set<number>();
 
@@ -28,7 +29,8 @@ interface QuestState {
   completed: boolean;
 }
 
-export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood";
+export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood";
+export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood"];
 export type IslandQuestId = SideQuestId;
 
 export interface GameProgressSnapshot {
@@ -38,6 +40,32 @@ export interface GameProgressSnapshot {
   islandQuests?: Record<SideQuestId, QuestState>;
   bonusMaxHp: number;
   clock?: { day: number; minutes: number };
+  foundBirds?: string[];
+  birdNotes?: Record<string, string>;
+  pickaxeGranted?: boolean;
+  /** Houses the player built (top-left corner tiles). */
+  playerHouses?: Array<{ x: number; y: number }>;
+}
+
+// --- Pickaxe and houses you build --------------------------------------------
+
+let pickaxeGranted = false;
+const playerHouses: Array<{ x: number; y: number }> = [];
+
+export function isPickaxeGranted(): boolean {
+  return pickaxeGranted;
+}
+
+export function markPickaxeGranted(): void {
+  pickaxeGranted = true;
+}
+
+export function getPlayerHouses(): ReadonlyArray<{ x: number; y: number }> {
+  return playerHouses;
+}
+
+export function addPlayerHouse(x: number, y: number): void {
+  playerHouses.push({ x, y });
 }
 
 const elderQuest: QuestState = { given: false, completed: false };
@@ -45,6 +73,10 @@ const sideQuests: Record<SideQuestId, QuestState> = {
   islandFish: { given: false, completed: false },
   lighthouseWood: { given: false, completed: false },
   meadowWood: { given: false, completed: false },
+  // Secret elder quests: nothing hints at them until you talk to the elder.
+  fernBonfire: { given: false, completed: false },
+  galeRocks: { given: false, completed: false },
+  brookFood: { given: false, completed: false },
 };
 
 export function getElderQuest(): QuestState {
@@ -69,6 +101,34 @@ export function markSideQuestGiven(id: SideQuestId): void {
 
 export function markSideQuestCompleted(id: SideQuestId): void {
   sideQuests[id].completed = true;
+}
+
+// --- Bird journal ------------------------------------------------------------
+
+const foundBirds = new Set<string>();
+
+export function isBirdFound(id: string): boolean {
+  return foundBirds.has(id);
+}
+
+export function markBirdFound(id: string): void {
+  foundBirds.add(id);
+}
+
+export function foundBirdCount(): number {
+  return foundBirds.size;
+}
+
+/** The player's own notes in the Bird Journal, by bird id. */
+const birdNotes: Record<string, string> = {};
+
+export function getBirdNote(id: string): string {
+  return birdNotes[id] ?? "";
+}
+
+export function setBirdNote(id: string, text: string): void {
+  if (text.trim()) birdNotes[id] = text.slice(0, 500);
+  else delete birdNotes[id];
 }
 
 export const BASE_MAX_HP = 5;
@@ -134,13 +194,13 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
   return {
     claimedChests: [...claimedChests],
     elderQuest: { ...elderQuest },
-    sideQuests: {
-      islandFish: { ...sideQuests.islandFish },
-      lighthouseWood: { ...sideQuests.lighthouseWood },
-      meadowWood: { ...sideQuests.meadowWood },
-    },
+    sideQuests: Object.fromEntries(SIDE_QUEST_IDS.map((id) => [id, { ...sideQuests[id] }])) as Record<SideQuestId, QuestState>,
     bonusMaxHp,
     clock: { day: clockDay, minutes: clockMinutes },
+    foundBirds: [...foundBirds],
+    birdNotes: { ...birdNotes },
+    pickaxeGranted,
+    playerHouses: playerHouses.map((h) => ({ ...h })),
   };
 }
 
@@ -162,13 +222,28 @@ export function restoreGameProgress(value: unknown): void {
     elderQuest.completed = saved.elderQuest.completed;
   }
   const savedQuests = saved.sideQuests ?? saved.islandQuests;
-  for (const id of ["islandFish", "lighthouseWood", "meadowWood"] as const) {
+  for (const id of SIDE_QUEST_IDS) {
     const savedQuest = savedQuests?.[id];
     if (typeof savedQuest?.given === "boolean") sideQuests[id].given = savedQuest.given;
     if (typeof savedQuest?.completed === "boolean") sideQuests[id].completed = savedQuest.completed;
   }
   if (typeof saved.bonusMaxHp === "number" && Number.isFinite(saved.bonusMaxHp)) {
     bonusMaxHp = Math.max(0, Math.floor(saved.bonusMaxHp));
+  }
+  pickaxeGranted = saved.pickaxeGranted === true;
+  playerHouses.length = 0;
+  if (Array.isArray(saved.playerHouses)) {
+    for (const h of saved.playerHouses) {
+      if (typeof h?.x === "number" && typeof h?.y === "number" && Number.isFinite(h.x) && Number.isFinite(h.y)) playerHouses.push({ x: Math.floor(h.x), y: Math.floor(h.y) });
+    }
+  }
+  foundBirds.clear();
+  if (Array.isArray(saved.foundBirds)) {
+    for (const id of saved.foundBirds) if (typeof id === "string") foundBirds.add(id);
+  }
+  for (const id of Object.keys(birdNotes)) delete birdNotes[id];
+  if (saved.birdNotes && typeof saved.birdNotes === "object") {
+    for (const [id, text] of Object.entries(saved.birdNotes)) if (typeof text === "string") setBirdNote(id, text);
   }
   const clock = saved.clock;
   if (

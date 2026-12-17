@@ -19,6 +19,7 @@ function buildArmorIcon(): THREE.Group {
 const TILT: Partial<Record<InventoryItemId, { y: number; z: number }>> = {
   sword: { y: 0.35, z: -Math.PI / 4 },
   axe: { y: Math.PI / 2 + 0.35, z: -Math.PI / 4 },
+  pickaxe: { y: Math.PI / 2 + 0.35, z: -Math.PI / 4 },
   fishingRod: { y: 0.35, z: -Math.PI / 4 },
   bow: { y: Math.PI / 2, z: -Math.PI / 4 },
   shield: { y: Math.PI / 2 + 0.4, z: 0 },

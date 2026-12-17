@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Rng } from "../core/rng";
-import { Batcher, boxMesh } from "../render/voxel";
+import { Batcher, boxMesh, mat } from "../render/voxel";
 import type { BuildingVariant } from "../world/layout";
 import type { LightSource } from "../world/buildWorld";
 import { Collision } from "./collision";
@@ -13,6 +13,12 @@ const ROOMS: Record<BuildingVariant, { cols: number; rows: number; floor: number
   stone: { cols: 13, rows: 9, floor: [0x7d7b76, 0x6f6d68], wall: 0x9d9b94, trim: 0x55534e },
   // The Whisperwood tree house: a snug log room up in the branches.
   tree: { cols: 9, rows: 7, floor: [0xc89a62, 0xbd8f58], wall: 0x8a5a32, trim: 0x5b3a22 },
+  // The miller's room at the bottom of the windmill, with the millstone.
+  windmill: { cols: 9, rows: 9, floor: [0xc2a172, 0xb89566], wall: 0xe9e1cf, trim: 0x5b3a22 },
+  // The keeper's room at the foot of a lighthouse.
+  lighthouse: { cols: 9, rows: 9, floor: [0x8c8a86, 0x7d7b76], wall: 0xf4efe2, trim: 0xc0392b },
+  // The old Greenmeadow mine: a big dark cave full of rocks to dig.
+  mine: { cols: 17, rows: 12, floor: [0x4a4644, 0x403c3a, 0x55504c], wall: 0x4f5150, trim: 0x6b4226 },
 };
 
 export interface InteriorRoom {
@@ -25,9 +31,20 @@ export interface InteriorRoom {
   bed: { x: number; z: number };
   exit: { minX: number; maxX: number; minZ: number };
   lights: LightSource[];
+  /** Floor height (the loft upstairs in a two-story house). */
+  heightAt(x: number, z: number, current: number): number;
+  /** Where boulders you can mine sit (the cave). */
+  boulders: Array<{ x: number; z: number }>;
+  /** A dark place (the cave): the game dims the daylight. */
+  dark: boolean;
 }
 
-export function buildInterior(variant: BuildingVariant, houseId: string): InteriorRoom {
+/** The upstairs loft in a two-story house: across the back of the room, with stairs on the right. */
+const LOFT_Y = 1.5;
+const LOFT_DEPTH = 3.2;
+const LOFT_STAIRS = 3.0;
+
+export function buildInterior(variant: BuildingVariant, houseId: string, twoStory = false): InteriorRoom {
   const room = ROOMS[variant];
   const { cols, rows } = room;
   const group = new THREE.Group();
@@ -45,7 +62,7 @@ export function buildInterior(variant: BuildingVariant, houseId: string): Interi
 
   // Floor planks or flagstones
   for (let z = 0; z < rows; z++) {
-    if (variant === "stone") {
+    if (variant === "stone" || variant === "lighthouse" || variant === "mine") {
       for (let x = 0; x < cols; x++) batch.box(0.98, 0.1, 0.98, rng.pick(room.floor), x + 0.5, -0.1, z + 0.5, { cast: false });
     } else {
       batch.box(cols, 0.1, 0.96, room.floor[z % 2], cols / 2, -0.1, z + 0.5, { cast: false });
@@ -54,8 +71,33 @@ export function buildInterior(variant: BuildingVariant, houseId: string): Interi
   // Doorstep and the light from outside
   batch.box(1.6, 0.1, 1.2, 0x8a6142, doorX, -0.1, rows + 0.6, { cast: false });
 
+  // Upstairs: the bed, chest, shelf and back windows sit up on the loft.
+  const up = twoStory ? LOFT_Y : 0;
+  const stairX0 = cols - 1.35;
+  if (twoStory) {
+    // The loft floor (solid underneath), its edge and a railing with a gap at the stairs
+    batch.box(cols, LOFT_Y, LOFT_DEPTH, room.trim, cols / 2, 0, LOFT_DEPTH / 2);
+    for (let z = 0; z < LOFT_DEPTH; z += 0.8) batch.box(cols, 0.04, 0.76, room.floor[Math.round(z / 0.8) % 2], cols / 2, LOFT_Y, z + 0.4, { cast: false });
+    for (let rx = 0.2; rx < stairX0 - 0.1; rx += 0.6) batch.box(0.08, 0.7, 0.08, 0x5b3a22, rx, LOFT_Y, LOFT_DEPTH - 0.06);
+    batch.box(stairX0 - 0.1, 0.08, 0.12, 0x7a5030, (stairX0 - 0.1) / 2, LOFT_Y + 0.7, LOFT_DEPTH - 0.06);
+    // Stairs along the right wall, climbing toward the back
+    const steps = 6;
+    for (let i = 0; i < steps; i++) {
+      const hgt = (LOFT_Y * (steps - i)) / steps;
+      batch.box(cols - stairX0, hgt, LOFT_STAIRS / steps + 0.01, i % 2 ? room.floor[0] : room.floor[1], (stairX0 + cols) / 2, 0, LOFT_DEPTH + ((i + 0.5) * LOFT_STAIRS) / steps);
+    }
+    batch.box(0.08, 0.08, LOFT_STAIRS, 0x7a5030, stairX0 - 0.02, LOFT_Y * 0.55 + 0.7, LOFT_DEPTH + LOFT_STAIRS / 2, { rotX: Math.atan2(LOFT_Y, LOFT_STAIRS) });
+    lights.push({ x: cols / 2, y: LOFT_Y + 2, z: 1.4, color: 0xffc070, intensity: 6, range: 7 });
+  }
+  const heightAt = (x: number, z: number, _current: number) => {
+    if (!twoStory) return 0;
+    if (z < LOFT_DEPTH) return LOFT_Y;
+    if (x > stairX0 && z < LOFT_DEPTH + LOFT_STAIRS) return LOFT_Y * (1 - (z - LOFT_DEPTH) / LOFT_STAIRS);
+    return 0;
+  };
+
   // Walls: tall at the back and sides, a low wall at the front so the camera sees in.
-  const h = 3.2;
+  const h = 3.2 + up;
   batch.box(cols + 0.6, h, 0.3, room.wall, cols / 2, 0, -0.15);
   batch.box(cols + 0.6, 0.3, 0.32, room.trim, cols / 2, h, -0.15);
   batch.box(cols + 0.6, 0.4, 0.34, room.trim, cols / 2, 0, -0.1);
@@ -81,56 +123,103 @@ export function buildInterior(variant: BuildingVariant, houseId: string): Interi
     }
   }
 
-  // Back-wall windows with a little daylight
-  for (const wx of [cols * 0.3, cols * 0.7]) {
-    batch.box(1.2, 1.0, 0.06, 0xbfe3f2, wx, 1.4, 0.02, { emissive: 0x335566, cast: false });
-    batch.box(1.4, 0.12, 0.2, room.trim, wx, 1.3, 0.08);
-    batch.box(0.08, 1.0, 0.08, room.trim, wx, 1.4, 0.06);
+  // Back-wall windows with a little daylight (none down in the cave)
+  for (const wx of variant === "mine" ? [] : [cols * 0.3, cols * 0.7]) {
+    batch.box(1.2, 1.0, 0.06, 0xbfe3f2, wx, 1.4 + up, 0.02, { emissive: 0x335566, cast: false });
+    batch.box(1.4, 0.12, 0.2, room.trim, wx, 1.3 + up, 0.08);
+    batch.box(0.08, 1.0, 0.08, room.trim, wx, 1.4 + up, 0.06);
   }
 
   // Bed (back left)
   const bedX = 1.4;
   const bedZ = 1.5;
-  batch.box(1.4, 0.45, 2.4, 0x6b4226, bedX, 0, bedZ);
-  batch.box(1.3, 0.2, 2.2, 0xf0ece0, bedX, 0.45, bedZ);
-  batch.box(1.32, 0.22, 1.5, variant === "red" ? 0x4a78c2 : variant === "stone" ? 0x7a3fb0 : 0xc0473a, bedX, 0.48, bedZ + 0.4);
-  batch.box(0.9, 0.18, 0.5, 0xffffff, bedX, 0.65, bedZ - 0.75);
-  batch.box(1.4, 0.95, 0.15, 0x6b4226, bedX, 0, bedZ - 1.2);
+  batch.box(1.4, 0.45, 2.4, 0x6b4226, bedX, up, bedZ);
+  batch.box(1.3, 0.2, 2.2, 0xf0ece0, bedX, 0.45 + up, bedZ);
+  batch.box(1.32, 0.22, 1.5, variant === "red" ? 0x4a78c2 : variant === "stone" ? 0x7a3fb0 : 0xc0473a, bedX, 0.48 + up, bedZ + 0.4);
+  batch.box(0.9, 0.18, 0.5, 0xffffff, bedX, 0.65 + up, bedZ - 0.75);
+  batch.box(1.4, 0.95, 0.15, 0x6b4226, bedX, up, bedZ - 1.2);
   collision.add(bedX, bedZ, 1.4, 2.4);
 
   // Chest (back right)
   const chestX = cols - 1.5;
   const chestZ = 0.9;
-  batch.box(1.1, 0.55, 0.7, 0x8a5a32, chestX, 0, chestZ);
-  batch.box(1.12, 0.08, 0.72, 0xd6a832, chestX, 0.25, chestZ);
+  batch.box(1.1, 0.55, 0.7, 0x8a5a32, chestX, up, chestZ);
+  batch.box(1.12, 0.08, 0.72, 0xd6a832, chestX, 0.25 + up, chestZ);
   const lid = new THREE.Group();
-  lid.position.set(chestX, 0.55, chestZ - 0.35);
+  lid.position.set(chestX, 0.55 + up, chestZ - 0.35);
   lid.add(boxMesh(1.1, 0.25, 0.7, 0x9a6a3c, 0, 0, 0.35));
   lid.add(boxMesh(0.18, 0.18, 0.06, 0xd6a832, 0, -0.05, 0.71));
   group.add(lid);
   collision.add(chestX, chestZ, 1.1, 0.7);
 
-  // Table with a lamp in the middle of the room
+  const boulders: Array<{ x: number; z: number }> = [];
+  const cave = variant === "mine";
+  if (cave) {
+    // Rough rock walls, pillars of timber, torches, glittering ore and the old rails
+    const greys = [0x4f5150, 0x5d5f5e, 0x45474a, 0x6a6c6b];
+    for (let i = 0; i < 40; i++) {
+      const bx = rng.float(0, cols);
+      const s = rng.float(0.9, 1.4);
+      batch.box(s, rng.float(h * 0.7, h + 1.2), s, rng.pick(greys), bx, 0, rng.float(-0.6, -0.1));
+    }
+    for (const sx of [0, cols]) {
+      for (let i = 0; i < 14; i++) {
+        const s = rng.float(0.9, 1.4);
+        batch.box(s, rng.float(h * 0.6, h + 0.8), s, rng.pick(greys), sx + (sx === 0 ? rng.float(-0.6, -0.1) : rng.float(0.1, 0.6)), 0, rng.float(0.5, rows - 1.2));
+      }
+    }
+    // Hanging rocks from the dark ceiling
+    for (let i = 0; i < 12; i++) batch.box(rng.float(0.2, 0.45), rng.float(0.4, 1.0), rng.float(0.2, 0.45), rng.pick(greys), rng.float(1, cols - 1), h + 0.2, rng.float(0.6, 2.2));
+    // Ore veins in the back wall
+    for (let i = 0; i < 18; i++) batch.box(0.18, 0.18, 0.06, rng.pick([0x3fb7d6, 0xe2c25a, 0xc0c8cc]), rng.float(0.8, cols - 0.8), rng.float(0.4, h - 0.4), 0.64, { emissive: 0x223344, cast: false });
+    // Timber supports
+    for (const px of [cols * 0.25, cols * 0.5, cols * 0.75]) {
+      batch.box(0.25, h, 0.25, 0x6b4226, px - 1.3, 0, 0.6);
+      batch.box(0.25, h, 0.25, 0x6b4226, px + 1.3, 0, 0.6);
+      batch.box(2.9, 0.25, 0.3, 0x6b4226, px, h - 0.25, 0.6);
+    }
+    // Torches
+    for (const [tx, tz] of [[2.0, 0.75], [cols - 2.0, 0.75], [0.75, rows * 0.6], [cols - 0.75, rows * 0.6], [cols / 2, 0.75]]) {
+      batch.box(0.1, 0.45, 0.1, 0x6b4226, tx, 1.5, tz);
+      batch.box(0.18, 0.2, 0.18, 0xffb040, tx, 1.95, tz, { emissive: 0xff7a20, emissiveIntensity: 2, cast: false });
+      lights.push({ x: tx, y: 2.3, z: tz + 0.6, color: 0xff9a40, intensity: 7, range: 8, flicker: true });
+    }
+    // Rails running in from the mouth, and a cart of ore
+    for (let z = 1.6; z < rows; z += 0.45) batch.box(1.0, 0.06, 0.16, 0x6b4226, doorX, 0, z, { cast: false });
+    for (const rx of [doorX - 0.38, doorX + 0.38]) batch.box(0.06, 0.07, rows - 1.6, 0x9aa3a6, rx, 0.06, (rows + 1.6) / 2, { cast: false });
+    batch.box(1.1, 0.6, 1.4, 0x5e5a56, doorX, 0.2, 2.6);
+    for (let i = 0; i < 6; i++) batch.box(0.28, 0.28, 0.28, rng.pick([0x6b6f74, 0x3fb7d6, 0xe2c25a]), doorX - 0.3 + (i % 3) * 0.3, 0.82, 2.3 + (i % 2) * 0.5);
+    collision.add(doorX, 2.6, 1.2, 1.4);
+    // Boulders to mine, spread around the cave (the game adds them)
+    const spots = [[3.2, 3.4], [5.0, 5.8], [3.0, 8.0], [6.4, 2.6], [11.0, 2.8], [13.6, 4.2], [12.0, 6.6], [14.2, 8.6], [5.6, 9.4], [11.6, 9.6], [10.4, 5.4], [6.4, 7.4]];
+    for (const [bx, bz] of spots) boulders.push({ x: bx, z: bz });
+  }
+
+  // Table with a lamp in the middle of the room (not in the cave)
   const tableX = cols / 2 + 0.8;
   const tableZ = rows / 2 - 0.3;
-  batch.box(1.6, 0.1, 1.0, 0xb17a45, tableX, 0.75, tableZ);
-  for (const [a, b] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) batch.box(0.1, 0.75, 0.1, 0x684329, tableX + a, 0, tableZ + b);
-  batch.box(0.2, 0.3, 0.2, 0xffd27a, tableX - 0.3, 0.85, tableZ, { emissive: 0xffa040, emissiveIntensity: 1.2, cast: false });
-  for (const sx of [-1.25, 1.25]) {
-    batch.box(0.5, 0.45, 0.5, 0x8a5a32, tableX + sx, 0, tableZ);
-    batch.box(0.5, 0.5, 0.08, 0x8a5a32, tableX + sx, 0.45, tableZ - 0.21);
+  if (!cave) {
+    batch.box(1.6, 0.1, 1.0, 0xb17a45, tableX, 0.75, tableZ);
+    for (const [a, b] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) batch.box(0.1, 0.75, 0.1, 0x684329, tableX + a, 0, tableZ + b);
+    batch.box(0.2, 0.3, 0.2, 0xffd27a, tableX - 0.3, 0.85, tableZ, { emissive: 0xffa040, emissiveIntensity: 1.2, cast: false });
+    for (const sx of [-1.25, 1.25]) {
+      batch.box(0.5, 0.45, 0.5, 0x8a5a32, tableX + sx, 0, tableZ);
+      batch.box(0.5, 0.5, 0.08, 0x8a5a32, tableX + sx, 0.45, tableZ - 0.21);
+    }
+    collision.add(tableX, tableZ, 1.6, 1.0);
+    lights.push({ x: tableX - 0.3, y: 1.6, z: tableZ, color: 0xffc070, intensity: 10, range: 9 });
+
+    // Rug
+    batch.box(2.6, 0.02, 1.8, variant === "stone" ? 0x6a2f3e : 0x4a78c2, doorX, 0, rows - 1.6, { cast: false });
+    batch.box(2.2, 0.025, 1.4, 0xd8b44a, doorX, 0, rows - 1.6, { cast: false });
+
+    // Shelf with pots
+    batch.box(1.8, 0.1, 0.4, room.trim, cols / 2 - 1, 1.9 + up, 0.25);
+    for (let i = 0; i < 3; i++) batch.box(0.3, 0.35, 0.3, rng.pick([0xc0473a, 0x4a78c2, 0xd8b44a, 0x6b8f3a]), cols / 2 - 1.6 + i * 0.6, 2.0 + up, 0.25);
   }
-  collision.add(tableX, tableZ, 1.6, 1.0);
-  lights.push({ x: tableX - 0.3, y: 1.6, z: tableZ, color: 0xffc070, intensity: 10, range: 9 });
-
-  // Rug
-  batch.box(2.6, 0.02, 1.8, variant === "stone" ? 0x6a2f3e : 0x4a78c2, doorX, 0, rows - 1.6, { cast: false });
-  batch.box(2.2, 0.025, 1.4, 0xd8b44a, doorX, 0, rows - 1.6, { cast: false });
-
-  // Shelf with pots, and a fireplace in the stone hall
-  batch.box(1.8, 0.1, 0.4, room.trim, cols / 2 - 1, 1.9, 0.25);
-  for (let i = 0; i < 3; i++) batch.box(0.3, 0.35, 0.3, rng.pick([0xc0473a, 0x4a78c2, 0xd8b44a, 0x6b8f3a]), cols / 2 - 1.6 + i * 0.6, 2.0, 0.25);
-  if (variant === "stone") {
+  if (cave) {
+    // Nothing else: the cave is decorated above.
+  } else if (variant === "stone") {
     const fx = 0.5;
     const fz = rows - 2.2;
     batch.box(0.8, 2.4, 1.8, 0x6f6d68, fx, 0, fz);
@@ -138,6 +227,50 @@ export function buildInterior(variant: BuildingVariant, houseId: string): Interi
     batch.box(0.3, 0.3, 0.6, 0xff8a30, fx + 0.35, 0, fz, { emissive: 0xff6010, emissiveIntensity: 2, cast: false });
     collision.add(fx, fz, 0.8, 1.8);
     lights.push({ x: fx + 1, y: 0.8, z: fz, color: 0xff8a40, intensity: 6, range: 6, flicker: true });
+  } else if (variant === "windmill") {
+    // The millstone, the wooden shaft that turns it, and sacks of flour
+    const mx = 1.6;
+    const mz = rows - 2.4;
+    const stone = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.35, 16), mat(0x8c8a86));
+    stone.position.set(mx, 0.18, mz);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.3, 16), mat(0x9d9b96));
+    top.position.set(mx, 0.5, mz);
+    for (const m of [stone, top]) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      group.add(m);
+    }
+    batch.box(0.25, h, 0.25, 0x6b4226, mx, 0, mz);
+    batch.box(1.6, 0.2, 0.2, 0x6b4226, mx, h - 0.6, mz);
+    collision.add(mx, mz, 2.0, 2.0);
+    for (const [sx, sz] of [[cols - 0.7, rows - 1.2], [cols - 1.4, rows - 1.0], [cols - 0.8, rows - 2.0]]) {
+      batch.box(0.55, 0.6, 0.45, 0xeae3d2, sx, 0, sz);
+      batch.box(0.35, 0.12, 0.3, 0xd8cfb8, sx, 0.6, sz);
+    }
+    collision.add(cols - 1.0, rows - 1.5, 1.4, 1.4);
+  } else if (variant === "lighthouse") {
+    // A spiral of steps up the wall, a telescope by the window, a ship's wheel and oil barrels
+    for (let i = 0; i < 6; i++) batch.box(0.9, 0.3 + i * 0.4, 0.7, i % 2 ? 0x8c8a86 : 0x9d9b96, 0.6, 0, rows - 0.6 - i * 0.7);
+    collision.add(0.6, rows - 2.4, 0.9, 4.4);
+    batch.box(0.08, 1.1, 0.08, 0x3a3a3a, cols - 1.2, 0, rows - 2.2);
+    const scope = boxMesh(0.16, 0.16, 0.8, 0xd6a832, cols - 1.2, 1.1, rows - 2.3);
+    scope.rotation.x = -0.4;
+    group.add(scope);
+    collision.add(cols - 1.2, rows - 2.2, 0.4, 0.4);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.06, 6, 12), mat(0x8a5a32));
+    wheel.position.set(cols / 2 + 0.9, 2.6, 0.12);
+    group.add(wheel);
+    for (let i = 0; i < 4; i++) {
+      const spoke = boxMesh(0.06, 1.1, 0.06, 0x6b4226, 0, -0.55, 0);
+      spoke.rotation.z = (i * Math.PI) / 4;
+      spoke.position.set(cols / 2 + 0.9, 2.6, 0.12);
+      group.add(spoke);
+    }
+    for (const sx of [cols - 0.6, cols - 1.3]) {
+      batch.box(0.55, 0.75, 0.55, 0x5a6b7a, sx, 0, rows - 0.8);
+      batch.box(0.57, 0.06, 0.57, 0x3a3a3a, sx, 0.5, rows - 0.8);
+    }
+    collision.add(cols - 0.95, rows - 0.8, 1.3, 0.6);
   } else if (variant === "tree") {
     // The tree trunk growing up through the corner, and a hanging lantern
     batch.box(1.1, h, 1.1, 0x6b4226, cols - 0.7, 0, rows - 1.1);
@@ -165,5 +298,8 @@ export function buildInterior(variant: BuildingVariant, houseId: string): Interi
     bed: { x: bedX, z: bedZ },
     exit: { minX: frontL, maxX: frontR, minZ: rows + 0.4 },
     lights,
+    heightAt,
+    boulders,
+    dark: cave,
   };
 }

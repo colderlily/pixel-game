@@ -2,15 +2,39 @@ import * as THREE from "three";
 import type { Input } from "../core/input";
 import type { InventoryItemId } from "../inventory";
 import { animateWalk, buildItem, buildPerson, buildShield, type PersonRig } from "../render/models";
-import { playDeath, playPlayerHurt } from "../sound";
+import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
 
 export const PLAYER_RADIUS = 0.28;
 const SWING_MS = 260;
+const SLASH_MS = 100;
+const SPIN_MS = 180;
+/** How long Space must be held before the sword starts to charge. */
+const CHARGE_DELAY_MS = 120;
+/** How long the charge takes to fill once it has started. */
+const CHARGE_MS = 150;
+
+export interface PlayerActions {
+  /** A tap: use the held item (a sword slashes). */
+  attacking: boolean;
+  /** Released a full charge with the sword: spin attack. */
+  spin: boolean;
+}
+
+/** Jump: launch speed and how hard it falls back (about 0.9 tiles high, 0.6 s in the air). */
+const JUMP_SPEED = 6;
+const GRAVITY = 20;
 
 export class Player {
   readonly rig: PersonRig = buildPerson("hero");
   pos = { x: 0, z: 0 };
+  /** Height of the ground under the player (stairs, balcony deck). */
+  elevation = 0;
+  /** Which way the camera looks (0 = north); W/A/S/D move relative to it. */
+  cameraYaw = 0;
+  /** Height of the current jump above the ground, and how fast it's rising. */
+  jumpY = 0;
+  private jumpVel = 0;
   facing = { x: 0, z: 1 };
   hp: number;
   maxHp: number;
@@ -25,6 +49,16 @@ export class Player {
   private shield = buildShield();
   private shieldRaised = false;
   private swingStart = -Infinity;
+  private slashStart = -Infinity;
+  private spinStart = -Infinity;
+  /** When Space went down with the sword out; undefined when not holding. */
+  private chargeStart?: number;
+  private chargeReady = false;
+  private chargeGlow: THREE.Mesh;
+  private spinTrail: THREE.Mesh;
+  private slashTrail: THREE.Mesh;
+  /** The sword pose actually shown; it eases toward each frame's target so nothing snaps. */
+  private pose = { armX: -0.45, armY: 0, bodyY: 0, blade: Math.PI / 2 };
   private walkPhase = 0;
   private walkAmount = 0;
   private attackRequested = false;
@@ -34,6 +68,28 @@ export class Player {
     this.hp = hp ?? maxHp;
     this.rig.shieldMount.add(this.shield);
     this.shield.visible = false;
+    // Swing the sword arm forward first, then around the body (for the side-to-side slash).
+    this.rig.armR.rotation.order = "YXZ";
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xfff3a0, transparent: true, opacity: 0, depthWrite: false });
+    glowMat.userData.noOcclusion = true;
+    this.chargeGlow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), glowMat);
+    this.chargeGlow.visible = false;
+    this.rig.hand.add(this.chargeGlow);
+    const trailMat = new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+    trailMat.userData.noOcclusion = true;
+    this.spinTrail = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.6, 40), trailMat);
+    this.spinTrail.rotation.x = -Math.PI / 2;
+    this.spinTrail.position.y = 1.0;
+    this.spinTrail.visible = false;
+    this.rig.root.add(this.spinTrail);
+    // A white crescent sweeping in front of the player, from their left round to their right.
+    const slashMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+    slashMat.userData.noOcclusion = true;
+    this.slashTrail = new THREE.Mesh(new THREE.RingGeometry(0.9, 2.4, 40, 1, -Math.PI * 1.1, Math.PI * 1.2), slashMat);
+    this.slashTrail.rotation.x = -Math.PI / 2;
+    this.slashTrail.position.y = 1.05;
+    this.slashTrail.visible = false;
+    this.rig.root.add(this.slashTrail);
     this.setHeldItem("sword");
   }
 
@@ -66,7 +122,7 @@ export class Player {
       this.heldMesh = buildItem(item);
       this.heldMesh.rotation.x = Math.PI / 2;
       // Weapons and tools a bit larger than life, so you can see what you're holding.
-      if (item === "sword" || item === "axe" || item === "bow" || item === "fishingRod") this.heldMesh.scale.setScalar(1.35);
+      if (item === "sword" || item === "axe" || item === "pickaxe" || item === "bow" || item === "fishingRod") this.heldMesh.scale.setScalar(1.35);
       this.rig.hand.add(this.heldMesh);
     }
     this.updateShieldVisibility();
@@ -85,8 +141,24 @@ export class Player {
     this.shield.visible = this.shieldRaised || this.heldItem === "shield";
   }
 
+  /** 0..1 while charging the sword, 0 otherwise. */
+  chargeAmount(now: number) {
+    if (this.chargeStart === undefined) return 0;
+    return Math.max(0, Math.min(1, (now - this.chargeStart - CHARGE_DELAY_MS) / CHARGE_MS));
+  }
+
+  isSpinning(now: number) {
+    return now - this.spinStart < SPIN_MS;
+  }
+
+  private cancelCharge() {
+    this.chargeStart = undefined;
+    this.chargeReady = false;
+  }
+
   clearAttackRequest() {
     this.attackRequested = false;
+    this.cancelCharge();
     this.moveTarget = undefined;
   }
 
@@ -137,19 +209,30 @@ export class Player {
     this.swingStart = now;
   }
 
+  /** A side-to-side sword slash, from the player's left to their right. */
+  slash(now: number) {
+    this.slashStart = now;
+  }
+
+  /** A new slash can start once the last one is most of the way through, so swings never restart mid-air. */
+  canSlash(now: number) {
+    return now - this.slashStart >= SLASH_MS * 0.75 && !this.isSpinning(now);
+  }
+
   update(
     dt: number,
     now: number,
     input: Input,
     collision: Collision,
     pickGround: (ndc: { x: number; y: number }) => { x: number; z: number } | null,
-  ): { attacking: boolean } {
+  ): PlayerActions {
     if (this.isDead) {
+      this.cancelCharge();
       this.moveTarget = undefined;
       this.rig.root.visible = true;
       this.rig.body.rotation.z = Math.min(Math.PI / 2, this.rig.body.rotation.z + dt * 6);
       this.syncModel();
-      return { attacking: false };
+      return { attacking: false, spin: false };
     }
     this.rig.body.rotation.z = 0;
 
@@ -159,6 +242,23 @@ export class Player {
     if (input.isDown("KeyD", "ArrowRight")) mx += 1;
     if (input.isDown("KeyW", "ArrowUp")) mz -= 1;
     if (input.isDown("KeyS", "ArrowDown")) mz += 1;
+    if ((mx || mz) && this.cameraYaw) {
+      // Turn the keys to match the camera, so W always walks away from it.
+      const c = Math.cos(this.cameraYaw);
+      const s = Math.sin(this.cameraYaw);
+      [mx, mz] = [mx * c + mz * s, -mx * s + mz * c];
+    }
+
+    // Jump with Shift.
+    if ((input.justPressed("ShiftLeft") || input.justPressed("ShiftRight")) && this.jumpY === 0 && !this.isDead) {
+      this.jumpVel = JUMP_SPEED;
+      this.jumpY = 0.001;
+    }
+    if (this.jumpY > 0) {
+      this.jumpVel -= GRAVITY * dt;
+      this.jumpY = Math.max(0, this.jumpY + this.jumpVel * dt);
+      if (this.jumpY === 0) this.jumpVel = 0;
+    }
 
     if (input.click) {
       const target = pickGround(input.click);
@@ -178,6 +278,28 @@ export class Player {
       }
     }
 
+    // Sword charge: hold Space, let go once it's full to spin.
+    let spin = false;
+    const swordOut = this.heldItem === "sword";
+    if (swordOut && input.justPressed("Space")) {
+      this.chargeStart = now;
+      this.chargeReady = false;
+    }
+    if (this.chargeStart !== undefined) {
+      if (!swordOut) this.cancelCharge();
+      else if (!input.isDown("Space")) {
+        if (this.chargeReady) {
+          spin = true;
+          this.spinStart = now;
+        }
+        this.cancelCharge();
+      } else if (!this.chargeReady && this.chargeAmount(now) >= 1) {
+        this.chargeReady = true;
+        playChargeReady();
+      }
+    }
+    const charging = this.chargeAmount(now) > 0;
+
     const len = Math.hypot(mx, mz);
     const moving = len > 0;
     if (moving) {
@@ -188,9 +310,10 @@ export class Player {
     }
     const blocked = collision.move(
       this.pos,
-      (mx * this.speed + this.knock.x) * dt,
-      (mz * this.speed + this.knock.z) * dt,
+      (mx * this.speed * (charging ? 0.55 : 1) + this.knock.x) * dt,
+      (mz * this.speed * (charging ? 0.55 : 1) + this.knock.z) * dt,
       PLAYER_RADIUS,
+      true,
     );
     if (blocked && this.moveTarget && !(input.isDown("KeyA", "KeyD", "KeyW", "KeyS"))) {
       // Clicked somewhere we can't walk straight to: stop rather than jitter.
@@ -208,14 +331,75 @@ export class Player {
     animateWalk(this.rig, this.walkPhase, this.walkAmount);
 
     const swingT = (now - this.swingStart) / SWING_MS;
-    if (swingT >= 0 && swingT < 1) {
-      // Raise the arm up and over, then chop down in front.
+    const slashT = (now - this.slashStart) / SLASH_MS;
+    const spinT = (now - this.spinStart) / SPIN_MS;
+    const charge = this.chargeAmount(now);
+    const arm = this.rig.armR;
+    const holding = this.heldMesh !== undefined;
+    // Where the arm, body and blade should be this frame...
+    let target = {
+      armX: holding ? -0.45 + Math.sin(this.walkPhase) * 0.25 * this.walkAmount : Math.sin(this.walkPhase) * 0.7 * this.walkAmount,
+      armY: 0,
+      bodyY: 0,
+      blade: Math.PI / 2,
+    };
+    let ease = 18;
+    let spinOffset = 0;
+    const slashing = slashT >= 0 && slashT < 1;
+    if (spinT >= 0 && spinT < 1) {
+      // Full turn with the blade held straight out.
+      const e = 1 - Math.pow(1 - spinT, 2);
+      spinOffset = -e * Math.PI * 2;
+      target = { armX: -1.5, armY: 0.5, bodyY: 0, blade: Math.PI };
+      ease = 40;
+    } else if (slashing) {
+      // Wind up to the left, sweep across the front, then follow through to the right.
+      const smooth = (t: number) => t * t * (3 - 2 * t);
+      const sweep = slashT < 0.18 ? 0 : slashT < 0.7 ? smooth((slashT - 0.18) / 0.52) : 1;
+      const armY = 1.5 - sweep * 3.1;
+      target = { armX: -1.45, armY, bodyY: 0.4 - sweep * 0.8, blade: Math.PI };
+      ease = slashT < 0.7 ? 90 : 30;
+    } else if (this.chargeStart !== undefined) {
+      // Still holding Space: go straight from the slash into the wind-up (no dip back to rest).
+      target = { armX: -1.2, armY: 1.5, bodyY: 0.45, blade: Math.PI };
+      ease = 35;
+    } else if (swingT >= 0 && swingT < 1) {
+      // Tools: raise the arm up and over, then chop down in front.
       const k = swingT < 0.35 ? swingT / 0.35 : 1 - (swingT - 0.35) / 0.65;
-      this.rig.armR.rotation.x = -0.4 - k * 2.4;
-    } else {
-      const holding = this.heldMesh !== undefined;
-      this.rig.armR.rotation.x = holding ? -0.45 + Math.sin(this.walkPhase) * 0.25 * this.walkAmount : Math.sin(this.walkPhase) * 0.7 * this.walkAmount;
+      target.armX = -0.4 - k * 2.4;
+      ease = 40;
     }
+    // ...and ease toward it, so poses blend instead of snapping.
+    const k = 1 - Math.exp(-dt * ease);
+    const pose = this.pose;
+    pose.armX += (target.armX - pose.armX) * k;
+    pose.armY += (target.armY - pose.armY) * k;
+    pose.bodyY += (target.bodyY - pose.bodyY) * k;
+    pose.blade += (target.blade - pose.blade) * k;
+    arm.rotation.x = pose.armX;
+    arm.rotation.y = pose.armY;
+    this.rig.body.rotation.y = pose.bodyY;
+    if (this.heldMesh && this.heldItem === "sword") this.heldMesh.rotation.x = pose.blade;
+
+    // The slash swoosh: brightest mid-swing.
+    const swoosh = this.slashTrail.material as THREE.MeshBasicMaterial;
+    this.slashTrail.visible = slashing && slashT > 0.15;
+    if (this.slashTrail.visible) swoosh.opacity = 0.6 * Math.sin(Math.min(1, (slashT - 0.15) / 0.7) * Math.PI);
+
+    // Charge glow: grows while charging, pulses bright once full.
+    const glow = this.chargeGlow.material as THREE.MeshBasicMaterial;
+    this.chargeGlow.visible = charge > 0;
+    if (charge > 0) {
+      const pulse = this.chargeReady ? 0.75 + Math.sin(now / 45) * 0.25 : 0.35 * charge;
+      glow.opacity = pulse;
+      glow.color.setHex(this.chargeReady ? 0xfff6c8 : 0x9fe6ff);
+      this.chargeGlow.scale.setScalar(0.5 + charge * 0.9);
+      this.chargeGlow.position.set(0, -0.6, 0);
+    }
+    const trail = this.spinTrail.material as THREE.MeshBasicMaterial;
+    this.spinTrail.visible = spinT >= 0 && spinT < 1;
+    if (this.spinTrail.visible) trail.opacity = 0.55 * (1 - spinT);
+
     if (this.shieldRaised) {
       this.rig.armL.rotation.x = -1.35;
       this.shield.rotation.y = Math.PI / 2;
@@ -227,15 +411,15 @@ export class Player {
 
     // Blink while recovering from a hit.
     this.rig.root.visible = now >= this.hurtUntil || Math.floor(now / 80) % 2 === 0;
-    this.syncModel();
+    this.syncModel(spinOffset);
 
     const attacking = input.justPressed("Space") || this.attackRequested;
     this.attackRequested = false;
-    return { attacking };
+    return { attacking, spin };
   }
 
-  syncModel() {
-    this.rig.root.position.set(this.pos.x, 0, this.pos.z);
-    this.rig.root.rotation.y = Math.atan2(this.facing.x, this.facing.z);
+  syncModel(spinOffset = 0) {
+    this.rig.root.position.set(this.pos.x, this.elevation + this.jumpY, this.pos.z);
+    this.rig.root.rotation.y = Math.atan2(this.facing.x, this.facing.z) + spinOffset;
   }
 }

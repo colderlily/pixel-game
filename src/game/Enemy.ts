@@ -1,4 +1,4 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 import { randomBetween } from "../core/rng";
 import { buildEnemy, type EnemyKindModel } from "../render/models";
 import { playEnemyDeath, playHit } from "../sound";
@@ -10,23 +10,46 @@ interface EnemyStats {
   maxHp: number;
   speed: number;
   chaseRange: number;
+  /** Hearts lost when it touches the player. */
+  damage: number;
+  /** How close it has to get to hurt the player. */
+  reach: number;
 }
 
-// Slimes are squishy and lazy; crabs are tanky but slow; mushrooms are
-// fragile but notice (and close on) the player from much further away.
+// Goblins are the everyday pest; skeletons take more hits; spiders are
+// fragile but spot (and rush) the player from far away. Orc brutes and
+// wraiths only appear once the Elder's quest is done.
 const ENEMY_STATS: Record<EnemyKind, EnemyStats> = {
-  slime: { maxHp: 2, speed: 1.75, chaseRange: 3.4 },
-  crab: { maxHp: 4, speed: 1.9, chaseRange: 4.4 },
-  mushroom: { maxHp: 2, speed: 3, chaseRange: 5.9 },
-};
+  goblin: { maxHp: 2, speed: 2.1, chaseRange: 4 },
+  skeleton: { maxHp: 3, speed: 1.9, chaseRange: 4.6 },
+  spider: { maxHp: 2, speed: 3.1, chaseRange: 6 },
+  orc: { maxHp: 8, speed: 1.7, chaseRange: 5, damage: 1, reach: 1.05 },
+  wraith: { maxHp: 4, speed: 3.4, chaseRange: 7.5, damage: 1, reach: 0.85 },
+} as Record<EnemyKind, EnemyStats>;
+for (const stats of Object.values(ENEMY_STATS)) {
+  stats.damage ??= 0.5;
+  stats.reach ??= 0.8;
+}
+
+/** Monsters that only roam once the Elder's quest is complete. */
+export const ELITE_KINDS: EnemyKind[] = ["orc", "wraith"];
+export const BASIC_KINDS: EnemyKind[] = ["goblin", "skeleton", "spider"];
 
 const WANDER_RADIUS = 1.9;
 const RADIUS = 0.3;
+
+/** How long a skeleton burns in the sun before it crumbles. */
+const BURN_MS = 2500;
 
 export class Enemy {
   readonly kind: EnemyKind;
   readonly root: THREE.Group;
   private body: THREE.Group;
+  private legs: THREE.Group[];
+  private arms: THREE.Group[];
+  readonly damage: number;
+  readonly reach: number;
+  readonly elite: boolean;
   pos: { x: number; z: number };
   hp: number;
   dead = false;
@@ -42,6 +65,12 @@ export class Enemy {
   private wanderTimer = 0;
   private phase = Math.random() * 10;
   private deathT = 0;
+  /** Skeletons in sunlight: when the fire started (0 = not burning) and the flames on it. */
+  private burnStart = 0;
+  private igniteAt = 0;
+  private flames?: THREE.Group;
+  /** True if it burned up in the sun rather than being killed by the player. */
+  burnedUp = false;
 
   constructor(x: number, z: number, kind: EnemyKind) {
     this.kind = kind;
@@ -49,15 +78,87 @@ export class Enemy {
     this.hp = stats.maxHp;
     this.speed = stats.speed;
     this.chaseRange = stats.chaseRange;
+    this.damage = stats.damage;
+    this.reach = stats.reach;
+    this.elite = ELITE_KINDS.includes(kind);
     this.pos = { x, z };
     this.wanderTarget = { x, z };
     const model = buildEnemy(kind);
     this.root = model.root;
     this.body = model.body;
+    this.legs = model.legs;
+    this.arms = model.arms;
     this.root.position.set(x, 0, z);
   }
 
+  /** Skeletons can't stand the sun: daylight sets them on fire, and they burn up. */
+  get burnsInDaylight() {
+    return this.kind === "skeleton";
+  }
+
+  get isBurning() {
+    return this.burnStart > 0;
+  }
+
+  /** Call every frame with whether it is daytime. */
+  sunlight(day: boolean, now: number) {
+    if (!this.burnsInDaylight || this.dead) return;
+    if (!day) {
+      // Out of the sun (in the shade or after dark): the fire goes out.
+      this.igniteAt = 0;
+      if (this.burnStart) {
+        this.burnStart = 0;
+        if (this.flames) this.root.remove(this.flames);
+        this.flames = undefined;
+      }
+      return;
+    }
+    if (this.burnStart) return;
+    // Each one catches fire at a slightly different moment.
+    if (!this.igniteAt) this.igniteAt = now + randomBetween(0, 4000);
+    if (now >= this.igniteAt) this.ignite(now);
+  }
+
+  private ignite(now: number) {
+    this.burnStart = now;
+    const flames = new THREE.Group();
+    const colors = [0xff5a1f, 0xff9a2a, 0xffd34a];
+    for (let i = 0; i < 9; i++) {
+      const size = 0.12 + Math.random() * 0.1;
+      const flame = new THREE.Mesh(
+        new THREE.BoxGeometry(size, size * 1.6, size),
+        new THREE.MeshBasicMaterial({ color: colors[i % 3], transparent: true, opacity: 0.9 }),
+      );
+      flame.userData.base = { x: (Math.random() - 0.5) * 0.45, y: 0.2 + Math.random() * 0.9, z: (Math.random() - 0.5) * 0.35, speed: 4 + Math.random() * 4 };
+      flames.add(flame);
+    }
+    this.root.add(flames);
+    this.flames = flames;
+  }
+
+  private updateFlames(now: number) {
+    if (!this.flames) return;
+    const t = now / 1000;
+    for (const child of this.flames.children) {
+      if (!(child instanceof THREE.Mesh)) continue;
+      const b = child.userData.base;
+      const rise = (t * b.speed * 0.25 + b.y) % 1;
+      child.position.set(b.x + Math.sin(t * b.speed) * 0.04, 0.15 + rise * 1.1, b.z);
+      child.scale.setScalar(1 - rise * 0.7);
+    }
+  }
+
   update(dt: number, now: number, playerX: number, playerZ: number, collision: Collision) {
+    this.updateFlames(now);
+    if (this.burnStart && !this.dead) {
+      // Burning: flashes, staggers around slowly, then crumbles.
+      this.flashUntil = now + 100;
+      if (now - this.burnStart >= BURN_MS) {
+        this.dead = true;
+        this.burnedUp = true;
+        playEnemyDeath();
+      }
+    }
     if (this.dead) {
       this.deathT += dt / 0.25;
       this.root.scale.setScalar(Math.max(0.001, 1 - this.deathT));
@@ -67,12 +168,13 @@ export class Enemy {
 
     let vx = 0;
     let vz = 0;
+    const burnSlow = this.burnStart ? 0.45 : 1;
     const dx = playerX - this.pos.x;
     const dz = playerZ - this.pos.z;
     const dist = Math.hypot(dx, dz);
     if (dist < this.chaseRange && dist > 0.01) {
-      vx = (dx / dist) * this.speed;
-      vz = (dz / dist) * this.speed;
+      vx = (dx / dist) * this.speed * burnSlow;
+      vz = (dz / dist) * this.speed * burnSlow;
     } else {
       this.wanderTimer -= dt * 1000;
       if (this.wanderTimer <= 0) {
@@ -100,22 +202,30 @@ export class Enemy {
     const moving = Math.hypot(vx, vz) > 0.05;
     if (moving) this.root.rotation.y = Math.atan2(vx, vz);
     this.phase += dt * (moving ? 9 : 3);
-    this.animate();
+    this.animate(moving, dist < 1.6);
     this.root.position.set(this.pos.x, 0, this.pos.z);
-    this.root.visible = now >= this.flashUntil || Math.floor(now / 60) % 2 === 0;
+    this.root.visible = this.burnStart > 0 || now >= this.flashUntil || Math.floor(now / 60) % 2 === 0;
   }
 
-  private animate() {
-    const k = Math.abs(Math.sin(this.phase));
-    if (this.kind === "slime") {
-      this.body.scale.set(0.8 * (1 + (1 - k) * 0.12), 0.8 * (0.88 + k * 0.2), 0.8 * (1 + (1 - k) * 0.12));
-      this.body.position.y = k * 0.12;
-    } else if (this.kind === "crab") {
-      this.body.position.y = k * 0.04;
-      this.body.rotation.z = Math.sin(this.phase) * 0.08;
-    } else {
-      this.body.position.y = k * 0.18;
+  private animate(moving: boolean, close: boolean) {
+    const swing = Math.sin(this.phase) * (moving ? 0.7 : 0.08);
+    if (this.kind === "spider") {
+      // Legs scuttle in alternating sets.
+      this.legs.forEach((leg, i) => (leg.rotation.x = Math.sin(this.phase * 1.6 + (i % 2) * Math.PI) * (moving ? 0.35 : 0.05)));
+      this.body.position.y = Math.abs(Math.sin(this.phase * 1.6)) * 0.04;
+      return;
     }
+    if (this.kind === "wraith") {
+      this.body.position.y = 0.35 + Math.sin(this.phase * 0.5) * 0.12;
+      this.arms.forEach((arm, i) => (arm.rotation.x = -1.2 + Math.sin(this.phase * 0.7 + i) * 0.25));
+      return;
+    }
+    this.legs.forEach((leg, i) => (leg.rotation.x = i % 2 ? -swing : swing));
+    this.body.position.y = Math.abs(Math.sin(this.phase)) * (moving ? 0.05 : 0.01);
+    // Weapon arm: raised and chopping when near the player, otherwise swinging with the walk.
+    const [weapon, off] = this.arms;
+    if (weapon) weapon.rotation.x = close ? -1.6 + Math.sin(this.phase * 1.4) * 0.9 : -0.3 + swing * 0.6;
+    if (off) off.rotation.x = -swing * 0.8;
   }
 
   isInvulnerable(now: number) {

@@ -7,6 +7,8 @@ export interface Solid {
   maxX: number;
   maxZ: number;
   enabled: boolean;
+  /** Blocks villagers and monsters but lets the player through (e.g. the balcony stairs). */
+  othersOnly?: boolean;
 }
 
 const CELL = 8;
@@ -62,19 +64,20 @@ export class Collision {
     return found;
   }
 
-  hits(x: number, z: number, radius: number): boolean {
+  hits(x: number, z: number, radius: number, isPlayer = false): boolean {
     if (this.blocked(x, z)) return true;
     for (const s of this.nearby(x, z, radius)) {
+      if (isPlayer && s.othersOnly) continue;
       if (x + radius > s.minX && x - radius < s.maxX && z + radius > s.minZ && z - radius < s.maxZ) return true;
     }
     return false;
   }
 
   /** Move a point by (dx, dz), sliding along anything solid. Returns true if blocked. */
-  move(pos: { x: number; z: number }, dx: number, dz: number, radius: number): boolean {
+  move(pos: { x: number; z: number }, dx: number, dz: number, radius: number, isPlayer = false): boolean {
     let blocked = false;
     const b = this.bounds;
-    if (this.hits(pos.x, pos.z, radius)) {
+    if (this.hits(pos.x, pos.z, radius, isPlayer)) {
       // Already overlapping something (e.g. spawned inside it): let it walk out.
       pos.x = Math.min(b.maxX - radius, Math.max(b.minX + radius, pos.x + dx));
       pos.z = Math.min(b.maxZ - radius, Math.max(b.minZ + radius, pos.z + dz));
@@ -84,10 +87,10 @@ export class Collision {
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / (radius * 0.9)));
     for (let i = 0; i < steps; i++) {
       const nx = Math.min(b.maxX - radius, Math.max(b.minX + radius, pos.x + dx / steps));
-      if (!this.hits(nx, pos.z, radius)) pos.x = nx;
+      if (!this.hits(nx, pos.z, radius, isPlayer)) pos.x = nx;
       else blocked = true;
       const nz = Math.min(b.maxZ - radius, Math.max(b.minZ + radius, pos.z + dz / steps));
-      if (!this.hits(pos.x, nz, radius)) pos.z = nz;
+      if (!this.hits(pos.x, nz, radius, isPlayer)) pos.z = nz;
       else blocked = true;
     }
     return blocked;
