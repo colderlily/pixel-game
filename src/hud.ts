@@ -56,6 +56,7 @@ const HOW_TO_USE = [
   "🧰 CHESTS: Press E at a chest. Tap one of your items, then an empty chest slot, to put it in (25 slots). Tap a chest item, then your stuff, to take it.",
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
+  "🎯 TRAINING ISLE: South of Greenmeadow (3 bridges lead there). Hit the straw dummies with your sword, axe or pickaxe to practice. They never fight back, and no monsters go there.",
   "🏠 BUILD A HOUSE: With 50 rocks (stone house) or 50 wood (wooden house), stand on open ground and press U. It goes up just north of you.",
   "   Your house has two floors: take the stairs inside up to the loft, then press E at the loft door to step out onto the balcony (E at the balcony door goes back in).",
   "   Some village houses have two floors: climb the stairs on the side to the balcony, and the loft inside.",

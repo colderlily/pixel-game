@@ -42,6 +42,7 @@ export class Npc {
   readonly questId?: SideQuestKey;
   pos: { x: number; z: number };
   private home: { x: number; z: number };
+  private fishAt?: { x: number; y: number };
   private velocity = { x: 0, z: 0 };
   private nextMove: number;
   private walkPhase = Math.random() * 6;
@@ -59,6 +60,7 @@ export class Npc {
     this.name = def.name ?? defaultNpcName(def.look);
     this.activity = def.activity ?? "wander";
     this.questId = def.questId;
+    this.fishAt = def.fishAt;
     this.lines =
       def.lines ??
       (this.activity === "shopkeeper"
@@ -95,9 +97,11 @@ export class Npc {
   }
 
   private setUpFishing(now: number) {
-    // Face the middle of the pond and cast a line toward it.
-    const dx = POND_CENTER.x - this.pos.x;
-    const dz = POND_CENTER.y - this.pos.z;
+    // Face the middle of the pond (or their own fishing spot) and cast a line toward it.
+    const target = this.fishAt ?? POND_CENTER;
+    const surface = this.fishAt ? -0.3 : POND_SURFACE;
+    const dx = target.x - this.pos.x;
+    const dz = target.y - this.pos.z;
     const len = Math.hypot(dx, dz) || 1;
     this.rig.root.rotation.y = Math.atan2(dx, dz);
     const rod = buildItem("fishingRod");
@@ -113,7 +117,7 @@ export class Npc {
     const bobber = new THREE.Group();
     bobber.add(boxMesh(0.16, 0.08, 0.16, 0xd9342b, 0, 0, 0));
     bobber.add(boxMesh(0.16, 0.08, 0.16, 0xffffff, 0, 0.08, 0));
-    bobber.position.set(bobberX, POND_SURFACE, bobberZ);
+    bobber.position.set(bobberX, surface, bobberZ);
     this.group.add(bobber);
 
     const line = new THREE.Line(
@@ -129,11 +133,12 @@ export class Npc {
         new THREE.MeshBasicMaterial({ color: 0xd6f0f2, transparent: true, opacity: 0, side: THREE.DoubleSide }),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(bobberX, POND_SURFACE + 0.01, bobberZ);
+      ring.position.set(bobberX, surface + 0.01, bobberZ);
       this.group.add(ring);
       return ring;
     });
-    const nextBite = now + randomBetween(2500, 7000);
+    // Someone just pretending to fish never gets a bite.
+    const nextBite = this.fishAt ? Infinity : now + randomBetween(2500, 7000);
     this.fishing = { bobber, bobberX, bobberZ, line, rings, rodTip, nextBite, biteUntil: nextBite + 1300 };
   }
 
@@ -186,7 +191,7 @@ export class Npc {
     }
     const biting = now >= f.nextBite;
     const bob = biting ? -0.08 + Math.sin(now / 45) * 0.08 : Math.sin(now / 520) * 0.03;
-    f.bobber.position.y = POND_SURFACE + bob;
+    f.bobber.position.y = (this.fishAt ? -0.3 : POND_SURFACE) + bob;
     this.rig.armR.rotation.x = biting ? -0.6 + Math.sin(now / 60) * 0.1 : -0.9;
 
     this.rig.root.updateMatrixWorld(true);

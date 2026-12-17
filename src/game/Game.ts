@@ -88,6 +88,7 @@ import {
   DEFAULT_SPAWN,
   ISLANDS,
   islandAt,
+  TRAINING_DUMMIES,
   isBridgeTile,
   isPondWater,
   isWaterTile,
@@ -484,6 +485,8 @@ export class Game {
   private cameraYaw = 0;
   /** The "!" over people who have a quest for you. */
   private questMarkers = new Map<Npc, THREE.Sprite>();
+  /** Training Isle's practice dummies. */
+  private dummies: Array<{ x: number; z: number; body: THREE.Group; wobbleAt: number; wobbleX?: number; wobbleZ?: number; hits: number }> = [];
   private questMarkerTextures = new Map<string, THREE.Texture>();
   /** The camera's offset from the player, eased toward the zoom setting. */
   private camOffset = new THREE.Vector3();
@@ -763,6 +766,7 @@ export class Game {
 
     for (let i = 0; i < this.inventory.bonfire; i++) this.addBonfire(i);
     this.placeBoulders();
+    this.placeDummies();
     getPlayerHouses().forEach((h, i) => this.raisePlayerHouse(h.x, h.y, i, h.wood === true));
     for (const def of NPCS) this.npcs.push(new Npc(def, this.worldGroup, 0, (npc) => this.floatText("Caught one!", npc.pos.x, 2.1, npc.pos.z, "#fff6c8", 600)));
     this.spawnEnemies();
@@ -1100,8 +1104,9 @@ export class Game {
           !isWaterTile(tx, tz) &&
           !isBridgeTile(tx, tz) &&
           !this.collision.hits(tx + 0.5, tz + 0.5, 0.3) &&
-          // Keep the start (in front of the market) safe.
-          distance(tx + 0.5, tz + 0.5, DEFAULT_SPAWN.x, DEFAULT_SPAWN.y) > SPAWN_SAFE_RADIUS;
+          // Keep the start (in front of the market) and Training Isle safe.
+          distance(tx + 0.5, tz + 0.5, DEFAULT_SPAWN.x, DEFAULT_SPAWN.y) > SPAWN_SAFE_RADIUS &&
+          islandAt(tx + 0.5, tz + 0.5)?.id !== "training";
       }
       if (!ok) continue;
       const enemy = new Enemy(tx + 0.5, tz + 0.5, rng.pick(kinds));
@@ -1342,6 +1347,7 @@ export class Game {
 
     for (const npc of this.npcs) npc.update(dt, now, this.collision);
     this.updateBoulders();
+    this.updateDummies();
     if (this.input.justPressed("KeyU") && !p.isDead) this.buildHouse();
     this.updateFishBubbles();
     this.updateSeaLine();
@@ -1429,6 +1435,60 @@ export class Game {
       enemy.takeDamage(upgradeActive("sharpSword") ? 2 : 1, p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
+    this.hitDummies(false, upgradeActive("sharpSword") ? 2 : 1);
+  }
+
+  // --- Training Isle -------------------------------------------------------------
+
+  private placeDummies() {
+    for (const d of TRAINING_DUMMIES) {
+      const root = new THREE.Group();
+      const body = new THREE.Group();
+      body.add(boxMesh(0.16, 1.0, 0.16, 0x6b4a2a, 0, 0, 0)); // post
+      body.add(boxMesh(0.62, 0.7, 0.4, 0xd8b968, 0, 0.75, 0)); // straw body
+      body.add(boxMesh(0.66, 0.08, 0.44, 0x8a5a32, 0, 1.0, 0)); // rope belt
+      body.add(boxMesh(0.9, 0.14, 0.14, 0xc9a957, 0, 1.25, 0)); // arms
+      body.add(boxMesh(0.42, 0.42, 0.38, 0xe2c77a, 0, 1.45, 0)); // head
+      body.add(boxMesh(0.3, 0.3, 0.04, 0xd42a2a, 0, 0.82, 0.21)); // target
+      body.add(boxMesh(0.14, 0.14, 0.05, 0xffffff, 0, 0.9, 0.22));
+      root.add(body);
+      root.add(boxMesh(0.6, 0.1, 0.6, 0x8a6a42, 0, 0, 0)); // stand
+      root.position.set(d.x, 0, d.y);
+      this.worldGroup.add(root);
+      this.collision.add(d.x, d.y, 0.5, 0.5);
+      this.dummies.push({ x: d.x, z: d.y, body, wobbleAt: -1e9, hits: 0 });
+    }
+  }
+
+  /** Swing at the dummies in front of you (or all around, for a spin). Returns how many got hit. */
+  private hitDummies(spin: boolean, damage: number): number {
+    if (this.area !== "world") return 0;
+    const p = this.player;
+    let hit = 0;
+    for (const d of this.dummies) {
+      const dx = d.x - p.pos.x;
+      const dz = d.z - p.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist >= (spin ? SPIN_RADIUS : SLASH_RADIUS + 0.3)) continue;
+      if (!spin && dist > 0.3 && (dx * p.facing.x + dz * p.facing.z) / dist < SLASH_ARC_COS) continue;
+      d.hits++;
+      d.wobbleAt = this.now;
+      d.wobbleX = dx / (dist || 1);
+      d.wobbleZ = dz / (dist || 1);
+      this.floatText(spin ? `SPIN! ${damage}` : `Hit! ${damage}`, d.x, 2.1, d.z, spin ? "#9fe6ff" : "#ffe08a", 700);
+      hit++;
+    }
+    return hit;
+  }
+
+  private updateDummies() {
+    for (const d of this.dummies) {
+      const t = (this.now - d.wobbleAt) / 1000;
+      // Rocks back and forth after a hit, then settles.
+      const k = t < 1.2 ? Math.sin(t * 18) * Math.exp(-t * 4) * 0.35 : 0;
+      d.body.rotation.x = k * (d.wobbleZ ?? 0);
+      d.body.rotation.z = -k * (d.wobbleX ?? 0);
+    }
   }
 
   /** An axe or pickaxe swing also whacks a monster right in front of you (1 damage). */
@@ -1447,6 +1507,7 @@ export class Game {
       if (enemy.dead) this.onEnemyKilled(enemy);
       hit = true;
     }
+    if (this.hitDummies(false, 1)) hit = true;
     if (hit) playSwing();
     return hit;
   }
@@ -1460,6 +1521,7 @@ export class Game {
       enemy.takeDamage(SPIN_DAMAGE * (upgradeActive("sharpSword") ? 2 : 1), p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
+    this.hitDummies(true, SPIN_DAMAGE * (upgradeActive("sharpSword") ? 2 : 1));
   }
 
   private onEnemyKilled(enemy: Enemy) {

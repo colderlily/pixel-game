@@ -6,7 +6,7 @@
 // it, each joined to Greenmeadow by a bridge.
 
 export const WORLD_COLS = 310;
-export const WORLD_ROWS = 275;
+export const WORLD_ROWS = 265;
 
 /** Player positions in save files are still stored in the old 16px units. */
 export const SAVE_SCALE = 16;
@@ -44,7 +44,7 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 // --- Islands -------------------------------------------------------------------
 
-export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "coral" | "ember";
+export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training";
 
 export interface Island {
   id: IslandId;
@@ -66,9 +66,10 @@ const BASE_ISLANDS: Island[] = [
   { id: "fisher", name: "Tidewatch", x: 272, y: 128, radiusX: 19, radiusY: 16, power: 2 },
   { id: "forest", name: "Whisperwood", x: 42, y: 212, radiusX: 21, radiusY: 17, power: 2 },
   { id: "lighthouseSouth", name: "South Light", x: 268, y: 212, radiusX: 16, radiusY: 14, power: 2 },
-  // Two islands off the south tip of Greenmeadow, reached by the south bridge.
-  { id: "coral", name: "Coral Cay", x: 124, y: 241, radiusX: 22, radiusY: 16, power: 2 },
-  { id: "ember", name: "Ember Isle", x: 188, y: 241, radiusX: 22, radiusY: 16, power: 2 },
+  // Where the north bridges meet: one little home.
+  { id: "crown", name: "Crown Isle", x: 155, y: 20, radiusX: 15, radiusY: 12, power: 2 },
+  // South of Greenmeadow, joined by three bridges: a place to practice fighting.
+  { id: "training", name: "Training Isle", x: 155, y: 238, radiusX: 24, radiusY: 15, power: 2 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -115,8 +116,8 @@ export const BRIDGES: TileRect[] = [
   { x: 82, y: 56, width: 3, height: 9 }, // ...then up onto the island
   { x: 194, y: 60, width: 42, height: 3 }, // North Light: east from the village road...
   { x: 233, y: 48, width: 3, height: 15 }, // ...then up onto the island
-  { x: 154, y: 29, width: 3, height: 12 }, // North bridge: up from the top of Greenmeadow...
-  { x: 82, y: 29, width: 144, height: 3 }, // ...then west to Hearth Isle and east to North Light
+  { x: 154, y: 29, width: 3, height: 12 }, // North bridge: up from the top of Greenmeadow to Crown Isle...
+  { x: 82, y: 29, width: 144, height: 3 }, // ...and from Crown Isle west to Hearth Isle and east to North Light
   { x: 82, y: 29, width: 3, height: 5 }, // onto Hearth Isle's north shore
   { x: 85, y: 129, width: 32, height: 3 }, // Harvest Isle
   { x: 196, y: 127, width: 26, height: 3 }, // Tidewatch
@@ -125,8 +126,11 @@ export const BRIDGES: TileRect[] = [
   { x: 192, y: 185, width: 42, height: 3 }, // South Light
   { x: 231, y: 185, width: 3, height: 16 },
   { x: 252, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
-  { x: 154, y: 200, width: 3, height: 31 }, // South bridge: down from the bottom of Greenmeadow...
-  { x: 132, y: 228, width: 48, height: 3 }, // ...then west to Coral Cay and east to Ember Isle
+  { x: 154, y: 200, width: 3, height: 26 }, // Training Isle: down from the bottom of Greenmeadow
+  { x: 90, y: 217, width: 52, height: 3 }, // Training Isle from Whisperwood: east...
+  { x: 139, y: 217, width: 3, height: 12 }, // ...then down onto the island
+  { x: 169, y: 217, width: 52, height: 3 }, // Training Isle from South Light: west...
+  { x: 169, y: 217, width: 3, height: 12 }, // ...then down onto the island
 ];
 
 /** How far a point is from an island's centre: under 1 is inside its outline. */
@@ -249,6 +253,7 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   { id: "harvest-farmhouse", x: 24, y: 120, variant: "wood" },
   { id: "tidewatch-red", x: 270, y: 118, variant: "red" },
   { id: "south-light-cottage", x: 258, y: 206, variant: "wood" },
+  { id: "crown-home", x: 150, y: 11, variant: "wood" },
 ] as BuildingSpot[]).map((spot) => {
   const d = shiftAt(spot.x + 4.5, spot.y + 3);
   return { ...spot, x: spot.x + d.x, y: spot.y + d.y };
@@ -427,6 +432,8 @@ export function getOpenGroundExclusions(): TileRect[] {
     { x: lightS.x - 3, y: lightS.y - 3, width: 7, height: 7 },
     { x: Math.floor(TREEHOUSE.x) - 4, y: Math.floor(TREEHOUSE.y) - 4, width: 9, height: 9 },
     { x: DOCK.x - 2, y: DOCK.y - 2, width: 5, height: 5 },
+    { x: 143, y: 230, width: 22, height: 17 }, // Training Isle's practice yard
+    { x: 144, y: 19, width: 8, height: 5 }, // the chopping log on Crown Isle
     ...getVillagePaths(),
   ];
 }
@@ -460,7 +467,15 @@ export interface NpcDef {
   activity?: NpcActivity;
   questId?: SideQuestKey;
   lines?: string[];
+  /** Fishers: where they cast their line (the village pond if not given). */
+  fishAt?: { x: number; y: number };
 }
+
+/** Training Isle's practice dummies: hit them all you like, they never fight back. */
+export const TRAINING_DUMMIES = [
+  { x: 151, y: 238 }, { x: 155, y: 236 }, { x: 159, y: 238 },
+  { x: 151, y: 243 }, { x: 155, y: 241 }, { x: 159, y: 243 },
+];
 
 const villager = (x: number, y: number, def: Omit<NpcDef, "x" | "y">): NpcDef => ({ ...at(x, y), ...def });
 
@@ -540,13 +555,19 @@ export const NPCS: NpcDef[] = ([
 
   // South Light
   { x: 272, y: 216, look: "elder", name: "Keeper Gale", activity: "idle", questId: "galeRocks", lines: ["The South Light has burned for a hundred years.", "I keep the lamp lit and the gulls away."] },
-  // Coral Cay and Ember Isle (south of Greenmeadow; they don't move)
-  { x: 120, y: 243, look: "girl", name: "Diver Pearl", activity: "idle", questId: "pearlFish", lines: ["The reef around Coral Cay is full of turtles.", "Walk the beach, sometimes shells wash up."] },
-  { x: 129, y: 237, look: "villagerB", name: "Sandcastle Sam", activity: "idle", questId: "samRocks", lines: ["Sand everywhere! It's the best.", "Coral Cay is the sunniest island in the sea."] },
-  { x: 114, y: 249, look: "villagerA", name: "Beachcomber Lou", lines: ["I've found three bottles with messages this year!", "The bridge north takes you back to Greenmeadow."] },
-  { x: 186, y: 243, look: "elder", name: "Smith Cinder", activity: "idle", questId: "cinderWood", lines: ["Ember Isle was made by an old volcano, long ago.", "Hot work, smithing. Hot, hot work."] },
-  { x: 195, y: 237, look: "girl", name: "Jeweler Opal", activity: "idle", questId: "opalGold", lines: ["Gold, emeralds... I love anything that sparkles.", "Watch out for fool's gold. It's shiny, but it isn't worth much."] },
-  { x: 191, y: 250, look: "wizard", name: "Ash Sage Embra", lines: ["The rocks here are still warm from the old volcano.", "Look for boulders. They sometimes hide gold."] },
+  // Quest people around the islands
+  { x: 284, y: 124, look: "girl", name: "Diver Pearl", activity: "idle", questId: "pearlFish", lines: ["The reef around Tidewatch is full of turtles.", "Walk the beach, sometimes shells wash up."] },
+  { x: 50, y: 124, look: "villagerB", name: "Sandcastle Sam", activity: "idle", questId: "samRocks", lines: ["Sand everywhere! It's the best.", "Harvest Isle has the sunniest beach in the sea."] },
+  { x: 53, y: 40, look: "elder", name: "Smith Cinder", activity: "idle", questId: "cinderWood", lines: ["I make tools for all of Hearth Isle.", "Hot work, smithing. Hot, hot work."] },
+  villager(48, 82, { look: "girl", name: "Jeweler Opal", activity: "idle", questId: "opalGold", lines: ["Gold, emeralds... I love anything that sparkles.", "Watch out for fool's gold. It's shiny, but it isn't worth much."] }),
+
+  // Crown Isle (where the north bridges meet; it doesn't move)
+  { x: 158, y: 22, look: "girl", name: "Juniper", lines: ["This is my home! My dad and my uncle live here too.", "All the north bridges meet right here at Crown Isle."] },
+  { x: 147, y: 21, look: "villagerA", name: "Juniper's Dad", activity: "chopping", lines: ["Just practicing my chopping on this old log.", "I never chop the real trees. They keep our home shady."] },
+  { x: 164, y: 25, look: "villagerB", name: "Uncle Rowe", activity: "fishing", fishAt: { x: 170, y: 25 }, lines: ["I've been fishing here all morning.", "Not a single bite. I don't think there are any fish here, ha!"] },
+
+  // Training Isle
+  { x: 147, y: 234, look: "villagerA", name: "Coach Bram", activity: "idle", lines: ["Welcome to Training Isle! Hit the dummies to practice.", "Try your sword, then hold SPACE for a spin attack. The dummies never fight back."] },
   { x: 265, y: 219, look: "villagerA", name: "Gull Watcher Tam", questId: "tamFood", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
 ] as NpcDef[]).map(moved);
 
