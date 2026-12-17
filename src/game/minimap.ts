@@ -1,5 +1,6 @@
 import {
   ALL_BUILDINGS,
+  BAZAAR_DOOR,
   BARN,
   BUILDING_DEPTH,
   BUILDING_WIDTH,
@@ -17,6 +18,7 @@ import {
   MARKET,
   MINE,
   NPCS,
+  SHOP_NAMES,
   PEN,
   TREEHOUSE,
   WINDMILL,
@@ -25,16 +27,12 @@ import {
 } from "../world/layout";
 
 /** Everyone who runs a shop (the Market Keeper's stall is drawn on its own). */
-const SHOPKEEPERS = NPCS.filter((n) => n.activity === "shopkeeper" && n.name !== "Market Keeper");
-const SHOP_NAMES: Record<string, string> = {
-  "Trader Tobias": "GRAND BAZAAR",
-  "Baker Bea": "Bakery",
-  "Blacksmith Brann": "Forge",
-  "Fruit Seller Mango": "Fruit Stand",
-  "Potion Brewer Hazel": "Potions",
-  "Gem Trader Zara": "Gems",
-  "Lantern Shopkeeper Wick": "Supplies",
-};
+const SHOPKEEPERS: Array<{ x: number; y: number; name?: string }> = [
+  ...NPCS.filter((n) => n.activity === "shopkeeper" && n.name !== "Market Keeper"),
+  // The Grand Bazaar is a building: its coin sits on the shop itself.
+  { x: BAZAAR_DOOR.x, y: BAZAAR_DOOR.y - 3, name: "Trader Tobias" },
+];
+
 
 /** Pixels per tile; the canvas is scaled down on screen. */
 const SCALE = 3;
@@ -169,7 +167,7 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
     for (const n of SHOPKEEPERS) {
       // The Grand Bazaar gets a big name above it; the other shops a small one below.
       const big = n.name === "Trader Tobias";
-      const text = `🪙 ${SHOP_NAMES[n.name ?? ""] ?? "Shop"}`;
+      const text = `🪙 ${big ? "GRAND BAZAAR" : SHOP_NAMES[n.name ?? ""] ?? "Shop"}`;
       const y = big ? n.y - 8 : n.y + 8;
       ctx.font = big ? "bold 7px monospace" : "5px monospace";
       ctx.strokeText(text, n.x, y);

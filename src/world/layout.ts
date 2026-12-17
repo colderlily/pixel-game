@@ -5,8 +5,8 @@
 // middle (the original village, farm and mine) and six smaller islands around
 // it, each joined to Greenmeadow by a bridge.
 
-export const WORLD_COLS = 820;
-export const WORLD_ROWS = 500;
+export const WORLD_COLS = 850;
+export const WORLD_ROWS = 530;
 
 /** Player positions in save files are still stored in the old 16px units. */
 export const SAVE_SCALE = 16;
@@ -289,7 +289,7 @@ export function isOverWaterBridge(tileX: number, tileY: number): boolean {
 
 // --- Buildings ---------------------------------------------------------------
 
-export type BuildingVariant = "wood" | "red" | "stone" | "tree" | "windmill" | "lighthouse" | "mine" | "dungeon";
+export type BuildingVariant = "wood" | "red" | "stone" | "tree" | "windmill" | "lighthouse" | "mine" | "dungeon" | "shop";
 export const BUILDING_WIDTH = 9;
 export const BUILDING_DEPTH = 6;
 /** The door is in the bottom row, this many tiles from the left edge. */
@@ -345,7 +345,7 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   // Starter Village
   { id: "starter-1", x: 298, y: 372, variant: "wood" },
   { id: "starter-2", x: 312, y: 372, variant: "red" },
-  { id: "starter-3", x: 338, y: 372, variant: "stone" },
+  { id: "grand-bazaar", x: 338, y: 372, variant: "shop" }, // the Grand Bazaar: Trader Tobias works inside
   { id: "starter-4", x: 352, y: 372, variant: "wood" },
   { id: "starter-5", x: 298, y: 402, variant: "red" },
   { id: "starter-6", x: 312, y: 402, variant: "wood" },
@@ -541,6 +541,7 @@ export function getOpenGroundExclusions(): TileRect[] {
     { x: 143, y: 230, width: 22, height: 17 }, // Training Isle's practice yard
     ...DUNGEONS.map((d) => ({ x: d.x - 5, y: d.y - 6, width: 11, height: 10 })),
     ...WARP_STONES.map((w) => ({ x: Math.floor(w.x) - 2, y: Math.floor(w.y) - 2, width: 5, height: 5 })),
+    ...SHOP_STALLS.map((st) => ({ x: Math.floor(st.x) - 4, y: Math.floor(st.y) - 3, width: 9, height: 6 })),
     { x: 144, y: 19, width: 8, height: 5 }, // the chopping log on Crown Isle
     ...getVillagePaths(),
   ];
@@ -736,7 +737,6 @@ export const NPCS: NpcDef[] = ([
   // Starter Village
   { x: 326, y: 391, look: "elder", name: "Village Chief Oren", activity: "idle", questId: "orenWood", lines: ["Welcome to the Starter Village, the biggest village in the sea!", "The warp stone in the square can take you to every island."] },
   { x: 336, y: 398, look: "girl", name: "Baker Bea", activity: "shopkeeper" },
-  { x: 325, y: 398, look: "villagerB", name: "Trader Tobias", activity: "shopkeeper" },
   { x: 318, y: 385, look: "villagerA", name: "Guard Rex", activity: "idle", questId: "rexBone", lines: ["I keep the village safe at night.", "Skeletons don't scare me. Much."] },
   { x: 345, y: 386, look: "villagerB", name: "Farmer Joe", activity: "idle", lines: ["Starter Isle has the best soil in the sea.", "Huge island, huh? You could walk all day out there."] },
   { x: 310, y: 395, look: "girl", name: "Lily", lines: ["Race you to the warp stone!", "I'm going to be an explorer when I grow up."] },
@@ -753,3 +753,24 @@ export function defaultNpcLines(look: Look): string[] {
   if (look === "girl") return ["Hello! I am gathering flowers for the village.", "You can come inside the houses through their doors."];
   return ["Welcome to Greenmeadow.", "The market stalls are open; stop by for a visit."];
 }
+
+/** The Grand Bazaar's door, for the map. */
+export const BAZAAR_DOOR = { x: 338 + BUILDING_DOOR_COL + 0.5, y: 372 + BUILDING_DEPTH };
+
+/** The island shops' names, for their stall signs and the map. */
+export const SHOP_NAMES: Record<string, string> = {
+  "Baker Bea": "BAKERY",
+  "Blacksmith Brann": "FORGE",
+  "Fruit Seller Mango": "FRUIT",
+  "Potion Brewer Hazel": "POTIONS",
+  "Gem Trader Zara": "GEMS",
+  "Lantern Shopkeeper Wick": "SUPPLIES",
+};
+
+/** A market stall just behind every island shopkeeper (the Market Keeper has the big MARKET). */
+export const SHOP_STALLS = NPCS.filter((n) => n.activity === "shopkeeper" && n.name && SHOP_NAMES[n.name]).map((n) => ({
+  name: SHOP_NAMES[n.name!],
+  big: false,
+  x: n.x,
+  y: n.y - 1.4,
+}));

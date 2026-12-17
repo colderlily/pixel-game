@@ -4,6 +4,7 @@ import { Batcher, boxMesh, mat } from "../render/voxel";
 import type { BuildingVariant } from "../world/layout";
 import type { LightSource } from "../world/buildWorld";
 import { Collision } from "./collision";
+import { buildPerson } from "../render/models";
 
 // Each building style gets its own room: a cozy wood cottage, a mid-size
 // red house and a larger, moodier stone hall.
@@ -21,6 +22,8 @@ const ROOMS: Record<BuildingVariant, { cols: number; rows: number; floor: number
   mine: { cols: 17, rows: 12, floor: [0x4a4644, 0x403c3a, 0x55504c], wall: 0x4f5150, trim: 0x6b4226 },
   // A dungeon: a big stone hall full of monsters, with treasure at the back.
   dungeon: { cols: 19, rows: 14, floor: [0x3e3c44, 0x36343c, 0x46444c], wall: 0x3a3842, trim: 0x2a2830 },
+  // The Grand Bazaar: a big shop with a counter, shelves of goods, armor and hats on show.
+  shop: { cols: 13, rows: 9, floor: [0xc8a070, 0xbd9462], wall: 0xf0e0b8, trim: 0x7a3ab8 },
 };
 
 export interface InteriorRoom {
@@ -43,6 +46,8 @@ export interface InteriorRoom {
   balconyDoor?: { x: number; z: number };
   /** Dungeons: where the monsters start out. */
   monsterSpots: Array<{ x: number; z: number }>;
+  /** A shop: who works behind the counter, and where they stand. */
+  shopkeeper?: { name: string; x: number; z: number };
 }
 
 /** The upstairs loft in a two-story house: across the back of the room, with stairs on the right. */
@@ -142,11 +147,12 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     batch.box(0.08, 1.0, 0.08, room.trim, wx, 1.4 + up, 0.06);
   }
 
-  // Bed (back left); no bed in a dungeon.
+  // Bed (back left); no bed in a dungeon or the shop.
   const dungeon = variant === "dungeon";
-  const bedX = dungeon ? -100 : 1.4;
+  const shop = variant === "shop";
+  const bedX = dungeon || shop ? -100 : 1.4;
   const bedZ = 1.5;
-  if (!dungeon) {
+  if (!dungeon && !shop) {
     batch.box(1.4, 0.45, 2.4, 0x6b4226, bedX, up, bedZ);
     batch.box(1.3, 0.2, 2.2, 0xf0ece0, bedX, 0.45 + up, bedZ);
     batch.box(1.32, 0.22, 1.5, variant === "red" ? 0x4a78c2 : variant === "stone" ? 0x7a3fb0 : 0xc0473a, bedX, 0.48 + up, bedZ + 0.4);
@@ -156,7 +162,7 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
   }
 
   // Chest (back right; a dungeon's treasure chest sits in the middle of the back wall)
-  const chestX = dungeon ? cols / 2 : cols - 1.5;
+  const chestX = dungeon ? cols / 2 : shop ? -100 : cols - 1.5;
   const chestZ = 0.9;
   batch.box(1.1, 0.55, 0.7, 0x8a5a32, chestX, up, chestZ);
   batch.box(1.12, 0.08, 0.72, 0xd6a832, chestX, 0.25 + up, chestZ);
@@ -168,7 +174,54 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
   collision.add(chestX, chestZ, 1.1, 0.7);
 
   const boulders: Array<{ x: number; z: number }> = [];
-  const cave = variant === "mine" || dungeon;
+  const cave = variant === "mine" || dungeon || shop;
+  let shopkeeper: InteriorRoom["shopkeeper"];
+  if (shop) {
+    // A long counter across the room, with the shopkeeper behind it
+    const counterZ = 3.0;
+    batch.box(7, 1.0, 0.8, 0x8a5a32, cols / 2, 0, counterZ);
+    batch.box(7.2, 0.12, 1.0, 0xd9a520, cols / 2, 1.0, counterZ);
+    collision.add(cols / 2, counterZ, 7, 0.8);
+    collision.add(cols / 2 - 3.9, 1.5, 0.3, 2.6);
+    collision.add(cols / 2 + 3.9, 1.5, 0.3, 2.6);
+    // Things for sale on the counter, and a bell
+    const goods = [0xc94435, 0xe7bd4c, 0x7fd8f0, 0x9aa3ab, 0x72954c, 0xf2c230, 0xb86ad8];
+    for (let i = 0; i < 7; i++) batch.box(0.3, 0.3, 0.3, goods[i], cols / 2 - 3 + i, 1.12, counterZ, { emissive: i === 2 ? 0x2a6a7a : undefined });
+    batch.box(0.2, 0.2, 0.2, 0xffd84a, cols / 2 + 0.5, 1.12, counterZ + 0.3, { emissive: 0x806010 });
+    // Shelves full of goods on the back wall
+    for (const sy of [0.9, 1.7, 2.5]) {
+      batch.box(cols - 2, 0.1, 0.5, 0x7a5030, cols / 2, sy, 0.35);
+      for (let i = 0; i < 14; i++) batch.box(0.32, 0.32, 0.32, rng.pick(goods), 1.4 + i * ((cols - 2.8) / 13), sy + 0.1, 0.35);
+    }
+    // Armor on stands down the left side
+    const armor = [0x8a5a32, 0x7d8790, 0xf2c230, 0x7fd8f0, 0x2f8a4a];
+    armor.forEach((color, i) => {
+      const az = 4.2 + i * 0.95;
+      batch.box(0.1, 1.0, 0.1, 0x5b3a22, 0.7, 0, az);
+      batch.box(0.5, 0.55, 0.36, color, 0.7, 0.9, az);
+      batch.box(0.62, 0.12, 0.3, color, 0.7, 1.4, az);
+    });
+    collision.add(0.7, 6.1, 0.7, 4.8);
+    // Hats on a rack down the right side
+    const hats = [0x3a7ad9, 0xf4f4f4, 0x9aa3ab, 0xb9c3c9, 0x2f8a4a, 0x7a3ab8];
+    hats.forEach((color, i) => {
+      const hz = 4.0 + i * 0.85;
+      batch.box(0.08, 1.4, 0.08, 0x5b3a22, cols - 0.7, 0, hz);
+      batch.box(0.4, 0.25, 0.4, color, cols - 0.7, 1.4, hz);
+    });
+    collision.add(cols - 0.7, 6.1, 0.6, 5.2);
+    // A purple-and-gold rug, and warm lamps
+    batch.box(3.4, 0.02, 3.0, 0x7a3ab8, doorX, 0, rows - 2.4, { cast: false });
+    batch.box(3.0, 0.025, 2.6, 0xd9a520, doorX, 0, rows - 2.4, { cast: false });
+    for (const lx of [cols * 0.25, cols * 0.75]) {
+      batch.box(0.3, 0.3, 0.3, 0xffd27a, lx, 2.9, 3.0, { emissive: 0xffa040, emissiveIntensity: 1.2, cast: false });
+      lights.push({ x: lx, y: 2.6, z: 3.4, color: 0xffc070, intensity: 10, range: 10 });
+    }
+    shopkeeper = { name: "Trader Tobias", x: cols / 2, z: 1.9 };
+    const tobias = buildPerson("villagerB");
+    tobias.root.position.set(shopkeeper.x, 0, shopkeeper.z);
+    group.add(tobias.root);
+  }
   const monsterSpots: Array<{ x: number; z: number }> = [];
   if (dungeon) {
     // Stone pillars, torches, bones, cobwebs and a red carpet up to the treasure
@@ -344,7 +397,8 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     lights,
     heightAt,
     boulders,
-    dark: cave,
+    dark: cave && !shop,
+    shopkeeper,
     balconyDoor: twoStory ? { x: cols / 2 + 1.8, z: 0.6 } : undefined,
     monsterSpots,
   };

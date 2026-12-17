@@ -211,14 +211,25 @@ interface MapRegion {
 const AWAY_ISLANDS = new Set<string>(["starter", "whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble"]);
 const HOME_REGION: MapRegion = { key: "home", x: 30, y: 0, w: 245, h: 262 };
 /** The second islands: Starter Isle and the eight far islands, all on one map. */
-const AWAY_REGION: MapRegion = { key: "away", x: 228, y: 30, w: 592, h: 470 };
+const AWAY_REGION: MapRegion = (() => {
+  // Just big enough to hold every piece of land out there (and their names), with a little sea around.
+  const away = ISLANDS.filter((i) => AWAY_ISLANDS.has(i.id));
+  const pad = 6;
+  const x0 = Math.min(...away.map((i) => i.x - i.radiusX)) - pad;
+  const x1 = Math.max(...away.map((i) => i.x + i.radiusX)) + pad;
+  const y0 = Math.min(...away.map((i) => i.y - i.radiusY)) - pad;
+  const y1 = Math.max(...away.map((i) => i.y + i.radiusY)) + pad + 8; // room for the bottom names
+  return { key: "away", x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+})();
+/** On the second islands' map, sea is painted over this corner so none of the home islands show. */
+const AWAY_HIDE = { x: 0, y: 0, w: 262, h: 336 };
 
 /** The island shops: who runs them, and what each sells (the Market Keeper sells SHOP_STOCK and has every page). */
 const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage[]; stock: Array<{ id: InventoryItemId; price: number; count: number }> }> = {
   "Trader Tobias": {
     title: "🏪 THE GRAND BAZAAR · STARTER VILLAGE",
     greeting: "Trader Tobias: Welcome to the Grand Bazaar! Armor, hats, materials, supplies, and I buy anything!",
-    pages: ["BUY", "SELL", "ARMOR", "HATS"],
+    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS"],
     stock: [
       { id: "food", price: 16, count: 5 }, { id: "healPotion", price: 18, count: 1 }, { id: "speedPotion", price: 22, count: 1 },
       { id: "strengthPotion", price: 26, count: 1 }, { id: "wood", price: 14, count: 10 }, { id: "rock", price: 22, count: 10 },
@@ -333,7 +344,7 @@ const DAY = { sky: new THREE.Color(0x9fd3e6), sun: 2.6, hemi: 1.1, exposure: 1.0
 const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure: 1.2 };
 
 const PROMPT: HudLineOptions = { x: 400, y: 540, originX: 0.5, originY: 0.5, fontSize: 12, color: "#fffbe3", background: "#263b32", padding: 6 };
-const DIALOGUE: HudLineOptions = { x: 400, y: 572, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
+const DIALOGUE: HudLineOptions = { x: 400, y: 450, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
 const TOAST: HudLineOptions = { x: 400, y: 505, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5 };
 
 /** What a quest gives you besides coins: some materials, and maybe a new move or the Wind Cape. */
@@ -596,7 +607,7 @@ interface InteriorState {
   buildingId: number;
   chestOpen: boolean;
   chestClaimed: boolean;
-  /** The chest's 25 slots (null = empty). */
+  /** The chest's 50 slots (null = empty). */
   storage: ChestSlot[];
   loot: ChestSlot[];
   lootCoins: number;
@@ -605,7 +616,7 @@ interface InteriorState {
 }
 
 type ChestSlot = { id: InventoryItemId; count: number } | null;
-const CHEST_SLOTS = 25;
+const CHEST_SLOTS = 50;
 
 function readClaimedChests(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
@@ -746,6 +757,9 @@ export class Game {
   private minimapWrap: HTMLDivElement;
   /** The part of the world the map shows (where you are). */
   private mapRegion = HOME_REGION;
+  /** When the Healing Ring next gives a heart (0: not counting yet). */
+  private nextRingHeal = 0;
+  private mapMask?: HTMLDivElement;
   private compass?: { wrap: HTMLDivElement; dial: HTMLDivElement; letters: HTMLDivElement[] };
   private mapMode: "small" | "big" | "hidden" = "small";
 
@@ -910,7 +924,7 @@ export class Game {
     const show = this.mapMode !== "big" && !this.inventoryOpen && !this.shop && !this.chestScreen && !this.birdCard && !this.binoculars;
     c.wrap.style.display = show ? "block" : "none";
     if (!show) return;
-    c.wrap.style.top = this.mapMode === "small" && this.minimapWrap.style.visibility !== "hidden" ? `${48 + 260 * (this.mapRegion.h / this.mapRegion.w)}px` : "40px";
+    c.wrap.style.top = this.mapMode === "small" && this.minimapWrap.style.visibility !== "hidden" ? `${48 + this.smallMapWidth() * (this.mapRegion.h / this.mapRegion.w)}px` : "40px";
     const deg = (this.activeYaw * 180) / Math.PI;
     const key = deg.toFixed(1);
     if (c.dial.dataset.deg === key) return;
@@ -929,6 +943,11 @@ export class Game {
 
 
   /** M cycles: small corner map, big world map with names, then hidden. */
+  /** Width of the corner map: bigger for the second islands. */
+  private smallMapWidth(): number {
+    return 260;
+  }
+
   private setMapMode(mode: "small" | "big" | "hidden") {
     this.mapMode = mode;
     const wrap = this.minimapWrap.style;
@@ -938,7 +957,7 @@ export class Game {
     const region = this.mapRegion;
     const aspect = region.h / region.w;
     const bigW = Math.min(window.innerWidth * 0.92, (window.innerHeight * 0.8) / aspect);
-    const w = big ? bigW : 260;
+    const w = big ? bigW : this.smallMapWidth();
     const width = `${w}px`;
     const height = `${w * aspect}px`;
     Object.assign(wrap, big
@@ -954,6 +973,21 @@ export class Game {
         top: `${(-region.y / region.h) * 100}%`,
       });
     }
+    // Cover up the home islands' corner on the second islands' map.
+    if (!this.mapMask) {
+      this.mapMask = document.createElement("div");
+      Object.assign(this.mapMask.style, { position: "absolute", background: "#2a7fa3", pointerEvents: "none" });
+      this.minimapWrap.insertBefore(this.mapMask, this.minimapMarker);
+    }
+    Object.assign(this.mapMask.style, region.key === "away"
+      ? {
+          display: "block",
+          left: `${((AWAY_HIDE.x - region.x) / region.w) * 100}%`,
+          top: `${((AWAY_HIDE.y - region.y) / region.h) * 100}%`,
+          width: `${(AWAY_HIDE.w / region.w) * 100}%`,
+          height: `${(AWAY_HIDE.h / region.h) * 100}%`,
+        }
+      : { display: "none" });
     this.minimap.style.display = big ? "none" : "block";
     this.bigMap.style.display = big ? "block" : "none";
     Object.assign(this.minimapMarker.style, big
@@ -1502,6 +1536,18 @@ export class Game {
     const now = this.now;
     const input = this.input;
     advanceClock(dt * 1000);
+    // The Healing Ring: a heart back every 20 seconds.
+    if (upgradeActive("healingRing") && !this.player.isDead && this.player.hp < this.player.maxHp) {
+      if (now >= this.nextRingHeal) {
+        if (this.nextRingHeal > 0) {
+          this.player.heal(1);
+          this.floatText("+1 ❤", this.player.pos.x, 2.2, this.player.pos.z, "#ff8a9a", 900);
+        }
+        this.nextRingHeal = now + 20_000;
+      }
+    } else {
+      this.nextRingHeal = 0;
+    }
 
     // Height under the player (stairs, balconies, lofts), applied when the model is placed this frame.
     const before = { x: this.player.pos.x, z: this.player.pos.z };
@@ -1997,7 +2043,7 @@ export class Game {
     this.gainMaterials(drops[enemy.kind] ?? [], enemy.pos.x, enemy.pos.z);
     if (this.area !== "world") {
       // Down in a dungeon: the coins (and sometimes a heart) go straight to you.
-      const coins = randomBetween(2, 6) * (enemy.boss ? 5 : 1);
+      const coins = randomBetween(2, 6) * (enemy.boss ? 5 : 1) * (upgradeActive("coinPouch") ? 2 : 1);
       this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
       this.floatText(`+${coins} coins`, enemy.pos.x, 1.8, enemy.pos.z, "#ffe08a");
       if (Math.random() < HEART_DROP_CHANCE * 2) this.player.heal(1);
@@ -2008,7 +2054,7 @@ export class Game {
       return;
     }
     if (Math.random() < HEART_DROP_CHANCE) this.spawnPickup("heart", enemy.pos.x + 0.3, enemy.pos.z, 1);
-    this.spawnPickup("coin", enemy.pos.x - 0.3, enemy.pos.z, randomBetween(2, 6));
+    this.spawnPickup("coin", enemy.pos.x - 0.3, enemy.pos.z, randomBetween(2, 6) * (upgradeActive("coinPouch") ? 2 : 1));
   }
 
   private chopTree() {
@@ -2045,9 +2091,10 @@ export class Game {
     stump.add(boxMesh(0.36, 0.03, 0.36, 0xb7864f, 0, 0.3, 0));
     stump.position.set(tree.x, 0, tree.z);
     this.world.stumps.add(stump);
-    for (let i = 0; i < 3; i++) this.spawnPickup("wood", tree.x + (i - 1) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
+    const woodCount = upgradeActive("lumberGloves") ? 5 : 3;
+    for (let i = 0; i < woodCount; i++) this.spawnPickup("wood", tree.x + (i - (woodCount - 1) / 2) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
     const extra = this.gainMaterials([["apple", 0.4, 1, 2], ["feather", 0.25, 1, 1]], tree.x, tree.z);
-    this.setMessage(`Tree chopped! Pick up the 3 wood nearby.${extra.length ? ` You also got ${extra.join(" and ")}!` : ""}`);
+    this.setMessage(`Tree chopped! Pick up the ${woodCount} wood nearby.${extra.length ? ` You also got ${extra.join(" and ")}!` : ""}`);
   }
 
   // --- Mining and building --------------------------------------------------------
@@ -2134,7 +2181,7 @@ export class Game {
     boulder.mesh.visible = false;
     boulder.solid.enabled = false;
     let inventory = this.inventory;
-    const got = BOULDER_ROCKS[Math.floor(Math.random() * BOULDER_ROCKS.length)];
+    const got = BOULDER_ROCKS[Math.floor(Math.random() * BOULDER_ROCKS.length)] + (upgradeActive("rockHammer") ? 2 : 0);
     for (let i = 0; i < got; i++) inventory = addInventoryItem(inventory, "rock");
     // Every so often there's something shiny inside.
     const luck = (this.area === "world" ? 1 : 2) * (upgradeActive("luck") ? 2 : 1);
@@ -2516,11 +2563,27 @@ export class Game {
       return;
     }
 
-    const door = this.world.doors
+    // People come first: someone right next to you always gets your E (not a bird in the tree behind them).
+    let nearest: Npc | undefined;
+    let nearestDist = 1.9;
+    for (const npc of this.npcs) {
+      const d = distance(p.pos.x, p.pos.z, npc.pos.x, npc.pos.z);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearest = npc;
+      }
+    }
+
+    const doorHit = this.world.doors
       .filter(() => p.elevation < 0.5) // not from up on a balcony
       .map((d) => ({ d, dist: distance(p.pos.x, p.pos.z, d.x, d.z + 0.5) }))
       .filter(({ dist }) => dist < 1.6)
-      .sort((a, b) => a.dist - b.dist)[0]?.d;
+      .sort((a, b) => a.dist - b.dist)[0];
+    const door = doorHit && (!nearest || doorHit.dist < nearestDist) ? doorHit.d : undefined;
+    if (nearest && !door) {
+      this.talkTo(nearest, e);
+      return;
+    }
     if (door) {
       setHudLine("prompt", door.open ? (door.label ? "Walk up the ladder to climb in" : "Door is open — walk in") : (door.label ?? "E  Open door"), PROMPT);
       if (!door.open && e) {
@@ -2606,40 +2669,32 @@ export class Game {
       return;
     }
 
-    let nearest: Npc | undefined;
-    let nearestDist = 1.9;
-    for (const npc of this.npcs) {
-      const d = distance(p.pos.x, p.pos.z, npc.pos.x, npc.pos.z);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearest = npc;
-      }
-    }
-
     if (this.showingMessage) {
       setHudLine("prompt", this.message, PROMPT);
       return;
     }
 
     const boulder = this.boulders.find((b) => !b.respawnAt && distance(p.pos.x, p.pos.z, b.x, b.z) < 1.7);
-    if (boulder && !nearest) {
+    if (boulder) {
       const selected = this.selectedItem === "pickaxe";
       setHudLine("prompt", selected ? "SPACE / click  Mine rock" : this.inventory.pickaxe > 0 ? "Press H for your pickaxe to mine this rock" : "You need a pickaxe to mine rocks", PROMPT);
       return;
     }
 
     const tree = this.world.trees.find((t) => distance(p.pos.x, p.pos.z, t.x, t.z) < 1.6);
-    if (tree && !nearest) {
+    if (tree) {
       const axeSelected = this.selectedItem === "axe";
       const hasAxe = this.inventory.axe > 0 || axeSelected;
       setHudLine("prompt", !hasAxe ? "You need an axe to chop trees" : axeSelected ? "SPACE / click  Chop tree" : "Select your axe to chop trees", PROMPT);
       return;
     }
 
-    if (!nearest) {
-      setHudLineVisible("prompt", false);
-      return;
-    }
+    setHudLineVisible("prompt", false);
+  }
+
+  /** Standing next to someone: E talks to them (or opens their shop). */
+  private talkTo(nearest: Npc, e: boolean) {
+    const p = this.player;
     nearest.faceTowards(p.pos.x, p.pos.z);
 
     if (nearest.activity === "shopkeeper") {
@@ -2649,7 +2704,8 @@ export class Game {
       return;
     }
 
-    setHudLine("prompt", `E  Talk to ${nearest.name}`, PROMPT);
+    // A message still shows for a moment, but E works right away.
+    setHudLine("prompt", this.showingMessage ? this.message : `E  Talk to ${nearest.name}`, PROMPT);
     if (e) {
       const line = nearest.questId
         ? this.sideQuestLine(nearest.questId)
@@ -2672,10 +2728,10 @@ export class Game {
     return STORES[this.shop?.store ?? ""]?.stock ?? SHOP_STOCK;
   }
 
-  /** The market has every page; island shops just buy and sell. */
+  /** Every shop has BUY, SELL, UPGRADES and HATS; the Grand Bazaar adds ARMOR (and has every hat). */
   private shopPages(): ShopPage[] {
     const store = STORES[this.shop?.store ?? ""];
-    return store ? (store.pages ?? ["BUY", "SELL"]) : SHOP_PAGES;
+    return store ? (store.pages ?? SHOP_PAGES) : SHOP_PAGES;
   }
 
   /** Who's talking in the shop's messages. */
@@ -2713,7 +2769,10 @@ export class Game {
       disabled: coins < g.price,
       onPick: () => this.shopBuy(g.id, g.price, g.count),
     }));
-    const upgrades: ShopSlot[] = UPGRADES.map((u) => {
+    // The Grand Bazaar's own upgrades come first there; other shops sell the classic ones.
+    const bazaarShop = this.shopPages().includes("ARMOR");
+    const upgradeList = bazaarShop ? [...UPGRADES.filter((u) => u.bazaar), ...UPGRADES.filter((u) => !u.bazaar)] : UPGRADES.filter((u) => !u.bazaar);
+    const upgrades: ShopSlot[] = upgradeList.map((u) => {
       const have = upgradeCount(u.id);
       const full = have >= u.max;
       return {
@@ -2742,7 +2801,8 @@ export class Game {
         onPick: () => this.buyOrWearSuit(x),
       };
     });
-    const hats: ShopSlot[] = HATS.filter((h) => !!h.bazaar === bazaar).map((h) => {
+    // The Grand Bazaar has every hat; the other shops have the classic ones.
+    const hats: ShopSlot[] = HATS.filter((h) => bazaar || !h.bazaar).map((h) => {
       const own = ownsHat(h.id);
       const on = wornHat() === h.id;
       return {
@@ -2953,7 +3013,7 @@ export class Game {
 
   /** Turn on what the upgrades you own do. */
   private applyUpgrades() {
-    this.player.speed = 5.6 * (upgradeActive("boots") ? 1.25 : 1) * (perkActive("windCape") ? 1.35 : 1) * (this.player.isRiding ? 1.4 : 1) * (this.speedUntil > this.now ? 1.5 : 1);
+    this.player.speed = 5.6 * (upgradeActive("boots") ? 1.25 : 1) * (perkActive("windCape") ? 1.35 : 1) * (this.player.isRiding ? (upgradeActive("racingSaddle") ? 1.7 : 1.4) : 1) * (this.speedUntil > this.now ? 1.5 : 1);
     this.player.canDoubleJump = hasPerk("doubleJump");
     this.player.jumpBoost = upgradeActive("springs") ? 1.45 : 1;
     this.player.setHat(wornHat());
@@ -3396,7 +3456,7 @@ export class Game {
             ["food", 1, 3], ["wood", 2, 6], ["rock", 2, 6], ["fish", 1, 3],
             ["sword", 1, 1], ["bow", 1, 1], ["axe", 1, 1], ["pickaxe", 1, 1], ["fishingRod", 1, 1], ["shield", 1, 1], ["armor", 1, 1],
           ];
-      const stacks = level ? 3 + level : rng.pick([3, 4, 4, 4, 5]);
+      const stacks = level ? 3 + level + (upgradeActive("treasureCompass") ? 2 : 0) : rng.pick([3, 4, 4, 4, 5]);
       for (let k = 0; k < stacks && pool.length; k++) {
         const [id, min, max] = pool.splice(rng.between(0, pool.length - 1), 1)[0];
         let slot = rng.between(0, CHEST_SLOTS - 1);
@@ -3530,6 +3590,12 @@ export class Game {
     if (room.balconyDoor && p.elevation > 1 && distance(p.pos.x, p.pos.z, room.balconyDoor.x, room.balconyDoor.z) < 1.2) {
       setHudLine("prompt", this.showingMessage ? this.message : "E  Go out to the balcony", PROMPT);
       if (e) this.exitToBalcony();
+      return;
+    }
+    if (room.shopkeeper && distance(p.pos.x, p.pos.z, room.shopkeeper.x, room.shopkeeper.z) < 3) {
+      const coins = getCoins(this.registry.get("coins"));
+      setHudLine("prompt", this.showingMessage ? this.message : `E  Shop with ${room.shopkeeper.name} (you have ${coins} coins)`, PROMPT);
+      if (e) this.openShop(room.shopkeeper.name);
       return;
     }
     if (distance(p.pos.x, p.pos.z, room.chest.x, room.chest.z) < 1.7) {

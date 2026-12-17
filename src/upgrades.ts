@@ -11,7 +11,13 @@ export type UpgradeId =
   | "springs"
   | "sharpSword"
   | "strongPickaxe"
-  | "sharpAxe";
+  | "sharpAxe"
+  | "coinPouch"
+  | "healingRing"
+  | "lumberGloves"
+  | "rockHammer"
+  | "racingSaddle"
+  | "treasureCompass";
 
 export interface UpgradeInfo {
   id: UpgradeId;
@@ -21,6 +27,8 @@ export interface UpgradeInfo {
   /** How many times it can be bought. */
   max: number;
   what: string;
+  /** Only sold at the Grand Bazaar in the Starter Village. */
+  bazaar?: boolean;
 }
 
 export const UPGRADES: UpgradeInfo[] = [
@@ -34,6 +42,13 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "sharpSword", label: "Sword Sharpener", emoji: "⚔️", price: 70, max: 1, what: "Sword hits do double damage" },
   { id: "strongPickaxe", label: "Steel Pickaxe Tip", emoji: "⛏️", price: 60, max: 1, what: "Break boulders in 2 hits" },
   { id: "sharpAxe", label: "Sharp Axe Edge", emoji: "🪓", price: 50, max: 1, what: "Chop trees in 2 hits" },
+  // New at the Grand Bazaar
+  { id: "coinPouch", label: "Coin Pouch", emoji: "💰", price: 120, max: 1, what: "Monsters drop twice the coins", bazaar: true },
+  { id: "healingRing", label: "Healing Ring", emoji: "💍", price: 150, max: 1, what: "Heal 1 heart every 20 seconds", bazaar: true },
+  { id: "lumberGloves", label: "Lumberjack Gloves", emoji: "🧤", price: 70, max: 1, what: "Trees drop 5 wood instead of 3", bazaar: true },
+  { id: "rockHammer", label: "Rock Hammer", emoji: "🔨", price: 70, max: 1, what: "Boulders give 2 extra rocks", bazaar: true },
+  { id: "racingSaddle", label: "Racing Saddle", emoji: "🏇", price: 140, max: 1, what: "Your horse runs even faster", bazaar: true },
+  { id: "treasureCompass", label: "Treasure Compass", emoji: "🧭", price: 130, max: 1, what: "Dungeon treasure has 2 more piles of loot", bazaar: true },
 ];
 
 export type HatId =

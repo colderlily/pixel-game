@@ -26,6 +26,7 @@ import {
   isPondWater,
   isWaterTile,
   MARKET,
+  SHOP_STALLS,
   MINE,
   DUNGEONS,
   WARP_STONES,
@@ -337,6 +338,7 @@ const BUILDING_STYLE: Record<BuildingVariant, { wall: number; roof: number; trim
   lighthouse: { wall: 0xf4efe2, roof: 0xc0392b, trim: 0x3a3a3a },
   mine: { wall: 0x5d5f5e, roof: 0x4a4c4b, trim: 0x6b4226 },
   dungeon: { wall: 0x4a4852, roof: 0x3a3842, trim: 0x2a2830 },
+  shop: { wall: 0xf0e0b8, roof: 0x7a3ab8, trim: 0xd9a520 },
 };
 
 // --- Shade -----------------------------------------------------------------------------
@@ -491,6 +493,22 @@ function buildHouse(
   batch.box(0.25, 0.3, 0.25, 0xffd27a, doorX + 1.05, 2.1, z1 + 0.15, { emissive: 0xff9a30, emissiveIntensity: 0.6, cast: false });
   lights.push({ x: doorX + 1.05, y: 2.3, z: z1 + 0.6, color: 0xffb060, intensity: 5, range: 6 });
 
+  if (spot.variant === "shop") {
+    // The Grand Bazaar: a big sign, striped awnings over the windows, and crates of goods out front
+    const sign = textSign("GRAND BAZAAR", 5.6, 0.9, "#3a1a6a", "#ffe08a");
+    sign.position.set(cx, h + 0.55, z1 + 0.75);
+    sign.rotation.x = -0.35;
+    group.add(sign);
+    for (const wx of [x0 + 1.6, x1 - 1.6]) {
+      for (let i = 0; i < 4; i++) batch.box(0.42, 0.1, 0.9, i % 2 ? 0xffd84a : 0x7a3ab8, wx - 0.63 + i * 0.42, 2.45, z1 + 0.4, { rotX: 0.35 });
+    }
+    const goods = [0xc94435, 0xe7bd4c, 0x7fd8f0, 0x9aa3ab, 0x72954c, 0xf2c230];
+    for (const [i, bx] of [x0 + 0.6, x1 - 0.6].entries()) {
+      batch.box(0.8, 0.6, 0.7, 0x8a5a32, bx, 0, z1 + 0.6);
+      for (let k = 0; k < 3; k++) batch.box(0.22, 0.22, 0.22, goods[(i * 3 + k) % goods.length], bx - 0.22 + k * 0.22, 0.6, z1 + 0.6);
+    }
+  }
+
   // Windows (they glow at night through the shared material)
   for (const wx of [x0 + 1.6, x1 - 1.6]) {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(wx, 1.75, z1 + 0.03), new THREE.Quaternion(), new THREE.Vector3(1.1, 1, 0.08));
@@ -603,6 +621,38 @@ function buildMarket(group: THREE.Group, batch: Batcher, collision: Collision) {
   group.add(sign);
   collision.add(x, z, 4.1, 0.9);
   addShade(x - 2.2, z - 1.0, x + 2.2, z + 0.9);
+}
+
+/** A stall behind each island shopkeeper, with a striped roof and the shop's name on top. The Grand Bazaar's is extra big. */
+function buildShopStall(group: THREE.Group, batch: Batcher, collision: Collision, st: (typeof SHOP_STALLS)[number]) {
+  {
+    const k = st.big ? 1.5 : 1;
+    const x = st.x;
+    const z = st.y;
+    const w = 4.2 * k;
+    batch.box(w, 1.0, 0.9, 0x684329, x, 0, z);
+    batch.box(w + 0.1, 0.12, 1.0, 0xb17a45, x, 1.0, z);
+    for (const px of [-w / 2, w / 2]) batch.box(0.18, 2.4 * k, 0.18, 0x51341f, x + px, 0, z - 0.45);
+    const stripes = st.big ? 9 : 6;
+    const sw = w / stripes;
+    for (let i = 0; i < stripes; i++) {
+      const color = st.big ? (i % 2 ? 0xffd84a : 0x7a3ab8) : i % 2 ? 0xf0d49a : 0x3a7ad9;
+      batch.box(sw, 0.14, 1.8, color, x - w / 2 + sw / 2 + i * sw, 2.55 * k, z - 0.05, { rotX: 0.28 });
+    }
+    // Goods on the counter
+    const colors = [0xc94435, 0xe7bd4c, 0x72954c, 0x9aa3ab, 0x7fd8f0, 0xf2c230];
+    const n = st.big ? 6 : 4;
+    for (let i = 0; i < n; i++) {
+      const dx = (i - (n - 1) / 2) * (w / (n + 0.5));
+      batch.box(0.5, 0.15, 0.45, 0x49301f, x + dx, 1.12, z);
+      batch.box(0.3, 0.3, 0.3, colors[i % colors.length], x + dx, 1.27, z);
+    }
+    const sign = textSign(st.name, st.big ? 4.4 : 2.4, st.big ? 0.8 : 0.5, st.big ? "#3a1a6a" : "#51341f", "#ffe08a");
+    sign.position.set(x, 2.55 * k + 0.75 * k, z - 0.4);
+    sign.rotation.x = -0.25;
+    group.add(sign);
+    collision.add(x, z, w, 0.9);
+  }
 }
 
 // --- South district -------------------------------------------------------------------
@@ -1306,6 +1356,8 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
   buildPondRim(batch, collision, new Rng("pond"));
   asOne(() => buildCraftingTable(batch, collision));
   asOne(() => buildMarket(group, batch, collision));
+  // Each stall is its own object, so it only hides when you're really behind it.
+  for (const st of SHOP_STALLS) asOne(() => buildShopStall(group, batch, collision, st));
   asOne(() => buildSignpost(group, batch));
   buildBalcony(group, batch, collision); // walkable, so its parts hide one by one, not all at once
   buildFields(batch, collision, new Rng("fields"));

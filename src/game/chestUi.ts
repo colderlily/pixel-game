@@ -1,4 +1,4 @@
-// The chest screen: your stuff in one box, the chest's 25 slots in the other.
+// The chest screen: your stuff in one box, the chest's 50 slots in the other.
 // Tap an item to pick it up, then tap an empty chest slot to put it there
 // (or tap a chest item, then your box, to take it).
 
@@ -15,7 +15,7 @@ export interface ChestView {
   message: string;
   /** One cell per kind of item you're carrying. */
   bag: ChestCell[];
-  /** Always 25 slots; null is an empty slot. */
+  /** Always 50 slots; null is an empty slot. */
   chest: Array<ChestCell | null>;
   /** What you've picked up: an item in your bag, or a chest slot. */
   picked?: { from: "bag"; id: InventoryItemId } | { from: "chest"; index: number };
@@ -142,7 +142,7 @@ export function showChest(view: ChestView, on: ChestHandlers) {
 
   const columns = document.createElement("div");
   Object.assign(columns.style, { display: "flex", gap: "24px", flexWrap: "wrap", alignItems: "flex-start" });
-  columns.append(box("🎒 YOUR STUFF", bagCells, 5), box("🧰 THE CHEST (25 slots)", chestCells, 5));
+  columns.append(box("🎒 YOUR STUFF", bagCells, 5), box("🧰 THE CHEST (50 slots)", chestCells, 5));
 
   const note = document.createElement("div");
   note.textContent = "The tool in your hand and armor you're wearing stay with you.";
