@@ -36,13 +36,17 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "sharpAxe", label: "Sharp Axe Edge", emoji: "🪓", price: 50, max: 1, what: "Chop trees in 2 hits" },
 ];
 
-export type HatId = "straw" | "party" | "flower" | "cowboy" | "wizard" | "pirate" | "top" | "crown";
+export type HatId =
+  | "straw" | "party" | "flower" | "cowboy" | "wizard" | "pirate" | "top" | "crown"
+  | "viking" | "chef" | "bunny" | "beanie" | "knight" | "dragonHorns";
 
 export interface HatInfo {
   id: HatId;
   label: string;
   emoji: string;
   price: number;
+  /** Only sold at the Grand Bazaar in the Starter Village. */
+  bazaar?: boolean;
 }
 
 export const HATS: HatInfo[] = [
@@ -54,6 +58,37 @@ export const HATS: HatInfo[] = [
   { id: "pirate", label: "Pirate Hat", emoji: "🏴‍☠️", price: 35 },
   { id: "top", label: "Top Hat", emoji: "🎩", price: 40 },
   { id: "crown", label: "Golden Crown", emoji: "👑", price: 100 },
+  { id: "beanie", label: "Cozy Beanie", emoji: "🧶", price: 20, bazaar: true },
+  { id: "chef", label: "Chef Hat", emoji: "👨‍🍳", price: 25, bazaar: true },
+  { id: "bunny", label: "Bunny Ears", emoji: "🐰", price: 30, bazaar: true },
+  { id: "viking", label: "Viking Helmet", emoji: "🪖", price: 45, bazaar: true },
+  { id: "knight", label: "Knight Helmet", emoji: "⛑️", price: 60, bazaar: true },
+  { id: "dragonHorns", label: "Dragon Horns", emoji: "🐲", price: 120, bazaar: true },
+];
+
+// --- Armor sets (sold at the Grand Bazaar; wear one at a time) ------------------
+
+export type SuitId = "leather" | "chainmail" | "goldSuit" | "crystalSuit" | "dragonSuit";
+
+export interface SuitInfo {
+  id: SuitId;
+  label: string;
+  emoji: string;
+  price: number;
+  /** Chance (0 to 1) that a hit does no damage. */
+  block: number;
+  colors: { body: number; shoulder: number; trim: number };
+}
+
+/** Plain armor (the item) stops this many hits out of 100. */
+export const PLAIN_ARMOR_BLOCK = 0.2;
+
+export const SUITS: SuitInfo[] = [
+  { id: "leather", label: "Leather Armor", emoji: "🟫", price: 40, block: 0.25, colors: { body: 0x8a5a32, shoulder: 0x6b4325, trim: 0xd9b25a } },
+  { id: "chainmail", label: "Chainmail", emoji: "⛓️", price: 90, block: 0.35, colors: { body: 0x7d8790, shoulder: 0x5f6870, trim: 0xb9c3c9 } },
+  { id: "goldSuit", label: "Gold Armor", emoji: "🟨", price: 160, block: 0.45, colors: { body: 0xf2c230, shoulder: 0xd9a520, trim: 0xd9342b } },
+  { id: "crystalSuit", label: "Crystal Armor", emoji: "💠", price: 250, block: 0.55, colors: { body: 0x7fd8f0, shoulder: 0x4fb8e0, trim: 0xe8f8ff } },
+  { id: "dragonSuit", label: "Dragon Scale Armor", emoji: "🐉", price: 400, block: 0.65, colors: { body: 0x2f8a4a, shoulder: 0x1f6a36, trim: 0xe84a2a } },
 ];
 
 /** Shoes: wear one pair at a time. */
@@ -69,6 +104,24 @@ let worn: HatId | "" = "";
 let shoes: UpgradeId | "" = "";
 /** Trinkets you've switched off. */
 const off = new Set<UpgradeId>();
+const suits = new Set<SuitId>();
+let suitOn: SuitId | "" = "";
+
+export function ownsSuit(id: SuitId): boolean {
+  return suits.has(id);
+}
+
+export function addSuit(id: SuitId) {
+  suits.add(id);
+}
+
+export function wornSuit(): SuitInfo | undefined {
+  return SUITS.find((s) => s.id === suitOn);
+}
+
+export function wearSuit(id: SuitId | "") {
+  if (id === "" || suits.has(id)) suitOn = id;
+}
 
 export function wornShoes(): UpgradeId | "" {
   return shoes;
@@ -130,10 +183,12 @@ export interface UpgradeSnapshot {
   worn: HatId | "";
   shoes?: UpgradeId | "";
   off?: UpgradeId[];
+  suits?: SuitId[];
+  suitOn?: SuitId | "";
 }
 
 export function getUpgradeSnapshot(): UpgradeSnapshot {
-  return { owned: { ...owned }, hats: [...hats], worn, shoes, off: [...off] };
+  return { owned: { ...owned }, hats: [...hats], worn, shoes, off: [...off], suits: [...suits], suitOn };
 }
 
 export function restoreUpgrades(value: unknown) {
@@ -142,6 +197,8 @@ export function restoreUpgrades(value: unknown) {
   worn = "";
   shoes = "";
   off.clear();
+  suits.clear();
+  suitOn = "";
   if (typeof value !== "object" || value === null) return;
   const saved = value as Partial<UpgradeSnapshot>;
   for (const u of UPGRADES) {
@@ -152,4 +209,6 @@ export function restoreUpgrades(value: unknown) {
   if (typeof saved.worn === "string" && (saved.worn === "" || hats.has(saved.worn as HatId))) worn = saved.worn as HatId | "";
   if (typeof saved.shoes === "string") wearShoes(saved.shoes as UpgradeId | "");
   if (Array.isArray(saved.off)) for (const id of saved.off) if (TRINKETS.includes(id)) off.add(id);
+  if (Array.isArray(saved.suits)) for (const id of saved.suits) if (SUITS.some((x) => x.id === id)) suits.add(id);
+  if (typeof saved.suitOn === "string") wearSuit(saved.suitOn as SuitId | "");
 }

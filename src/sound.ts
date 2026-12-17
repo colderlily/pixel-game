@@ -46,10 +46,40 @@ export function playBuild() {
   setTimeout(() => beep(660, 0.25, "square", 0.06), 240);
 }
 
-/** A two-note whistle, like calling a horse. */
+/** One whistled note that slides from one pitch to another, with a soft start and end. */
+function whistleNote(start: number, end: number, at: number, length: number, volume: number) {
+  const audio = getCtx();
+  const t = audio.currentTime + at;
+  const osc = audio.createOscillator();
+  const wobble = audio.createOscillator();
+  const wobbleGain = audio.createGain();
+  const gain = audio.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(start, t);
+  osc.frequency.linearRampToValueAtTime(end, t + length);
+  // A little warble, like a real whistle.
+  wobble.frequency.value = 7;
+  wobbleGain.gain.value = 18;
+  wobble.connect(wobbleGain).connect(osc.frequency);
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(volume, t + 0.04);
+  gain.gain.setValueAtTime(volume, t + length - 0.08);
+  gain.gain.linearRampToValueAtTime(0, t + length);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  wobble.start(t);
+  osc.stop(t + length + 0.02);
+  wobble.stop(t + length + 0.02);
+}
+
+/** A two-note "wheet-whoo" whistle, like calling a horse. Clear, but not loud. */
 export function playWhistle() {
-  beep(1100, 0.18, "sine", 0.07, 1500);
-  setTimeout(() => beep(1500, 0.28, "sine", 0.07, 1250), 200);
+  try {
+    whistleNote(900, 1500, 0, 0.32, 0.11);
+    whistleNote(1500, 1050, 0.38, 0.45, 0.11);
+  } catch {
+    // No sound available: the whistle just isn't heard.
+  }
 }
 
 export function playHit() {

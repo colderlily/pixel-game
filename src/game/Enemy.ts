@@ -53,6 +53,8 @@ export class Enemy {
   pos: { x: number; z: number };
   hp: number;
   dead = false;
+  /** A dungeon boss: bigger and much tougher. */
+  boss = false;
   /** Daytime: monsters hide away (not there, can't hurt you or be hit) until night. */
   asleep = false;
   /** True once the death animation has finished and it can be removed. */
@@ -232,6 +234,13 @@ export class Enemy {
 
   isInvulnerable(now: number) {
     return now < this.invulnerableUntil;
+  }
+
+  /** Turn this monster into a dungeon boss with this much health. */
+  makeBoss(hp: number) {
+    this.boss = true;
+    this.hp = hp;
+    this.root.scale.setScalar(1.6);
   }
 
   takeDamage(amount: number, fromX: number, fromZ: number, now: number): boolean {

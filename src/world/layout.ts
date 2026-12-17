@@ -5,8 +5,8 @@
 // middle (the original village, farm and mine) and six smaller islands around
 // it, each joined to Greenmeadow by a bridge.
 
-export const WORLD_COLS = 310;
-export const WORLD_ROWS = 265;
+export const WORLD_COLS = 820;
+export const WORLD_ROWS = 500;
 
 /** Player positions in save files are still stored in the old 16px units. */
 export const SAVE_SCALE = 16;
@@ -44,7 +44,7 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 // --- Islands -------------------------------------------------------------------
 
-export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training";
+export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training" | "whale" | "frost" | "sunstone" | "marsh" | "dragon" | "reef" | "lantern" | "pebble" | "starter";
 
 export interface Island {
   id: IslandId;
@@ -70,6 +70,17 @@ const BASE_ISLANDS: Island[] = [
   { id: "crown", name: "Crown Isle", x: 155, y: 20, radiusX: 15, radiusY: 12, power: 2 },
   // South of Greenmeadow, joined by three bridges: a place to practice fighting.
   { id: "training", name: "Training Isle", x: 155, y: 238, radiusX: 24, radiusY: 15, power: 2 },
+  // Starter Isle: a huge island far to the south with the Starter Village in the middle (warp there!)
+  { id: "starter", name: "Starter Isle", x: 330, y: 395, radiusX: 90, radiusY: 56, power: 3 },
+  // The far islands: far, far out to the east, with no bridges. Use a warp stone to get there!
+  { id: "whale", name: "Whale Rock", x: 620, y: 50, radiusX: 16, radiusY: 11, power: 2 },
+  { id: "frost", name: "Frostpeak", x: 470, y: 50, radiusX: 20, radiusY: 15, power: 2 },
+  { id: "sunstone", name: "Sunstone Isle", x: 470, y: 130, radiusX: 22, radiusY: 18, power: 2 },
+  { id: "marsh", name: "Mushroom Marsh", x: 620, y: 130, radiusX: 20, radiusY: 16, power: 2 },
+  { id: "dragon", name: "Dragon's Rest", x: 620, y: 288, radiusX: 30, radiusY: 22, power: 2 },
+  { id: "reef", name: "Coral Reef", x: 470, y: 210, radiusX: 19, radiusY: 15, power: 2 },
+  { id: "lantern", name: "Lantern Isle", x: 620, y: 210, radiusX: 22, radiusY: 15, power: 2 },
+  { id: "pebble", name: "Pebble Cove", x: 470, y: 288, radiusX: 20, radiusY: 15, power: 2 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -80,7 +91,31 @@ const ISLAND_SHIFT: Record<string, { x: number; y: number }> = {
   lighthouseNorth: { x: -35, y: 0 },
   fisher: { x: -35, y: 0 },
   lighthouseSouth: { x: -35, y: 0 },
+  // The far islands, spread out wide (everything on them moves along with farMoved)
+  frost: { x: 30, y: 10 },
+  whale: { x: 140, y: 10 },
+  sunstone: { x: 30, y: 60 },
+  marsh: { x: 140, y: 60 },
+  reef: { x: 30, y: 110 },
+  lantern: { x: 140, y: 110 },
+  pebble: { x: 30, y: 162 },
+  dragon: { x: 140, y: 162 },
 };
+const FAR_IDS = new Set<string>(["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"]);
+
+/** Moves something written at a far island's old spot along with its island. */
+function farMoved<T extends { x: number; y: number }>(thing: T): T {
+  for (const island of BASE_ISLANDS) {
+    if (!FAR_IDS.has(island.id)) continue;
+    const dx = Math.abs(thing.x - island.x) / island.radiusX;
+    const dy = Math.abs(thing.y - island.y) / island.radiusY;
+    if ((dx ** island.power + dy ** island.power) ** (1 / island.power) <= 2) {
+      const d = ISLAND_SHIFT[island.id];
+      return { ...thing, x: thing.x + d.x, y: thing.y + d.y };
+    }
+  }
+  return thing;
+}
 
 export const ISLANDS: Island[] = BASE_ISLANDS.map((island) => {
   const d = ISLAND_SHIFT[island.id] ?? { x: 0, y: 0 };
@@ -111,6 +146,9 @@ function moved<T extends { x: number; y: number; width?: number; height?: number
  * reach it. One more bridge climbs north from the top of Greenmeadow and
  * splits west to Hearth Isle and east to North Light.
  */
+/** The fishing pier off Tidewatch, where pier birds sit. */
+export const PIER: TileRect = { x: 252, y: 131, width: 13, height: 3 };
+
 export const BRIDGES: TileRect[] = [
   { x: 82, y: 62, width: 37, height: 3 }, // Hearth Isle: west from the village road...
   { x: 82, y: 56, width: 3, height: 9 }, // ...then up onto the island
@@ -125,13 +163,50 @@ export const BRIDGES: TileRect[] = [
   { x: 73, y: 189, width: 3, height: 11 },
   { x: 192, y: 185, width: 42, height: 3 }, // South Light
   { x: 231, y: 185, width: 3, height: 16 },
-  { x: 252, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
+  PIER, // Tidewatch fishing pier
   { x: 154, y: 200, width: 3, height: 26 }, // Training Isle: down from the bottom of Greenmeadow
   { x: 90, y: 217, width: 52, height: 3 }, // Training Isle from Whisperwood: east...
   { x: 139, y: 217, width: 3, height: 12 }, // ...then down onto the island
   { x: 169, y: 217, width: 52, height: 3 }, // Training Isle from South Light: west...
   { x: 169, y: 217, width: 3, height: 12 }, // ...then down onto the island
+  // ...and from South Light down, then east onto Starter Isle
+  { x: 232, y: 222, width: 3, height: 156 },
+  { x: 232, y: 375, width: 14, height: 3 },
+  ...farBridges(),
 ];
+
+/** The far islands, joined in a big ladder (two long rows going down, and across), and to Starter Isle. */
+function farBridges(): TileRect[] {
+  const isle = (id: IslandId) => ISLANDS.find((i) => i.id === id)!;
+  const out: TileRect[] = [];
+  const down = (a: IslandId, b: IslandId) => {
+    const A = isle(a);
+    const B = isle(b);
+    const top = Math.round(A.y + A.radiusY - 5);
+    out.push({ x: Math.round(A.x) - 1, y: top, width: 3, height: Math.round(B.y - B.radiusY + 5) - top });
+  };
+  const across = (a: IslandId, b: IslandId) => {
+    const A = isle(a);
+    const B = isle(b);
+    const left = Math.round(A.x + A.radiusX - 5);
+    out.push({ x: left, y: Math.round(A.y) - 1, width: Math.round(B.x - B.radiusX + 5) - left, height: 3 });
+  };
+  down("frost", "sunstone");
+  down("sunstone", "reef");
+  down("reef", "pebble");
+  down("whale", "marsh");
+  down("marsh", "lantern");
+  down("lantern", "dragon");
+  across("frost", "whale");
+  across("sunstone", "marsh");
+  across("reef", "lantern");
+  across("pebble", "dragon");
+  // Starter Isle: east from its shore, then down onto Pebble Cove
+  const pebble = isle("pebble");
+  out.push({ x: 412, y: 419, width: Math.round(pebble.x) + 2 - 412, height: 3 });
+  out.push({ x: Math.round(pebble.x) - 1, y: 419, width: 3, height: Math.round(pebble.y - pebble.radiusY + 5) - 419 });
+  return out;
+}
 
 /** How far a point is from an island's centre: under 1 is inside its outline. */
 function islandShapeDistance(island: Island, px: number, py: number): number {
@@ -214,7 +289,7 @@ export function isOverWaterBridge(tileX: number, tileY: number): boolean {
 
 // --- Buildings ---------------------------------------------------------------
 
-export type BuildingVariant = "wood" | "red" | "stone" | "tree" | "windmill" | "lighthouse" | "mine";
+export type BuildingVariant = "wood" | "red" | "stone" | "tree" | "windmill" | "lighthouse" | "mine" | "dungeon";
 export const BUILDING_WIDTH = 9;
 export const BUILDING_DEPTH = 6;
 /** The door is in the bottom row, this many tiles from the left edge. */
@@ -257,7 +332,26 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
 ] as BuildingSpot[]).map((spot) => {
   const d = shiftAt(spot.x + 4.5, spot.y + 3);
   return { ...spot, x: spot.x + d.x, y: spot.y + d.y };
-});
+}).concat(([
+  // The far islands (written at their old spots; farMoved puts them where the islands are now)
+  { id: "whale-home", x: 615, y: 44, variant: "wood" },
+  { id: "frost-home", x: 465, y: 43, variant: "stone" },
+  { id: "sunstone-home", x: 465, y: 123, variant: "red" },
+  { id: "marsh-home", x: 615, y: 123, variant: "wood" },
+  { id: "dragon-home", x: 615, y: 281, variant: "stone" },
+  { id: "reef-home", x: 465, y: 203, variant: "red" },
+  { id: "lantern-home", x: 615, y: 203, variant: "wood" },
+  { id: "pebble-home", x: 465, y: 281, variant: "stone" },
+  // Starter Village
+  { id: "starter-1", x: 298, y: 372, variant: "wood" },
+  { id: "starter-2", x: 312, y: 372, variant: "red" },
+  { id: "starter-3", x: 338, y: 372, variant: "stone" },
+  { id: "starter-4", x: 352, y: 372, variant: "wood" },
+  { id: "starter-5", x: 298, y: 402, variant: "red" },
+  { id: "starter-6", x: 312, y: 402, variant: "wood" },
+  { id: "starter-7", x: 338, y: 402, variant: "red" },
+  { id: "starter-8", x: 352, y: 402, variant: "stone" },
+] as BuildingSpot[]).map(farMoved));
 
 export const ALL_BUILDINGS = [...VILLAGE_BUILDINGS, ...ISLAND_BUILDINGS];
 
@@ -286,8 +380,10 @@ export const POND_CENTER = { x: POND.x + POND.width / 2, y: POND.y + POND.height
 export const CRAFTING_TABLE = at(14.5, 37.5);
 /** Just south of the village, beside the road down to the farm. */
 export const MARKET = at(30, 52);
-/** Where every game starts: on the path in front of the market, in Greenmeadow village. */
-export const DEFAULT_SPAWN = at(35.5, 57);
+/** The path in front of the market, in Greenmeadow village (monsters stay away from here too). */
+export const HOME_SPAWN = at(35.5, 57);
+/** Where every game starts: the town square of the Starter Village, just south of its warp stone. */
+export const DEFAULT_SPAWN = { x: 330.5, y: 398.5 };
 export const SIGNPOST = at(38, 50);
 /** Center of the Birdwatch Balcony, just south of the market. Its stairs face north. */
 export const BALCONY = at(35, 62.5);
@@ -318,8 +414,18 @@ export function getVillagePaths(): TileRect[] {
     const nextRoadY = VILLAGE_ROADS_Y.find((roadY) => roadY >= doorY) ?? 48;
     paths.push(rect(spot.x - OX + 3, doorY, 3, nextRoadY - doorY + 2));
   }
-  return [...paths, ...SOUTH_PATHS, ...BRIDGE_PATHS, ...ISLAND_PATHS];
+  return [...paths, ...SOUTH_PATHS, ...BRIDGE_PATHS, ...ISLAND_PATHS, ...STARTER_PATHS];
 }
+
+// --- Starter Village (on Starter Isle) -------------------------------------------
+
+/** The Starter Village's streets: two rows of houses facing a square with the warp stone. */
+export const STARTER_PATHS: TileRect[] = [
+  { x: 296, y: 379, width: 70, height: 3 }, // north street, in front of the north houses
+  { x: 296, y: 409, width: 70, height: 3 }, // south street
+  { x: 329, y: 368, width: 3, height: 52 }, // main street, north to south through the square
+  { x: 323, y: 386, width: 15, height: 15 }, // the village square
+];
 
 // --- South district ------------------------------------------------------------
 
@@ -433,6 +539,8 @@ export function getOpenGroundExclusions(): TileRect[] {
     { x: Math.floor(TREEHOUSE.x) - 4, y: Math.floor(TREEHOUSE.y) - 4, width: 9, height: 9 },
     { x: DOCK.x - 2, y: DOCK.y - 2, width: 5, height: 5 },
     { x: 143, y: 230, width: 22, height: 17 }, // Training Isle's practice yard
+    ...DUNGEONS.map((d) => ({ x: d.x - 5, y: d.y - 6, width: 11, height: 10 })),
+    ...WARP_STONES.map((w) => ({ x: Math.floor(w.x) - 2, y: Math.floor(w.y) - 2, width: 5, height: 5 })),
     { x: 144, y: 19, width: 8, height: 5 }, // the chopping log on Crown Isle
     ...getVillagePaths(),
   ];
@@ -457,7 +565,7 @@ export function isOpenGround(tileX: number, tileY: number, exclusions: TileRect[
 
 export type Look = "wizard" | "villagerA" | "villagerB" | "elder" | "girl";
 export type NpcActivity = "wander" | "fishing" | "chopping" | "idle" | "shopkeeper";
-export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold";
+export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold" | "marloFish" | "kitFeather" | "bjornCoal" | "yukiCrystal" | "solCopper" | "dotIron" | "fenSilk" | "pipFood" | "ignisIron" | "galenBone" | "coralShell" | "tessFish" | "lumiCoal" | "vitraRock" | "roccoRock" | "jadeGold" | "orenWood" | "rexBone";
 
 export interface NpcDef {
   x: number;
@@ -470,6 +578,39 @@ export interface NpcDef {
   /** Fishers: where they cast their line (the village pond if not given). */
   fishAt?: { x: number; y: number };
 }
+
+/** Dungeons: a stone doorway (facing south, mouth at x,y) leading down to a hall of monsters and treasure. Harder each level. */
+export const DUNGEONS = ([
+  { id: "goblin-hollow", name: "GOBLIN HOLLOW", x: 69, y: 130, level: 1 },
+  { id: "spider-den", name: "SPIDER DEN", x: 78, y: 213, level: 2 },
+  { id: "bone-crypt", name: "BONE CRYPT", x: 235, y: 136, level: 3 },
+  // On the second islands
+  { id: "crystal-cavern", name: "CRYSTAL CAVERN", x: 262, y: 396, level: 2 },
+  { id: "shadow-mine", name: "SHADOW MINE", x: 398, y: 385, level: 3 },
+  { id: "dragon-lair", name: "DRAGON'S LAIR", x: 632, y: 300, level: 4 },
+]).map(farMoved);
+
+/** Warp stones: one on every island. Touch one to warp to any other island. */
+export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y: number }> = ([
+  { island: "starter", emoji: "🏘", x: 330.5, y: 394.5 },
+  { island: "main", emoji: "🏡", x: 157.5, y: 122.5 },
+  { island: "village", emoji: "🔥", x: 72.5, y: 45.5 },
+  { island: "lighthouseNorth", emoji: "🗼", x: 235.5, y: 35.5 },
+  { island: "farm", emoji: "🌾", x: 66.5, y: 136.5 },
+  { island: "fisher", emoji: "🎣", x: 231.5, y: 124.5 },
+  { island: "forest", emoji: "🌲", x: 74.5, y: 219.5 },
+  { island: "lighthouseSouth", emoji: "🗼", x: 233.5, y: 217.5 },
+  { island: "crown", emoji: "👑", x: 155.5, y: 21.5 },
+  { island: "training", emoji: "🎯", x: 167.5, y: 238.5 },
+  { island: "whale", emoji: "🐋", x: 620.5, y: 54.5 },
+  { island: "frost", emoji: "❄️", x: 472.5, y: 53.5 },
+  { island: "sunstone", emoji: "☀️", x: 472.5, y: 133.5 },
+  { island: "marsh", emoji: "🍄", x: 622.5, y: 133.5 },
+  { island: "dragon", emoji: "🐉", x: 622.5, y: 291.5 },
+  { island: "reef", emoji: "🐠", x: 470.5, y: 213.5 },
+  { island: "lantern", emoji: "🏮", x: 622.5, y: 213.5 },
+  { island: "pebble", emoji: "🪨", x: 470.5, y: 291.5 },
+] as Array<{ island: IslandId; emoji: string; x: number; y: number }>).map(farMoved);
 
 /** Training Isle's practice dummies: hit them all you like, they never fight back. */
 export const TRAINING_DUMMIES = [
@@ -569,7 +710,38 @@ export const NPCS: NpcDef[] = ([
   // Training Isle
   { x: 147, y: 234, look: "villagerA", name: "Coach Bram", activity: "idle", lines: ["Welcome to Training Isle! Hit the dummies to practice.", "Try your sword, then hold SPACE for a spin attack. The dummies never fight back."] },
   { x: 265, y: 219, look: "villagerA", name: "Gull Watcher Tam", questId: "tamFood", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
-] as NpcDef[]).map(moved);
+] as NpcDef[]).map(moved).concat(([
+  // The far islands (written at their old spots; farMoved puts them where the islands are now)
+  { x: 612, y: 52, look: "elder", name: "Captain Marlo", activity: "idle", questId: "marloFish", lines: ["Whale Rock is named for the big whales that swim past.", "I sailed every sea before I settled here."] },
+  { x: 627, y: 52, look: "girl", name: "Lookout Kit", activity: "idle", questId: "kitFeather", lines: ["I watch for whales from the cliffs.", "Sometimes I see a hundred gulls at once!"] },
+  { x: 462, y: 51, look: "villagerA", name: "Snow Hermit Bjorn", activity: "idle", questId: "bjornCoal", lines: ["Brr! Frostpeak is the coldest island in the sea.", "A good coal fire keeps the frost away."] },
+  { x: 477, y: 51, look: "girl", name: "Ice Carver Yuki", activity: "idle", questId: "yukiCrystal", lines: ["I carve statues out of ice.", "Crystals make the best eyes for my ice owls."] },
+  { x: 469, y: 53, look: "villagerB", name: "Blacksmith Brann", activity: "shopkeeper" },
+  { x: 462, y: 131, look: "wizard", name: "Sundial Keeper Sol", activity: "idle", questId: "solCopper", lines: ["The big sundial tells the time for every island.", "It's made of shiny copper."] },
+  { x: 469, y: 133, look: "villagerA", name: "Fruit Seller Mango", activity: "shopkeeper" },
+  { x: 477, y: 131, look: "girl", name: "Tinker Dot", activity: "idle", questId: "dotIron", lines: ["I build little wind-up birds.", "Iron makes the best springs."] },
+  { x: 612, y: 131, look: "elder", name: "Toad Doctor Fen", activity: "idle", questId: "fenSilk", lines: ["The toads here sing all night long.", "Spider silk makes perfect bandages for toads."] },
+  { x: 619, y: 133, look: "girl", name: "Potion Brewer Hazel", activity: "shopkeeper" },
+  { x: 627, y: 131, look: "villagerB", name: "Picker Pip", activity: "idle", questId: "pipFood", lines: ["I pick the mushrooms. The SAFE ones!", "Never eat a purple mushroom."] },
+  { x: 612, y: 289, look: "wizard", name: "Dragon Keeper Ignis", activity: "idle", questId: "ignisIron", lines: ["A real dragon slept here long ago.", "I'm building an iron gate in case it ever comes back."] },
+  { x: 619, y: 291, look: "girl", name: "Gem Trader Zara", activity: "shopkeeper" },
+  { x: 627, y: 289, look: "elder", name: "Old Knight Galen", activity: "idle", questId: "galenBone", lines: ["I fought a hundred skeletons in my day.", "Bring me their bones and I'll tell you a story."] },
+  { x: 462, y: 211, look: "girl", name: "Reef Diver Coral", activity: "idle", questId: "coralShell", lines: ["The reef is full of colors under the water.", "I collect the prettiest shells."] },
+  { x: 477, y: 211, look: "villagerA", name: "Turtle Friend Tess", activity: "idle", questId: "tessFish", lines: ["The baby turtles are hungry today.", "Turtles can live for a hundred years!"] },
+  { x: 612, y: 211, look: "villagerB", name: "Lamplighter Lumi", activity: "idle", questId: "lumiCoal", lines: ["I light every lantern on the island each night.", "Coal keeps them glowing till morning."] },
+  { x: 627, y: 211, look: "girl", name: "Glassblower Vitra", activity: "idle", questId: "vitraRock", lines: ["I melt sand and stone into glass.", "My lanterns light up the whole sea."] },
+  { x: 619, y: 213, look: "elder", name: "Lantern Shopkeeper Wick", activity: "shopkeeper" },
+  { x: 462, y: 289, look: "villagerA", name: "Stone Skipper Rocco", activity: "idle", questId: "roccoRock", lines: ["My record is twelve skips!", "The flattest stones are on Pebble Cove."] },
+  { x: 477, y: 289, look: "girl", name: "Treasure Hunter Jade", activity: "idle", questId: "jadeGold", lines: ["I dig for buried treasure all over the islands.", "Gold is my favorite thing in the world."] },
+  // Starter Village
+  { x: 326, y: 391, look: "elder", name: "Village Chief Oren", activity: "idle", questId: "orenWood", lines: ["Welcome to the Starter Village, the biggest village in the sea!", "The warp stone in the square can take you to every island."] },
+  { x: 336, y: 398, look: "girl", name: "Baker Bea", activity: "shopkeeper" },
+  { x: 325, y: 398, look: "villagerB", name: "Trader Tobias", activity: "shopkeeper" },
+  { x: 318, y: 385, look: "villagerA", name: "Guard Rex", activity: "idle", questId: "rexBone", lines: ["I keep the village safe at night.", "Skeletons don't scare me. Much."] },
+  { x: 345, y: 386, look: "villagerB", name: "Farmer Joe", activity: "idle", lines: ["Starter Isle has the best soil in the sea.", "Huge island, huh? You could walk all day out there."] },
+  { x: 310, y: 395, look: "girl", name: "Lily", lines: ["Race you to the warp stone!", "I'm going to be an explorer when I grow up."] },
+  { x: 350, y: 397, look: "villagerA", name: "Timmy", lines: ["Have you been to Dragon's Rest? I'm scared of dragons.", "My mom makes the best pies."] },
+] as NpcDef[]).map(farMoved));
 
 export function defaultNpcName(look: Look): string {
   return look === "elder" ? "Elder Moss" : look === "wizard" ? "Green Seer" : look === "girl" ? "Mira" : "Rowan";

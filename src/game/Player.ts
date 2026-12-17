@@ -148,8 +148,26 @@ export class Player {
     this.updateShieldVisibility();
   }
 
-  setWearingArmor(wearing: boolean) {
+  /** Show armor: plain grey, or an armor set's colors. */
+  setWearingArmor(wearing: boolean, colors?: { body: number; shoulder: number; trim: number }) {
     this.rig.armor.visible = wearing;
+    const c = colors ?? { body: 0x9aa3ab, shoulder: 0xb9c3c9, trim: 0xd6a832 };
+    const key = `${c.body}-${c.shoulder}-${c.trim}`;
+    if (this.armorColors === key) return;
+    this.armorColors = key;
+    const [body, shoulderL, shoulderR, trim] = this.rig.armor.children as THREE.Mesh[];
+    body.material = new THREE.MeshStandardMaterial({ color: c.body, roughness: 0.6, metalness: 0.2, flatShading: true });
+    const shoulder = new THREE.MeshStandardMaterial({ color: c.shoulder, roughness: 0.6, metalness: 0.2, flatShading: true });
+    shoulderL.material = shoulder;
+    shoulderR.material = shoulder;
+    trim.material = new THREE.MeshStandardMaterial({ color: c.trim, roughness: 0.5, metalness: 0.3, flatShading: true });
+  }
+  private armorColors = "";
+
+  /** Armor stopped a hit: no damage, just a little push back. */
+  shrugOff(fromX: number, fromZ: number, now: number) {
+    this.invulnerableUntil = now + 600;
+    this.push(fromX, fromZ, 5);
   }
 
   setShieldRaised(raised: boolean) {

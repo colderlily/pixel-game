@@ -30,8 +30,8 @@ interface QuestState {
   completed: boolean;
 }
 
-export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold";
-export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold"];
+export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold" | "marloFish" | "kitFeather" | "bjornCoal" | "yukiCrystal" | "solCopper" | "dotIron" | "fenSilk" | "pipFood" | "ignisIron" | "galenBone" | "coralShell" | "tessFish" | "lumiCoal" | "vitraRock" | "roccoRock" | "jadeGold" | "orenWood" | "rexBone";
+export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold", "marloFish", "kitFeather", "bjornCoal", "yukiCrystal", "solCopper", "dotIron", "fenSilk", "pipFood", "ignisIron", "galenBone", "coralShell", "tessFish", "lumiCoal", "vitraRock", "roccoRock", "jadeGold", "orenWood", "rexBone"];
 export type IslandQuestId = SideQuestId;
 
 export interface GameProgressSnapshot {
@@ -42,6 +42,8 @@ export interface GameProgressSnapshot {
   bonusMaxHp: number;
   clock?: { day: number; minutes: number };
   foundBirds?: string[];
+  /** Birds you've written up in the journal and got coins for. */
+  rewardedBirds?: string[];
   birdNotes?: Record<string, string>;
   pickaxeGranted?: boolean;
   /** Upgrades, hats and what you're wearing. */
@@ -61,7 +63,7 @@ export const PERKS: Record<PerkId, { label: string; emoji: string; what: string 
   jumpSlash: { label: "Jump Slash", emoji: "⚡", what: "Jump (SHIFT), then press SPACE with your sword: slam down and hit everything around you" },
   doubleJump: { label: "Double Jump", emoji: "🦅", what: "Press SHIFT again in the air to jump a second time" },
   windCape: { label: "Wind Cape", emoji: "🧣", what: "Run 35% faster to travel the islands quicker" },
-  horse: { label: "Horse", emoji: "🐴", what: "Whistle with L to call your horse and hop on. R hops on or off. It runs almost twice as fast" },
+  horse: { label: "Horse", emoji: "🐴", what: "Whistle with L to call your horse and hop on. R hops on or off. It runs a good bit faster than walking" },
 };
 const perks = new Set<PerkId>();
 const perksOff = new Set<PerkId>();
@@ -126,6 +128,24 @@ const sideQuests: Record<SideQuestId, QuestState> = {
   samRocks: { given: false, completed: false },
   cinderWood: { given: false, completed: false },
   opalGold: { given: false, completed: false },
+  marloFish: { given: false, completed: false },
+  kitFeather: { given: false, completed: false },
+  bjornCoal: { given: false, completed: false },
+  yukiCrystal: { given: false, completed: false },
+  solCopper: { given: false, completed: false },
+  dotIron: { given: false, completed: false },
+  fenSilk: { given: false, completed: false },
+  pipFood: { given: false, completed: false },
+  ignisIron: { given: false, completed: false },
+  galenBone: { given: false, completed: false },
+  coralShell: { given: false, completed: false },
+  tessFish: { given: false, completed: false },
+  lumiCoal: { given: false, completed: false },
+  vitraRock: { given: false, completed: false },
+  roccoRock: { given: false, completed: false },
+  jadeGold: { given: false, completed: false },
+  orenWood: { given: false, completed: false },
+  rexBone: { given: false, completed: false },
 };
 
 export function getElderQuest(): QuestState {
@@ -155,6 +175,16 @@ export function markSideQuestCompleted(id: SideQuestId): void {
 // --- Bird journal ------------------------------------------------------------
 
 const foundBirds = new Set<string>();
+const rewardedBirds = new Set<string>();
+
+/** Already got coins for writing this bird in the journal. */
+export function isBirdRewarded(id: string): boolean {
+  return rewardedBirds.has(id);
+}
+
+export function markBirdRewarded(id: string): void {
+  rewardedBirds.add(id);
+}
 
 export function isBirdFound(id: string): boolean {
   return foundBirds.has(id);
@@ -247,6 +277,7 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
     bonusMaxHp,
     clock: { day: clockDay, minutes: clockMinutes },
     foundBirds: [...foundBirds],
+    rewardedBirds: [...rewardedBirds],
     birdNotes: { ...birdNotes },
     pickaxeGranted,
     upgrades: getUpgradeSnapshot(),
@@ -297,6 +328,13 @@ export function restoreGameProgress(value: unknown): void {
   foundBirds.clear();
   if (Array.isArray(saved.foundBirds)) {
     for (const id of saved.foundBirds) if (typeof id === "string") foundBirds.add(id);
+  }
+  rewardedBirds.clear();
+  if (Array.isArray(saved.rewardedBirds)) {
+    for (const id of saved.rewardedBirds) if (typeof id === "string") rewardedBirds.add(id);
+  } else {
+    // Older saves: every bird you'd found was already written up and paid for.
+    for (const id of foundBirds) rewardedBirds.add(id);
   }
   for (const id of Object.keys(birdNotes)) delete birdNotes[id];
   if (saved.birdNotes && typeof saved.birdNotes === "object") {

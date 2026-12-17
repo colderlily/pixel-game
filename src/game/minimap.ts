@@ -4,6 +4,8 @@ import {
   BUILDING_DEPTH,
   BUILDING_WIDTH,
   CRAFTING_TABLE,
+  DUNGEONS,
+  WARP_STONES,
   FIELD_PLOTS,
   getVillagePaths,
   isCoastTile,
@@ -14,12 +16,25 @@ import {
   LIGHTHOUSES,
   MARKET,
   MINE,
+  NPCS,
   PEN,
   TREEHOUSE,
   WINDMILL,
   WORLD_COLS,
   WORLD_ROWS,
 } from "../world/layout";
+
+/** Everyone who runs a shop (the Market Keeper's stall is drawn on its own). */
+const SHOPKEEPERS = NPCS.filter((n) => n.activity === "shopkeeper" && n.name !== "Market Keeper");
+const SHOP_NAMES: Record<string, string> = {
+  "Trader Tobias": "GRAND BAZAAR",
+  "Baker Bea": "Bakery",
+  "Blacksmith Brann": "Forge",
+  "Fruit Seller Mango": "Fruit Stand",
+  "Potion Brewer Hazel": "Potions",
+  "Gem Trader Zara": "Gems",
+  "Lantern Shopkeeper Wick": "Supplies",
+};
 
 /** Pixels per tile; the canvas is scaled down on screen. */
 const SCALE = 3;
@@ -90,6 +105,47 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
   ctx.fillStyle = "#a8794c";
   ctx.fillRect(TREEHOUSE.x - 1.5, TREEHOUSE.y - 1.5, 3, 2.5);
 
+  // Shops: a gold coin with a dark ring where each shopkeeper stands
+  // (big, so you can see them even on the small map; the Grand Bazaar biggest of all)
+  for (const n of SHOPKEEPERS) {
+    const r = n.name === "Trader Tobias" ? 6 : 4;
+    ctx.fillStyle = "#3a2a0a";
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffd84a";
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r - 1.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#3a2a0a";
+    ctx.font = `bold ${r * 1.4}px monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("$", n.x, n.y + 0.3);
+    ctx.textBaseline = "alphabetic";
+  }
+
+  // Warp stones: a glowing purple dot on every island
+  for (const w of WARP_STONES) {
+    ctx.fillStyle = "#3a1a6a";
+    ctx.fillRect(w.x - 2.5, w.y - 2.5, 5, 5);
+    ctx.fillStyle = "#c8a0ff";
+    ctx.fillRect(w.x - 1.5, w.y - 1.5, 3, 3);
+  }
+
+  // Dungeons: a dark gate with a skull, on the small map and the big one
+  for (const d of DUNGEONS) {
+    ctx.fillStyle = "#1a1820";
+    ctx.fillRect(d.x - 3, d.y - 4, 7, 5);
+    ctx.fillStyle = "#9aff8a";
+    ctx.fillRect(d.x - 3, d.y - 4, 7, 1);
+    ctx.fillStyle = "#f2eee0";
+    ctx.fillRect(d.x - 1, d.y - 2.6, 3, 2);
+    ctx.fillStyle = "#1a1820";
+    ctx.fillRect(d.x - 0.6, d.y - 2.1, 0.8, 0.8);
+    ctx.fillRect(d.x + 0.8, d.y - 2.1, 0.8, 0.8);
+  }
+
   if (labels) {
     ctx.font = "bold 7px monospace";
     ctx.textAlign = "center";
@@ -108,6 +164,26 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
       ["Mine", MINE.x, MINE.y + 15],
       ...LIGHTHOUSES.map((l): [string, number, number] => ["Lighthouse", l.x, l.y - 5]),
     ];
+    // Shop names in gold
+    ctx.fillStyle = "#ffd84a";
+    for (const n of SHOPKEEPERS) {
+      // The Grand Bazaar gets a big name above it; the other shops a small one below.
+      const big = n.name === "Trader Tobias";
+      const text = `🪙 ${SHOP_NAMES[n.name ?? ""] ?? "Shop"}`;
+      const y = big ? n.y - 8 : n.y + 8;
+      ctx.font = big ? "bold 7px monospace" : "5px monospace";
+      ctx.strokeText(text, n.x, y);
+      ctx.fillText(text, n.x, y);
+    }
+    ctx.font = "5px monospace";
+    // Dungeon names in green, with their stars
+    ctx.fillStyle = "#9aff8a";
+    for (const d of DUNGEONS) {
+      const text = `💀 ${d.name} ${"★".repeat(d.level)}`;
+      ctx.strokeText(text, d.x + 0.5, d.y + 6);
+      ctx.fillText(text, d.x + 0.5, d.y + 6);
+    }
+    ctx.fillStyle = "#fff6d8";
     for (const [text, x, y] of small) {
       ctx.strokeText(text, x, y);
       ctx.fillText(text, x, y);

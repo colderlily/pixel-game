@@ -19,6 +19,8 @@ const ROOMS: Record<BuildingVariant, { cols: number; rows: number; floor: number
   lighthouse: { cols: 9, rows: 9, floor: [0x8c8a86, 0x7d7b76], wall: 0xf4efe2, trim: 0xc0392b },
   // The old Greenmeadow mine: a big dark cave full of rocks to dig.
   mine: { cols: 17, rows: 12, floor: [0x4a4644, 0x403c3a, 0x55504c], wall: 0x4f5150, trim: 0x6b4226 },
+  // A dungeon: a big stone hall full of monsters, with treasure at the back.
+  dungeon: { cols: 19, rows: 14, floor: [0x3e3c44, 0x36343c, 0x46444c], wall: 0x3a3842, trim: 0x2a2830 },
 };
 
 export interface InteriorRoom {
@@ -39,6 +41,8 @@ export interface InteriorRoom {
   dark: boolean;
   /** Two-story houses: the door on the loft that leads out to the balcony. */
   balconyDoor?: { x: number; z: number };
+  /** Dungeons: where the monsters start out. */
+  monsterSpots: Array<{ x: number; z: number }>;
 }
 
 /** The upstairs loft in a two-story house: across the back of the room, with stairs on the right. */
@@ -64,7 +68,7 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
 
   // Floor planks or flagstones
   for (let z = 0; z < rows; z++) {
-    if (variant === "stone" || variant === "lighthouse" || variant === "mine") {
+    if (variant === "stone" || variant === "lighthouse" || variant === "mine" || variant === "dungeon") {
       for (let x = 0; x < cols; x++) batch.box(0.98, 0.1, 0.98, rng.pick(room.floor), x + 0.5, -0.1, z + 0.5, { cast: false });
     } else {
       batch.box(cols, 0.1, 0.96, room.floor[z % 2], cols / 2, -0.1, z + 0.5, { cast: false });
@@ -132,24 +136,27 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
   }
 
   // Back-wall windows with a little daylight (none down in the cave)
-  for (const wx of variant === "mine" ? [] : [cols * 0.3, cols * 0.7]) {
+  for (const wx of variant === "mine" || variant === "dungeon" ? [] : [cols * 0.3, cols * 0.7]) {
     batch.box(1.2, 1.0, 0.06, 0xbfe3f2, wx, 1.4 + up, 0.02, { emissive: 0x335566, cast: false });
     batch.box(1.4, 0.12, 0.2, room.trim, wx, 1.3 + up, 0.08);
     batch.box(0.08, 1.0, 0.08, room.trim, wx, 1.4 + up, 0.06);
   }
 
-  // Bed (back left)
-  const bedX = 1.4;
+  // Bed (back left); no bed in a dungeon.
+  const dungeon = variant === "dungeon";
+  const bedX = dungeon ? -100 : 1.4;
   const bedZ = 1.5;
-  batch.box(1.4, 0.45, 2.4, 0x6b4226, bedX, up, bedZ);
-  batch.box(1.3, 0.2, 2.2, 0xf0ece0, bedX, 0.45 + up, bedZ);
-  batch.box(1.32, 0.22, 1.5, variant === "red" ? 0x4a78c2 : variant === "stone" ? 0x7a3fb0 : 0xc0473a, bedX, 0.48 + up, bedZ + 0.4);
-  batch.box(0.9, 0.18, 0.5, 0xffffff, bedX, 0.65 + up, bedZ - 0.75);
-  batch.box(1.4, 0.95, 0.15, 0x6b4226, bedX, up, bedZ - 1.2);
-  collision.add(bedX, bedZ, 1.4, 2.4);
+  if (!dungeon) {
+    batch.box(1.4, 0.45, 2.4, 0x6b4226, bedX, up, bedZ);
+    batch.box(1.3, 0.2, 2.2, 0xf0ece0, bedX, 0.45 + up, bedZ);
+    batch.box(1.32, 0.22, 1.5, variant === "red" ? 0x4a78c2 : variant === "stone" ? 0x7a3fb0 : 0xc0473a, bedX, 0.48 + up, bedZ + 0.4);
+    batch.box(0.9, 0.18, 0.5, 0xffffff, bedX, 0.65 + up, bedZ - 0.75);
+    batch.box(1.4, 0.95, 0.15, 0x6b4226, bedX, up, bedZ - 1.2);
+    collision.add(bedX, bedZ, 1.4, 2.4);
+  }
 
-  // Chest (back right)
-  const chestX = cols - 1.5;
+  // Chest (back right; a dungeon's treasure chest sits in the middle of the back wall)
+  const chestX = dungeon ? cols / 2 : cols - 1.5;
   const chestZ = 0.9;
   batch.box(1.1, 0.55, 0.7, 0x8a5a32, chestX, up, chestZ);
   batch.box(1.12, 0.08, 0.72, 0xd6a832, chestX, 0.25 + up, chestZ);
@@ -161,8 +168,37 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
   collision.add(chestX, chestZ, 1.1, 0.7);
 
   const boulders: Array<{ x: number; z: number }> = [];
-  const cave = variant === "mine";
-  if (cave) {
+  const cave = variant === "mine" || dungeon;
+  const monsterSpots: Array<{ x: number; z: number }> = [];
+  if (dungeon) {
+    // Stone pillars, torches, bones, cobwebs and a red carpet up to the treasure
+    for (const px of [3, cols - 3]) {
+      for (const pz of [3, 6.5, 10]) {
+        batch.box(0.9, h, 0.9, 0x4a4852, px, 0, pz);
+        batch.box(1.1, 0.25, 1.1, 0x55535c, px, 0, pz);
+        batch.box(1.1, 0.25, 1.1, 0x55535c, px, h - 0.25, pz);
+        collision.add(px, pz, 0.9, 0.9);
+      }
+    }
+    for (const [tx, tz] of [[3, 2.4], [cols - 3, 2.4], [3, 9.4], [cols - 3, 9.4], [cols / 2 - 2.5, 0.75], [cols / 2 + 2.5, 0.75]]) {
+      batch.box(0.1, 0.45, 0.1, 0x6b4226, tx, 1.5, tz);
+      batch.box(0.18, 0.2, 0.18, 0x9aff6a, tx, 1.95, tz, { emissive: 0x3aff3a, emissiveIntensity: 2, cast: false });
+      lights.push({ x: tx, y: 2.3, z: tz + 0.6, color: 0x9aff8a, intensity: 6, range: 8, flicker: true });
+    }
+    batch.box(2.2, 0.02, rows - 2.5, 0x7a1f2a, cols / 2, 0, rows / 2 + 0.6, { cast: false });
+    for (let i = 0; i < 14; i++) {
+      const bx = rng.float(1, cols - 1);
+      const bz = rng.float(1.5, rows - 1.5);
+      batch.box(0.4, 0.07, 0.08, 0xe8e2cc, bx, 0, bz, { rotY: rng.float(0, 3), cast: false });
+    }
+    for (let i = 0; i < 4; i++) batch.box(0.26, 0.24, 0.26, 0xe8e2cc, rng.float(1.2, cols - 1.2), 0, rng.float(2, rows - 2)); // skulls
+    for (const [wx, wz] of [[0.3, 0.3], [cols - 0.3, 0.3]]) batch.box(1.2, 1.2, 0.04, 0xdcdce8, wx, h - 1.3, wz, { cast: false }); // cobwebs
+    // Gold piled around the treasure chest
+    for (let i = 0; i < 10; i++) batch.box(0.18, 0.06, 0.18, 0xffd84a, cols / 2 + rng.float(-1.6, 1.6), 0, rng.float(1.4, 2.4), { emissive: 0x806010, cast: false });
+    lights.push({ x: cols / 2, y: 2, z: 1.8, color: 0xffd070, intensity: 6, range: 6 });
+    // Where the monsters wait
+    for (const [mx, mz] of [[5, 4], [cols - 5, 4], [cols / 2, 4.5], [6, 8], [cols - 6, 8], [cols / 2 - 3, 7], [cols / 2 + 3, 7], [5, 11], [cols - 5, 11], [cols / 2, 9.5]]) monsterSpots.push({ x: mx, z: mz });
+  } else if (variant === "mine") {
     // Rough rock walls, pillars of timber, torches, glittering ore and the old rails
     const greys = [0x4f5150, 0x5d5f5e, 0x45474a, 0x6a6c6b];
     for (let i = 0; i < 40; i++) {
@@ -310,5 +346,6 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     boulders,
     dark: cave,
     balconyDoor: twoStory ? { x: cols / 2 + 1.8, z: 0.6 } : undefined,
+    monsterSpots,
   };
 }

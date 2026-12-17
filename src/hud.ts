@@ -1,6 +1,6 @@
 import { TREASURE } from "./inventory";
 import { settings, setCameraMode, type CameraMode } from "./settings";
-import { BAR_ITEM_COUNT, INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
+import { BAR_ITEM_COUNT, POTIONS, INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
 import { renderItemIcons } from "./render/itemIcons";
 
 export interface HudState {
@@ -57,9 +57,17 @@ const HOW_TO_USE = [
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
   "⛏ MATERIALS: Boulders give coal, copper, iron and rare crystals. Trees drop apples and feathers. Sea fishing brings up seashells. Skeletons drop bones, spiders drop silk. See them all on the ITEMS page, and sell them at the market.",
-  "🐴 HORSE: Finish 6 side quests to earn a horse. Whistle with L to call it and hop on (R hops on or off). It runs almost twice as fast! You can whistle any time, even before you have a horse.",
+  "🐴 HORSE: Finish 11 side quests to earn a horse. Whistle with L to call it and hop on (R hops on or off). It runs a good bit faster than walking. You can whistle any time, even before you have a horse.",
   "🌙 Monsters only come out at night. In the daytime they hide away.",
   "🏅 QUEST REWARDS: Quests give coins and materials. Some teach you moves: Jump Slash (Smith Cinder), Double Jump (Ranger Ash). Bridge Sage gives a Wind Cape to run faster. See them on the GEAR tab.",
+  "🏪 GRAND BAZAAR: Trader Tobias in the Starter Village square sells supplies, materials, armor sets and new hats, and buys your stuff.",
+  "🛡 ARMOR: Armor can stop monster hits. Plain armor stops 20 of 100 hits; the Dragon Scale Armor stops 65! Wear it from the GEAR tab (P).",
+  "🏘 STARTER VILLAGE: A big village on huge Starter Isle, far to the south. It's first on the warp menu (J). Baker Bea has a shop there, and Chief Oren and Guard Rex have quests.",
+  "🗺 The map (M) shows just the place you're in: the home islands, Starter Isle, or the far island you warped to.",
+  "🌀 WARP STONES: Every island has a glowing purple warp stone. Press J anywhere outside (or press E at a warp stone), then pick any island to warp there. The eight FAR islands (Frostpeak, Whale Rock, Sunstone Isle, Mushroom Marsh, Coral Reef, Lantern Isle, Pebble Cove and Dragon's Rest) are far, far away with no bridges: warping is the only way to get there!",
+  "🛍 ISLAND SHOPS: Blacksmith Brann (Frostpeak), Fruit Seller Mango (Sunstone), Potion Brewer Hazel (Mushroom Marsh), Gem Trader Zara (Dragon's Rest) and Wick (Lantern Isle).",
+  "🧪 POTIONS: Z = Healing Potion, X = Speed Potion, V = Strength Potion, N = Golden Apple. Or tap Drink on the ITEMS page.",
+  "💀 DUNGEONS: Goblin Hollow ★ (Harvest Isle), Spider Den ★★ (Whisperwood) and Bone Crypt ★★★ (Tidewatch). Walk in through the stone gate, beat every monster and the big boss, then open the treasure chest. The treasure fills up again every day.",
   "🎯 TRAINING ISLE: South of Greenmeadow (3 bridges lead there). Hit the straw dummies with your sword, axe or pickaxe to practice. They never fight back, and no monsters go there.",
   "🏠 BUILD A HOUSE: With 50 rocks (stone house) or 50 wood (wooden house), stand on open ground and press U. It goes up just north of you.",
   "   Your house has two floors: take the stairs inside up to the loft, then press E at the loft door to step out onto the balcony (E at the balcony door goes back in).",
@@ -275,6 +283,17 @@ function drawItemsPage(content: HTMLDivElement, state: InventoryModalState) {
       Object.assign(status.style, { fontSize: "0.7em", color: "#9fe6a0" });
       cell.appendChild(status);
     }
+    // Potions: tap to drink (or press their key).
+    const potion = POTIONS[item.id];
+    if (potion && item.count > 0) {
+      const drink = document.createElement("button");
+      drink.type = "button";
+      drink.textContent = `${item.id === "goldenApple" ? "Eat" : "Drink"} (${potion.key})`;
+      drink.title = potion.what;
+      Object.assign(drink.style, { marginTop: "3px", padding: "2px 8px", border: "2px solid #9fe6ff", borderRadius: "4px", background: "#1f3a4a", color: "#dff4ff", fontFamily: "monospace", cursor: "pointer" });
+      drink.addEventListener("click", () => itemUseHandler?.(item.id));
+      cell.appendChild(drink);
+    }
     grid.appendChild(cell);
   }
   content.append(coins, birds, grid);
@@ -348,6 +367,12 @@ export function setInventoryPageHandler(handler: (page: InventoryModalPage) => v
 }
 /** What the journal page was last drawn from, so typing in a note isn't interrupted by redraws. */
 let drawnJournalKey = "";
+
+let itemUseHandler: ((id: InventoryItemId) => void) | null = null;
+/** Called when a potion's Drink button is tapped on the ITEMS page. */
+export function setItemUseHandler(handler: (id: InventoryItemId) => void) {
+  itemUseHandler = handler;
+}
 
 /** Called whenever the player edits a note in the Bird Journal. */
 export function setBirdNoteHandler(handler: (id: string, text: string) => void) {
@@ -1021,7 +1046,7 @@ export function updateInventoryModal(state: InventoryModalState) {
       "Quick save any time with K.",
       "The game also saves itself every minute and when you close the tab.",
       "Your save loads automatically next time you open the game.",
-      "You always start in Greenmeadow village, by the market.",
+      "You always start in the Starter Village, in the town square.",
     ].join("\n");
     modalSaveButton.style.display = "inline-block";
     if (!modalSaveStatus.textContent) modalSaveStatus.textContent = state.saveStatus;

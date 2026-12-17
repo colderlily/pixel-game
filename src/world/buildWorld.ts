@@ -27,6 +27,8 @@ import {
   isWaterTile,
   MARKET,
   MINE,
+  DUNGEONS,
+  WARP_STONES,
   OCEAN,
   PEN,
   POND,
@@ -124,6 +126,8 @@ export interface WorldObjects {
   windowMaterial: THREE.MeshStandardMaterial;
   /** Walking into the mine mouth takes you down into the cave. */
   mineDoor: Door;
+  /** Walking into a dungeon doorway takes you down to its monsters and treasure. */
+  dungeonDoors: Door[];
   stumps: THREE.Group;
   bonfireGroup: THREE.Group;
 }
@@ -332,6 +336,7 @@ const BUILDING_STYLE: Record<BuildingVariant, { wall: number; roof: number; trim
   windmill: { wall: 0xe9e1cf, roof: 0x8a4a32, trim: 0x5b3a22 },
   lighthouse: { wall: 0xf4efe2, roof: 0xc0392b, trim: 0x3a3a3a },
   mine: { wall: 0x5d5f5e, roof: 0x4a4c4b, trim: 0x6b4226 },
+  dungeon: { wall: 0x4a4852, roof: 0x3a3842, trim: 0x2a2830 },
 };
 
 // --- Shade -----------------------------------------------------------------------------
@@ -856,6 +861,86 @@ function buildMine(group: THREE.Group, batch: Batcher, collision: Collision, rng
   };
 }
 
+/** A warp stone: a ring of standing stones around a glowing purple crystal. */
+function buildWarpStone(group: THREE.Group, batch: Batcher, collision: Collision, lights: LightSource[], x: number, z: number) {
+  batch.box(2.4, 0.12, 2.4, 0x6a6878, x, 0, z, { cast: false });
+  batch.box(1.8, 0.14, 1.8, 0x8a5ad8, x, 0.04, z, { emissive: 0x5a2aa8, emissiveIntensity: 0.8, cast: false });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    batch.box(0.32, 1.1, 0.32, 0x7a7888, x + Math.cos(a) * 1.05, 0, z + Math.sin(a) * 1.05);
+  }
+  const crystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.38),
+    new THREE.MeshStandardMaterial({ color: 0xc8a0ff, emissive: 0x8a4aff, emissiveIntensity: 1.4, roughness: 0.2 }),
+  );
+  crystal.position.set(x, 1.25, z);
+  crystal.scale.y = 1.6;
+  crystal.userData.warpCrystal = true;
+  crystal.userData.occSkip = true;
+  group.add(crystal);
+  lights.push({ x, y: 1.6, z, color: 0xb080ff, intensity: 6, range: 7 });
+  collision.add(x, z, 0.5, 0.5);
+}
+
+/** A dungeon doorway: a crumbling stone gate with skulls and green torches, facing south. */
+function buildDungeonEntrance(
+  group: THREE.Group,
+  batch: Batcher,
+  collision: Collision,
+  rng: Rng,
+  lights: LightSource[],
+  d: (typeof DUNGEONS)[number],
+  buildingId: number,
+): Door {
+  const cx = d.x + 0.5;
+  const mouthZ = d.y + 0.5;
+  const greys = [0x4a4852, 0x55535c, 0x3e3c44, 0x5f5d66];
+  // A mound of dark stone behind the gate
+  for (let i = 0; i < 50; i++) {
+    const bx = cx + rng.float(-4.2, 4.2);
+    const back = rng.float(0.3, 5);
+    if (back < 1.4 && Math.abs(bx - cx) < 1.4) continue;
+    const s = rng.float(0.9, 1.6);
+    batch.box(s, rng.float(0.8, 3.2 - Math.abs(bx - cx) * 0.4 + back * 0.2), s, rng.pick(greys), bx, 0, mouthZ - back);
+  }
+  // The gate: two pillars, a lintel, and a black doorway
+  batch.box(1.8, 2.2, 0.4, 0x050407, cx, 0, mouthZ - 0.15, { cast: false });
+  for (const px of [cx - 1.25, cx + 1.25]) {
+    batch.box(0.6, 2.8, 0.6, 0x5f5d66, px, 0, mouthZ);
+    batch.box(0.3, 0.3, 0.3, 0xe8e2cc, px, 2.8, mouthZ + 0.05); // skull on top
+    batch.box(0.08, 0.08, 0.04, 0x111111, px - 0.07, 2.92, mouthZ + 0.21);
+    batch.box(0.08, 0.08, 0.04, 0x111111, px + 0.07, 2.92, mouthZ + 0.21);
+  }
+  batch.box(3.2, 0.45, 0.7, 0x4a4852, cx, 2.35, mouthZ);
+  for (const lx of [cx - 1.9, cx + 1.9]) {
+    batch.box(0.1, 0.5, 0.1, 0x6b4226, lx, 1.1, mouthZ + 0.3);
+    batch.box(0.2, 0.22, 0.2, 0x9aff6a, lx, 1.6, mouthZ + 0.3, { emissive: 0x3aff3a, emissiveIntensity: 2, cast: false });
+    lights.push({ x: lx, y: 1.9, z: mouthZ + 0.9, color: 0x9aff8a, intensity: 5, range: 6, flicker: true });
+  }
+  // Stars on the sign show how hard it is.
+  const sign = textSign(`${d.name} ${"★".repeat(d.level)}`, 2.6, 0.45, "#2a2830", "#9aff8a");
+  sign.position.set(cx, 3.0, mouthZ + 0.4);
+  sign.rotation.x = -0.2;
+  group.add(sign);
+  collision.add(cx - 2.8, mouthZ - 2.6, 3, 5.2);
+  collision.add(cx + 2.8, mouthZ - 2.6, 3, 5.2);
+  collision.add(cx, mouthZ - 3.4, 2.6, 4.4);
+  addShade(cx - 4.5, mouthZ - 5, cx + 4.5, mouthZ);
+  return {
+    spot: { id: `dungeon-${d.id}`, x: Math.floor(cx), y: Math.floor(mouthZ), variant: "dungeon" },
+    buildingId,
+    x: cx,
+    z: mouthZ,
+    open: true,
+    mesh: new THREE.Object3D(),
+    solid: { minX: 0, minZ: 0, maxX: 0, maxZ: 0, enabled: false },
+    zone: { minX: cx - 0.8, maxX: cx + 0.8, minZ: mouthZ - 1.2, maxZ: mouthZ + 0.3 },
+    returnX: cx,
+    returnZ: mouthZ + 1.6,
+    label: d.name,
+  };
+}
+
 function buildSignpost(group: THREE.Group, batch: Batcher) {
   const { x, y: z } = SIGNPOST;
   batch.box(0.14, 1.5, 0.14, 0x6b4226, x, 0, z);
@@ -1230,6 +1315,8 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
   asOne(() => buildBarn(batch, collision, lights));
   const animals = buildPen(group, batch, collision, new Rng("pen"));
   const mineDoor = asOne(() => buildMine(group, batch, collision, new Rng("mine"), lights, ALL_BUILDINGS.length + 4));
+  for (const w of WARP_STONES) asOne(() => buildWarpStone(group, batch, collision, lights, w.x, w.y));
+  const dungeonDoors = DUNGEONS.map((d, i) => asOne(() => buildDungeonEntrance(group, batch, collision, new Rng(d.id), lights, d, ALL_BUILDINGS.length + 30 + i)));
   const beams = LIGHTHOUSES.map((spot, i) =>
     asOne(() => buildLighthouse(group, batch, collision, lights, spot.x, spot.y, towerDoors, ALL_BUILDINGS.length + 2 + i, i === 0 ? "north-lighthouse" : "south-lighthouse")),
   );
@@ -1274,6 +1361,7 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
     pondWater: objects.pondWater!,
     windowMaterial,
     mineDoor,
+    dungeonDoors,
     stumps,
     bonfireGroup,
   };

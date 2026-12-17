@@ -298,6 +298,20 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       add(0.12, 0.14, 0.12, 0xeee8d6, 0.21, 0.13, 0);
       add(0.12, 0.14, 0.12, 0xeee8d6, -0.21, -0.13, 0);
       break;
+    case "healPotion":
+    case "speedPotion":
+    case "strengthPotion": {
+      const color = id === "healPotion" ? 0xe23a4a : id === "speedPotion" ? 0x3ab8f0 : 0xf0a030;
+      add(0.3, 0.32, 0.3, mat(color, { emissive: color, emissiveIntensity: 0.35, roughness: 0.2 }), 0, -0.08, 0);
+      add(0.12, 0.16, 0.12, mat(0xdff4ff, { roughness: 0.1 }), 0, 0.16, 0);
+      add(0.14, 0.07, 0.14, 0x8a5a32, 0, 0.27, 0);
+      break;
+    }
+    case "goldenApple":
+      add(0.3, 0.28, 0.3, mat(0xffd84a, { metalness: 0.6, roughness: 0.3, emissive: 0x806010 }), 0, 0, 0);
+      add(0.04, 0.1, 0.04, 0x5a3a20, 0, 0.18, 0);
+      add(0.12, 0.04, 0.07, 0x4caf50, 0.07, 0.2, 0);
+      break;
     case "silk":
       add(0.3, 0.3, 0.3, 0xf2f2f8, 0, 0, 0);
       add(0.34, 0.05, 0.34, 0xd8d8e8, 0, 0.06, 0);
@@ -573,6 +587,45 @@ export function buildHat(id: string): THREE.Group {
       add(0.1, 0.1, 0.04, 0xd9342b, 0, 0.06, 0.31);
       add(0.08, 0.08, 0.04, 0x3fb7d6, 0.17, 0.06, 0.31);
       add(0.08, 0.08, 0.04, 0x1fbf6a, -0.17, 0.06, 0.31);
+      break;
+    case "beanie":
+      add(0.6, 0.3, 0.6, 0x3a7ad9, 0, 0, 0);
+      add(0.62, 0.09, 0.62, 0xf4f4f4, 0, 0, 0);
+      add(0.16, 0.14, 0.16, 0xf4f4f4, 0, 0.3, 0);
+      break;
+    case "chef":
+      add(0.56, 0.22, 0.56, 0xf4f4f4, 0, 0, 0);
+      add(0.7, 0.32, 0.7, 0xffffff, 0, 0.2, 0);
+      break;
+    case "bunny":
+      add(0.56, 0.08, 0.5, 0xf4f4f4, 0, 0, 0);
+      for (const s of [-1, 1]) {
+        add(0.13, 0.55, 0.08, 0xf4f4f4, s * 0.16, 0.06, 0);
+        add(0.07, 0.42, 0.03, 0xffa8c8, s * 0.16, 0.1, 0.045);
+      }
+      break;
+    case "viking":
+      add(0.62, 0.3, 0.6, 0x9aa3ab, 0, 0, 0);
+      add(0.64, 0.07, 0.62, 0x8a5a32, 0, 0.02, 0);
+      add(0.06, 0.32, 0.64, 0x8a5a32, 0, 0.02, 0);
+      for (const s of [-1, 1]) {
+        add(0.22, 0.1, 0.1, 0xf2eee0, s * 0.38, 0.2, 0);
+        add(0.09, 0.24, 0.09, 0xf2eee0, s * 0.47, 0.26, 0);
+      }
+      break;
+    case "knight":
+      add(0.66, 0.5, 0.64, 0xb9c3c9, 0, -0.12, 0);
+      add(0.5, 0.06, 0.04, 0x1d1d1d, 0, 0.08, 0.32);
+      add(0.08, 0.3, 0.3, 0xd9342b, 0, 0.36, -0.05);
+      break;
+    case "dragonHorns":
+      add(0.6, 0.08, 0.56, 0x2f8a4a, 0, 0, 0);
+      for (const s of [-1, 1]) {
+        add(0.12, 0.22, 0.12, 0xf2eee0, s * 0.22, 0.06, -0.05);
+        add(0.1, 0.18, 0.1, 0xe8e0c8, s * 0.27, 0.26, -0.1);
+        add(0.07, 0.14, 0.07, 0xd9342b, s * 0.3, 0.42, -0.14);
+      }
+      add(0.12, 0.12, 0.04, 0xffd84a, 0, 0.06, 0.29);
       break;
     default:
       break;

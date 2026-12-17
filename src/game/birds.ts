@@ -26,7 +26,16 @@ export type BirdId =
   | "loon"
   | "heron"
   | "pelican"
-  | "gull";
+  | "gull"
+  | "puffin"
+  | "snowBunting"
+  | "tanager"
+  | "blackbird"
+  | "spoonbill"
+  | "oriole"
+  | "killdeer"
+  | "hawk"
+  | "swallow";
 
 /** Where a bird lives: up a tree, swimming on the pond or the sea, standing on the shore, or on the Tidewatch pier. */
 export type BirdHabitat = "tree" | "pond" | "sea" | "shore" | "pier";
@@ -381,6 +390,136 @@ export const BIRDS: BirdInfo[] = [
       "Young gulls take about three years to grow their adult gray-and-white feathers.",
     ],
   },
+  // --- Birds of the second islands ---
+  {
+    id: "swallow",
+    wiki: "Barn_swallow",
+    name: "Barn Swallow",
+    scientific: "Hirundo rustica",
+    home: "starter",
+    hint: "A blue-backed bird with a forked tail, around the Starter Village.",
+    look: { body: 0x2a4a8a, breast: 0xe8a868, head: 0x2a4a8a, wing: 0x223e78, tail: 0x223e78, beak: 0x1a1a1a, size: 0.9, bib: 0xb85a2a },
+    facts: [
+      "It builds a cup-shaped nest out of little mud pellets, often under a roof or bridge.",
+      "It catches flying insects in the air, zooming low over fields and water.",
+      "It's the most widespread swallow in the world.",
+    ],
+  },
+  {
+    id: "puffin",
+    wiki: "Atlantic_puffin",
+    name: "Atlantic Puffin",
+    scientific: "Fratercula arctica",
+    home: "whale",
+    habitat: "sea",
+    hint: "A little black-and-white seabird with a bright orange bill, off Whale Rock.",
+    look: { body: 0x1a1a1a, breast: 0xf4f4f0, head: 0x1a1a1a, wing: 0x1a1a1a, beak: 0xe8702a, size: 1, cheek: 0xf4f4f0, swims: true },
+    facts: [
+      "A puffin can carry ten or more small fish crosswise in its bill at once.",
+      "When it flies, it flaps its wings about 400 times a minute.",
+      "Puffins dig burrows to nest in, and each pair lays just one egg a year.",
+    ],
+  },
+  {
+    id: "snowBunting",
+    wiki: "Snow_bunting",
+    name: "Snow Bunting",
+    scientific: "Plectrophenax nivalis",
+    home: "frost",
+    hint: "A snowy white bird with black wings, up in the trees of Frostpeak.",
+    look: { body: 0xf4f4f0, breast: 0xf4f4f0, head: 0xf4f4f0, wing: 0x1a1a1a, tail: 0x1a1a1a, beak: 0x1a1a1a, size: 0.95, wingTip: 0xf4f4f0 },
+    facts: [
+      "It nests farther north than almost any other songbird, up in the Arctic.",
+      "In winter, flocks swirl over snowy fields like blowing snowflakes.",
+      "The male's brown winter feather tips wear away by spring, showing crisp black and white.",
+    ],
+  },
+  {
+    id: "tanager",
+    wiki: "Scarlet_tanager",
+    name: "Scarlet Tanager",
+    scientific: "Piranga olivacea",
+    home: "sunstone",
+    hint: "A bright red bird with black wings, high in the trees of Sunstone Isle.",
+    look: { body: 0xe8202a, breast: 0xe8202a, head: 0xe8202a, wing: 0x1a1a1a, tail: 0x1a1a1a, beak: 0xb8b8a0, size: 1 },
+    facts: [
+      "Males are bright red with black wings in summer, then turn yellow-green in the fall.",
+      "It flies all the way to South America for the winter.",
+      "Even though it's so bright, it's hard to spot because it stays high in the treetops.",
+    ],
+  },
+  {
+    id: "blackbird",
+    wiki: "Red-winged_blackbird",
+    name: "Red-winged Blackbird",
+    scientific: "Agelaius phoeniceus",
+    home: "marsh",
+    hint: "A black bird with red and yellow shoulders, in Mushroom Marsh.",
+    look: { body: 0x1a1a1a, breast: 0x1a1a1a, head: 0x1a1a1a, wing: 0x1a1a1a, tail: 0x1a1a1a, beak: 0x2a2a2a, size: 1.05, collar: 0xd9202a, wingTip: 0xe8c22a },
+    facts: [
+      "Males puff up their red and yellow shoulder patches to defend their territory.",
+      "It's one of the most common birds in North America.",
+      "It loves marshes and often nests in cattails and reeds.",
+    ],
+  },
+  {
+    id: "spoonbill",
+    wiki: "Roseate_spoonbill",
+    name: "Roseate Spoonbill",
+    scientific: "Platalea ajaja",
+    home: "reef",
+    habitat: "shore",
+    hint: "A tall pink bird with a spoon-shaped bill, on the beach of Coral Reef.",
+    look: { body: 0xf08aa8, breast: 0xf4a8c0, head: 0xf4e8e0, wing: 0xe86a90, beak: 0xb8b0a0, size: 1.5, neck: 0xf4c8d4, longLegs: 0xd9506a, longBeak: true, upright: true },
+    facts: [
+      "It gets its pink color from what it eats, like shrimp and tiny crabs.",
+      "It sweeps its flat, spoon-shaped bill side to side in the water to feel for food.",
+      "Young spoonbills are pale, and their pink gets deeper as they grow up.",
+    ],
+  },
+  {
+    id: "oriole",
+    wiki: "Baltimore_oriole",
+    name: "Baltimore Oriole",
+    scientific: "Icterus galbula",
+    home: "lantern",
+    hint: "A flame-orange bird with a black head, in the trees of Lantern Isle.",
+    look: { body: 0xf28a1a, breast: 0xf29a2a, head: 0x1a1a1a, wing: 0x1a1a1a, tail: 0xf28a1a, beak: 0x6a6a72, size: 1, wingTip: 0xf4f4f0 },
+    facts: [
+      "It weaves a hanging nest that looks like a little sock.",
+      "Orioles love sweet things, and will sip grape jelly and nibble orange slices.",
+      "It's the state bird of Maryland.",
+    ],
+  },
+  {
+    id: "killdeer",
+    wiki: "Killdeer",
+    name: "Killdeer",
+    scientific: "Charadrius vociferus",
+    home: "pebble",
+    habitat: "shore",
+    hint: "A brown bird with two black neck bands, on the pebbly beach of Pebble Cove.",
+    look: { body: 0x8a6a4a, breast: 0xf4f4f0, head: 0x8a6a4a, wing: 0x7a5c3e, tail: 0xc86a2a, beak: 0x1a1a1a, size: 1, collar: 0x1a1a1a, bib: 0x1a1a1a, eye: 0xd9342b },
+    facts: [
+      "It pretends to have a broken wing to lead hungry animals away from its nest.",
+      "Its name comes from its loud call, which sounds like \"kill-deer!\"",
+      "It lays its speckled eggs right on bare gravel, where they blend in with the stones.",
+    ],
+  },
+  {
+    id: "hawk",
+    wiki: "Red-tailed_hawk",
+    name: "Red-tailed Hawk",
+    scientific: "Buteo jamaicensis",
+    home: "dragon",
+    hint: "A big brown hawk with a rusty-red tail, watching from the trees of Dragon's Rest.",
+    look: { body: 0x7a5232, breast: 0xf0e4d0, head: 0x6a4428, wing: 0x5e3e24, tail: 0xc8582a, beak: 0xe8c22a, size: 1.8, upright: true, eye: 0x6a3a1a },
+    facts: [
+      "Its screaming call is used in lots of movies, even for eagles.",
+      "It's the most common hawk in North America.",
+      "It often sits on poles beside roads, watching the grass for mice.",
+    ],
+  },
 ];
 
 export interface BirdModel {
@@ -587,6 +726,51 @@ const MORE_FACTS: Record<BirdId, string[]> = {
     "Gulls can drink salt water. Glands above their eyes get rid of the extra salt.",
     "Ring-billed gulls often return to the same nesting colony every year.",
     "They'll eat almost anything, from fish and insects to scraps people leave behind.",
+  ],
+  swallow: [
+    "Before there were barns, barn swallows nested in caves.",
+    "Its long forked tail helps it twist and turn quickly in the air.",
+    "Some fly from North America all the way to Argentina for the winter.",
+  ],
+  puffin: [
+    "Its bill is brightest in spring and summer and turns duller in winter.",
+    "Puffins can dive about 200 feet deep to catch fish.",
+    "A baby puffin is called a puffling.",
+  ],
+  snowBunting: [
+    "Males fly to the Arctic weeks before the females, while it's still freezing.",
+    "It lines its nest with feathers and fur to keep the eggs warm.",
+    "In winter it hops along the ground, eating seeds in open fields.",
+  ],
+  tanager: [
+    "Its song sounds like a robin with a sore throat.",
+    "It eats lots of insects, even bees and wasps.",
+    "Females are yellow-green all year long.",
+  ],
+  blackbird: [
+    "In winter they gather in huge flocks, sometimes millions of birds together.",
+    "Females are streaky brown and look a lot like big sparrows.",
+    "The male's song sounds like \"conk-la-ree!\"",
+  ],
+  spoonbill: [
+    "It's the only spoonbill that lives in the Americas.",
+    "Spoonbills nest in groups in trees and bushes near the water.",
+    "Long ago, people hunted them for their pink feathers to decorate fancy hats.",
+  ],
+  oriole: [
+    "Only the male is bright orange; the female is more yellow.",
+    "It's named after Lord Baltimore, because its colors matched his family's coat of arms.",
+    "It spends the winter in Central and South America.",
+  ],
+  killdeer: [
+    "Its fuzzy chicks can run around just hours after they hatch.",
+    "Killdeer often live far from water, on fields, lawns and even parking lots.",
+    "When it flies, its orange-red rump flashes bright.",
+  ],
+  hawk: [
+    "Females are bigger than males, which is true of most hawks.",
+    "It can spot a mouse from high up in the sky.",
+    "Red-tailed hawk pairs often use the same nest year after year.",
   ],
 };
 for (const bird of BIRDS) bird.facts.push(...MORE_FACTS[bird.id]);
