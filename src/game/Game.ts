@@ -261,6 +261,78 @@ const SIDE_QUESTS: Record<SideQuestId, { item: InventoryItemId; needed: number; 
     given: "Fish all day and I forget to eat! Bring me 2 food from the market and I'll give you 10 coins.",
     waiting: (n) => `Still hungry here. You have ${n} of 2 food.`,
   },
+  farmFood: {
+    item: "food", needed: 3, reward: 12,
+    completed: "Lunch for everyone! Thank you kindly.",
+    given: "The farm workers are hungry. Bring me 3 food and I'll pay you 12 coins.",
+    waiting: (n) => `I still need food. You have ${n} of 3.`,
+  },
+  minerRocks: {
+    item: "rock", needed: 10, reward: 22,
+    completed: "Solid as a mountain now. Good work, miner!",
+    given: "The mine walls need propping up. Bring me 10 rocks and I'll pay you 22 coins.",
+    waiting: (n) => `I still need rocks. You have ${n} of 10.`,
+  },
+  wrenWood: {
+    item: "wood", needed: 5, reward: 12,
+    completed: "The fence is fixed and the sheep are safe. Thank you!",
+    given: "The sheep keep slipping through a broken fence. Bring me 5 wood and I'll pay you 12 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 5.`,
+  },
+  sageEmerald: {
+    item: "emerald", needed: 1, reward: 40,
+    completed: "Ahh, a true emerald! It glows like the sea. Thank you!",
+    given: "I study shining stones. Find me 1 emerald from a boulder and I'll pay you 40 coins.",
+    waiting: (n) => `I still need emeralds. You have ${n} of 1.`,
+  },
+  potterRocks: {
+    item: "rock", needed: 6, reward: 15,
+    completed: "The kiln is good as new. My pots thank you!",
+    given: "My kiln is crumbling. Bring me 6 rocks and I'll pay you 15 coins.",
+    waiting: (n) => `I still need rocks. You have ${n} of 6.`,
+  },
+  tillyFish: {
+    item: "fish", needed: 3, reward: 14,
+    completed: "Happy cats, happy farm! Thanks!",
+    given: "The farm cats are begging for supper. Bring me 3 fish and I'll pay you 14 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 3.`,
+  },
+  ashWood: {
+    item: "wood", needed: 8, reward: 18,
+    completed: "Sturdy as an oak now. Thanks, friend!",
+    given: "The tree house ladder is wobbly. Bring me 8 wood and I'll pay you 18 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 8.`,
+  },
+  tamFood: {
+    item: "food", needed: 2, reward: 10,
+    completed: "Mmm! Now where was I... forty-one, forty-two...",
+    given: "I've been counting gulls all day and forgot my lunch. Bring me 2 food for 10 coins?",
+    waiting: (n) => `I still need food. You have ${n} of 2.`,
+  },
+  pearlFish: {
+    item: "fish", needed: 4, reward: 20,
+    completed: "The turtles are munching away. You're a hero of the reef!",
+    given: "The sea turtles near Coral Cay are hungry. Bring me 4 fish and I'll pay you 20 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 4.`,
+  },
+  samRocks: {
+    item: "rock", needed: 8, reward: 18,
+    completed: "My castle is HUGE now! Thanks a lot!",
+    given: "I'm building the biggest sandcastle ever, but it needs a stone base. Bring me 8 rocks for 18 coins!",
+    waiting: (n) => `I still need rocks. You have ${n} of 8.`,
+  },
+  cinderWood: {
+    item: "wood", needed: 10, reward: 25,
+    completed: "The forge roars again! Thank you, traveler.",
+    given: "My forge fire is going out! Bring me 10 wood and I'll pay you 25 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 10.`,
+  },
+  opalGold: {
+    item: "gold", needed: 1, reward: 35,
+    completed: "Real gold! This ring will be beautiful. Thank you!",
+    given: "I'm making a golden ring. Bring me 1 real gold nugget (not fool's gold!) and I'll pay you 35 coins.",
+    waiting: (n) => `I still need gold. You have ${n} of 1.`,
+  },
 };
 
 interface Pickup {
@@ -429,6 +501,7 @@ export class Game {
   private bigMap: HTMLCanvasElement;
   private minimapMarker: HTMLDivElement;
   private minimapWrap: HTMLDivElement;
+  private compass?: { wrap: HTMLDivElement; dial: HTMLDivElement; letters: HTMLDivElement[] };
   private mapMode: "small" | "big" | "hidden" = "small";
 
   constructor(host: HTMLElement) {
@@ -510,6 +583,7 @@ export class Game {
     Object.assign(this.minimapMarker.style, { position: "absolute", width: "6px", height: "6px", marginLeft: "-3px", marginTop: "-3px", background: "#ff4d4d", border: "1px solid #fff", borderRadius: "50%" });
     this.minimapWrap.appendChild(this.minimapMarker);
     document.body.appendChild(this.minimapWrap);
+    this.buildCompass();
     this.setMapMode("small");
 
     window.addEventListener("resize", () => this.resize());
@@ -520,6 +594,85 @@ export class Game {
   }
 
   // --- Setup --------------------------------------------------------------------
+
+  /** The compass in the corner: N E S W, turning with the camera so N always points north. */
+  private buildCompass() {
+    const wrap = document.createElement("div");
+    Object.assign(wrap.style, {
+      position: "fixed",
+      right: "10px",
+      top: "240px",
+      width: "78px",
+      height: "78px",
+      zIndex: "99997",
+      borderRadius: "50%",
+      background: "radial-gradient(circle, #f4ecd2 0 55%, #d9c99a 56% 100%)",
+      border: "3px solid #6b4a2a",
+      boxShadow: "0 2px 8px rgba(0,0,0,.45)",
+      pointerEvents: "none",
+      fontFamily: "monospace",
+    });
+    const dial = document.createElement("div");
+    Object.assign(dial.style, { position: "absolute", inset: "0" });
+    const letters: HTMLDivElement[] = [];
+    const marks: Array<[string, number, string]> = [["N", 0, "#d42a2a"], ["E", 90, "#2a2a2a"], ["S", 180, "#2a2a2a"], ["W", 270, "#2a2a2a"]];
+    for (const [text, deg, color] of marks) {
+      const arm = document.createElement("div");
+      Object.assign(arm.style, { position: "absolute", left: "50%", top: "50%", width: "0", height: "0", transform: `rotate(${deg}deg)` });
+      const letter = document.createElement("div");
+      letter.textContent = text;
+      Object.assign(letter.style, {
+        position: "absolute",
+        left: "-8px",
+        top: "-37px",
+        width: "16px",
+        textAlign: "center",
+        fontSize: text === "N" ? "16px" : "13px",
+        fontWeight: "bold",
+        color,
+      });
+      letter.dataset.deg = String(deg);
+      arm.appendChild(letter);
+      dial.appendChild(arm);
+      letters.push(letter);
+    }
+    // The needle: red half points north.
+    const needle = document.createElement("div");
+    Object.assign(needle.style, {
+      position: "absolute",
+      left: "50%",
+      top: "50%",
+      width: "8px",
+      height: "40px",
+      marginLeft: "-4px",
+      marginTop: "-20px",
+      background: "linear-gradient(#d42a2a 0 50%, #e8e2cc 50% 100%)",
+      clipPath: "polygon(50% 0, 100% 50%, 50% 100%, 0 50%)",
+    });
+    dial.appendChild(needle);
+    const pin = document.createElement("div");
+    Object.assign(pin.style, { position: "absolute", left: "50%", top: "50%", width: "6px", height: "6px", margin: "-3px 0 0 -3px", borderRadius: "50%", background: "#6b4a2a" });
+    wrap.append(dial, pin);
+    document.body.appendChild(wrap);
+    this.compass = { wrap, dial, letters };
+  }
+
+  private updateCompass() {
+    const c = this.compass;
+    if (!c) return;
+    // Hidden behind menus and the big map, so it never covers them.
+    const show = this.mapMode !== "big" && !this.inventoryOpen && !this.shop && !this.chestScreen && !this.birdCard && !this.binoculars;
+    c.wrap.style.display = show ? "block" : "none";
+    if (!show) return;
+    c.wrap.style.top = this.mapMode === "small" && this.minimapWrap.style.visibility !== "hidden" ? "240px" : "40px";
+    const deg = (this.activeYaw * 180) / Math.PI;
+    const key = deg.toFixed(1);
+    if (c.dial.dataset.deg === key) return;
+    c.dial.dataset.deg = key;
+    c.dial.style.transform = `rotate(${deg}deg)`;
+    // Keep the letters standing upright while the dial turns.
+    for (const letter of c.letters) letter.style.transform = `rotate(${-deg - Number(letter.dataset.deg)}deg)`;
+  }
 
   /** M cycles: small corner map, big world map with names, then hidden. */
   private setMapMode(mode: "small" | "big" | "hidden") {
@@ -1054,6 +1207,7 @@ export class Game {
 
     this.updateLighting();
     this.updateCamera(dt);
+    this.updateCompass();
     updateOcclusion(this.camera, this.player.pos.x, this.player.pos.z, true, this.player.elevation + this.player.jumpY);
     this.updateOverlays();
     this.renderer.render(this.scene, this.camera);
@@ -2764,10 +2918,7 @@ export class Game {
     const kills = Math.min(this.kills, QUEST_KILL_TARGET);
     if (elder.completed) lines.push("★ MAIN: Clear the pests (Elder Moss) ✓ DONE\n   Orc brutes and wraiths now roam the islands. Charge your sword to beat them!");
     else if (elder.given) lines.push(`★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   📍 ${this.whereIs("Elder Moss")}\n   Finish it to unlock tougher monsters.`);
-    const givers: Record<SideQuestId, string> = {
-      islandFish: "Tidewatch Fisher", lighthouseWood: "Lighthouse Keeper", meadowWood: "Meadow Guide",
-      fernBonfire: "Granny Fern", galeRocks: "Keeper Gale", brookFood: "Old Brook",
-    };
+    const givers = Object.fromEntries(this.npcs.filter((n) => n.questId).map((n) => [n.questId!, n.name])) as Record<SideQuestId, string>;
     for (const id of Object.keys(SIDE_QUESTS) as SideQuestId[]) {
       const q = SIDE_QUESTS[id];
       const state = getSideQuest(id);

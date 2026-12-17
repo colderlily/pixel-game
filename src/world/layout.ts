@@ -6,7 +6,7 @@
 // it, each joined to Greenmeadow by a bridge.
 
 export const WORLD_COLS = 310;
-export const WORLD_ROWS = 250;
+export const WORLD_ROWS = 275;
 
 /** Player positions in save files are still stored in the old 16px units. */
 export const SAVE_SCALE = 16;
@@ -44,7 +44,7 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 // --- Islands -------------------------------------------------------------------
 
-export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth";
+export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "coral" | "ember";
 
 export interface Island {
   id: IslandId;
@@ -66,6 +66,9 @@ const BASE_ISLANDS: Island[] = [
   { id: "fisher", name: "Tidewatch", x: 272, y: 128, radiusX: 19, radiusY: 16, power: 2 },
   { id: "forest", name: "Whisperwood", x: 42, y: 212, radiusX: 21, radiusY: 17, power: 2 },
   { id: "lighthouseSouth", name: "South Light", x: 268, y: 212, radiusX: 16, radiusY: 14, power: 2 },
+  // Two islands off the south tip of Greenmeadow, reached by the south bridge.
+  { id: "coral", name: "Coral Cay", x: 124, y: 241, radiusX: 22, radiusY: 16, power: 2 },
+  { id: "ember", name: "Ember Isle", x: 188, y: 241, radiusX: 22, radiusY: 16, power: 2 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -122,6 +125,8 @@ export const BRIDGES: TileRect[] = [
   { x: 192, y: 185, width: 42, height: 3 }, // South Light
   { x: 231, y: 185, width: 3, height: 16 },
   { x: 252, y: 131, width: 13, height: 3 }, // Tidewatch fishing pier
+  { x: 154, y: 200, width: 3, height: 31 }, // South bridge: down from the bottom of Greenmeadow...
+  { x: 132, y: 228, width: 48, height: 3 }, // ...then west to Coral Cay and east to Ember Isle
 ];
 
 /** How far a point is from an island's centre: under 1 is inside its outline. */
@@ -445,7 +450,7 @@ export function isOpenGround(tileX: number, tileY: number, exclusions: TileRect[
 
 export type Look = "wizard" | "villagerA" | "villagerB" | "elder" | "girl";
 export type NpcActivity = "wander" | "fishing" | "chopping" | "idle" | "shopkeeper";
-export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood";
+export type SideQuestKey = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold";
 
 export interface NpcDef {
   x: number;
@@ -477,37 +482,37 @@ export const NPCS: NpcDef[] = ([
   { x: POND_CENTER.x - 0.5, y: POND.y - 0.55, look: "elder", name: "Old Brook", activity: "fishing", questId: "brookFood" },
   villager(76, 55, { look: "villagerA", name: "Meadow Guide", activity: "chopping", questId: "meadowWood" }),
   villager(33, 108, {
-    look: "villagerA", name: "Farmer Hale", activity: "idle",
+    look: "villagerA", name: "Farmer Hale", activity: "idle", questId: "farmFood",
     lines: [
       "Welcome to the south farm! Wheat, cabbages and pumpkins this year.",
       "The windmill grinds our flour. Mind the sheep, they wander.",
     ],
   }),
   villager(45, 143, {
-    look: "elder", name: "Miner Dell", activity: "idle",
+    look: "elder", name: "Miner Dell", activity: "idle", questId: "minerRocks",
     lines: [
       "This is the old Greenmeadow mine.",
       "Loose rocks lie all around the entrance. Pick them up, they make fine throwing stones.",
     ],
   }),
   villager(50, 100, {
-    look: "girl", name: "Shepherd Wren", activity: "idle",
+    look: "girl", name: "Shepherd Wren", activity: "idle", questId: "wrenWood",
     lines: [
       "These are my sheep and chickens.",
       "They're safe inside the fence, but goblins come out after dark.",
     ],
   }),
   villager(44, 80, {
-    look: "wizard", name: "Bridge Sage",
+    look: "wizard", name: "Bridge Sage", questId: "sageEmerald",
     lines: [
-      "Bridges lead from Greenmeadow to all six outer islands. One even starts at the north tip.",
+      "Bridges lead from Greenmeadow to all eight outer islands. One starts at the north tip, and one at the south tip.",
       "Press M to see the whole world map.",
     ],
   }),
 
   // Hearth Isle
   { x: 36, y: 44, look: "girl", name: "Island Gardener", lines: ["Hearth Isle has the best flower beds in the sea.", "The houses here are open; step inside and say hello."] },
-  { x: 47, y: 45, look: "villagerB", name: "Potter Jun", activity: "idle", lines: ["I fire my pots in the stone house kiln.", "Greenmeadow is just over the bridge to the east."] },
+  { x: 47, y: 45, look: "villagerB", name: "Potter Jun", activity: "idle", questId: "potterRocks", lines: ["I fire my pots in the stone house kiln.", "Greenmeadow is just over the bridge to the east."] },
   { x: 22, y: 45, look: "elder", name: "Granny Fern", questId: "fernBonfire", lines: ["I've lived on Hearth Isle all my life.", "On clear nights you can see both lighthouses from here."] },
   { x: 44, y: 55, look: "villagerA" },
 
@@ -516,7 +521,7 @@ export const NPCS: NpcDef[] = ([
   { x: 274, y: 50, look: "wizard", name: "Stargazer Nim", lines: ["The North Light guides the boats home.", "Its beam sweeps the sea all night long."] },
 
   // Harvest Isle
-  { x: 42, y: 142, look: "girl", name: "Farmer Tilly", activity: "idle", lines: ["Harvest Isle feeds half of Greenmeadow!", "Come back at harvest time, the pumpkins get huge."] },
+  { x: 42, y: 142, look: "girl", name: "Farmer Tilly", activity: "idle", questId: "tillyFish", lines: ["Harvest Isle feeds half of Greenmeadow!", "Come back at harvest time, the pumpkins get huge."] },
   { x: 24, y: 133, look: "villagerA", name: "Farmhand Bo", lines: ["Up at dawn, in bed at dusk. That's farm life.", "The farmhouse chest has something for travelers."] },
 
   // Tidewatch
@@ -526,7 +531,7 @@ export const NPCS: NpcDef[] = ([
 
   // Whisperwood
   {
-    x: 41, y: 217, look: "villagerB", name: "Ranger Ash", activity: "idle",
+    x: 41, y: 217, look: "villagerB", name: "Ranger Ash", activity: "idle", questId: "ashWood",
     lines: [
       "Welcome to Whisperwood. That's my tree house up there.",
       "Climb the ladder if you need a rest. There's a bed, and a chest you can keep things in.",
@@ -535,7 +540,14 @@ export const NPCS: NpcDef[] = ([
 
   // South Light
   { x: 272, y: 216, look: "elder", name: "Keeper Gale", activity: "idle", questId: "galeRocks", lines: ["The South Light has burned for a hundred years.", "I keep the lamp lit and the gulls away."] },
-  { x: 265, y: 219, look: "villagerA", name: "Gull Watcher Tam", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
+  // Coral Cay and Ember Isle (south of Greenmeadow; they don't move)
+  { x: 120, y: 243, look: "girl", name: "Diver Pearl", activity: "idle", questId: "pearlFish", lines: ["The reef around Coral Cay is full of turtles.", "Walk the beach, sometimes shells wash up."] },
+  { x: 129, y: 237, look: "villagerB", name: "Sandcastle Sam", activity: "idle", questId: "samRocks", lines: ["Sand everywhere! It's the best.", "Coral Cay is the sunniest island in the sea."] },
+  { x: 114, y: 249, look: "villagerA", name: "Beachcomber Lou", lines: ["I've found three bottles with messages this year!", "The bridge north takes you back to Greenmeadow."] },
+  { x: 186, y: 243, look: "elder", name: "Smith Cinder", activity: "idle", questId: "cinderWood", lines: ["Ember Isle was made by an old volcano, long ago.", "Hot work, smithing. Hot, hot work."] },
+  { x: 195, y: 237, look: "girl", name: "Jeweler Opal", activity: "idle", questId: "opalGold", lines: ["Gold, emeralds... I love anything that sparkles.", "Watch out for fool's gold. It's shiny, but it isn't worth much."] },
+  { x: 191, y: 250, look: "wizard", name: "Ash Sage Embra", lines: ["The rocks here are still warm from the old volcano.", "Look for boulders. They sometimes hide gold."] },
+  { x: 265, y: 219, look: "villagerA", name: "Gull Watcher Tam", questId: "tamFood", lines: ["Count the gulls with me! I'm up to forty.", "This is the quietest island in the sea."] },
 ] as NpcDef[]).map(moved);
 
 export function defaultNpcName(look: Look): string {

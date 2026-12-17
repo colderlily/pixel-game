@@ -30,8 +30,8 @@ interface QuestState {
   completed: boolean;
 }
 
-export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood";
-export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood"];
+export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold";
+export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold"];
 export type IslandQuestId = SideQuestId;
 
 export interface GameProgressSnapshot {
@@ -80,6 +80,18 @@ const sideQuests: Record<SideQuestId, QuestState> = {
   fernBonfire: { given: false, completed: false },
   galeRocks: { given: false, completed: false },
   brookFood: { given: false, completed: false },
+  farmFood: { given: false, completed: false },
+  minerRocks: { given: false, completed: false },
+  wrenWood: { given: false, completed: false },
+  sageEmerald: { given: false, completed: false },
+  potterRocks: { given: false, completed: false },
+  tillyFish: { given: false, completed: false },
+  ashWood: { given: false, completed: false },
+  tamFood: { given: false, completed: false },
+  pearlFish: { given: false, completed: false },
+  samRocks: { given: false, completed: false },
+  cinderWood: { given: false, completed: false },
+  opalGold: { given: false, completed: false },
 };
 
 export function getElderQuest(): QuestState {
