@@ -25,7 +25,7 @@ export interface PlayerActions {
 const JUMP_SPEED = 6;
 const GRAVITY = 20;
 /** Coming down (after a jump or double jump) is this much faster than going up. */
-const FALL_GRAVITY = GRAVITY * 2.2;
+const FALL_GRAVITY = GRAVITY * 3.5;
 
 export class Player {
   readonly rig: PersonRig = buildPerson("hero");

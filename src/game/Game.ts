@@ -1688,7 +1688,7 @@ export class Game {
     } else if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
     input.mouseLook = settings.camera === "mouse" && this.area === "world";
-    if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
+    if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.updateLighting();
@@ -1764,7 +1764,7 @@ export class Game {
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · P inventory · K save · M map · wheel zoom",
+        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · P inventory · K save · M map · O world map · wheel zoom",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
     if (now > this.dialogueUntil) setHudLineVisible("dialogue", false);
@@ -2137,6 +2137,182 @@ export class Game {
   // --- The horse -----------------------------------------------------------------
 
   /** Enough quests done: you earn a horse. */
+  // --- The world map (O): the whole world, and how far along you are in each part ---
+
+  private worldMapEl?: HTMLDivElement;
+  private worldMapOpen = false;
+
+  /** The island groups, for the world map's progress cards. */
+  private static readonly REGIONS: Array<{ title: string; color: string; ids: string[] }> = [
+    { title: "🌿 MEADOWLANDS", color: "#c8f5b0", ids: ["main", "village", "lighthouseNorth", "farm", "fisher", "forest", "lighthouseSouth", "crown", "training"] },
+    { title: "🏘 STARTER ISLE", color: "#e8d0ff", ids: ["starter"] },
+    { title: "🐉 DRAGONVALE", color: "#bfe8ff", ids: ["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon", "rainbow"] },
+    { title: "🌅 SUNSET ISLES", color: "#ffd6f0", ids: ["sunset", ...WEST_IDS] },
+  ];
+
+  /** O opens and closes the world map; Esc or B closes it too. While it's open the game waits. */
+  private updateWorldMap(): boolean {
+    const input = this.input;
+    if (!this.worldMapOpen) {
+      if (!input.justPressed("KeyO") || this.player.isDead) return false;
+      this.openWorldMap();
+      return true;
+    }
+    if (input.justPressed("KeyO") || input.justPressed("Escape") || input.justPressed("KeyB")) {
+      this.worldMapOpen = false;
+      if (this.worldMapEl) this.worldMapEl.style.display = "none";
+    }
+    this.player.clearAttackRequest();
+    return true;
+  }
+
+  private openWorldMap() {
+    this.worldMapOpen = true;
+    if (!this.worldMapEl) {
+      const el = document.createElement("div");
+      Object.assign(el.style, {
+        position: "fixed", inset: "0", zIndex: "9999", background: "rgba(8, 24, 34, 0.94)", display: "flex", flexDirection: "column",
+        alignItems: "center", gap: "8px", padding: "10px", boxSizing: "border-box", fontFamily: "monospace", color: "#fff6d8", overflow: "auto",
+      });
+      el.addEventListener("click", (e) => {
+        if (e.target === el) {
+          this.worldMapOpen = false;
+          el.style.display = "none";
+        }
+      });
+      document.body.appendChild(el);
+      this.worldMapEl = el;
+    }
+    const el = this.worldMapEl;
+    el.replaceChildren();
+    el.style.display = "flex";
+    const title = document.createElement("div");
+    title.textContent = "🗺 THE WHOLE WORLD";
+    Object.assign(title.style, { fontSize: "20px", fontWeight: "bold", color: "#ffe08a" });
+    el.appendChild(title);
+
+    // The map picture, with a red dot where you are.
+    const canvas = document.createElement("canvas");
+    const w = Math.min(1600, this.bigMap.width);
+    canvas.width = w;
+    canvas.height = Math.round((this.bigMap.height / this.bigMap.width) * w);
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(this.bigMap, 0, 0, canvas.width, canvas.height);
+    const k = canvas.width / WORLD_COLS;
+    if (this.area === "world") {
+      const px = this.player.pos.x * k;
+      const pz = this.player.pos.z * k;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(px, pz, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e8342b";
+      ctx.beginPath();
+      ctx.arc(px, pz, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = "bold 14px monospace";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#1d1d1d";
+      ctx.strokeText("YOU", px, pz - 13);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("YOU", px, pz - 13);
+    }
+    Object.assign(canvas.style, { maxWidth: "100%", maxHeight: "62vh", borderRadius: "8px", border: "3px solid #ffe08a", background: "#2a7fa3" });
+    el.appendChild(canvas);
+
+    // Progress cards: quests, treasure chests and dungeons in each part of the world.
+    const cards = document.createElement("div");
+    Object.assign(cards.style, { display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "center" });
+    const claimed = readClaimedChests(this.registry.get("claimedChests"));
+    const hereId = this.area === "world" ? islandAt(this.player.pos.x, this.player.pos.z)?.id : undefined;
+    const hereRegion = Game.REGIONS.find((r) => r.ids.includes(hereId ?? ""));
+    for (const region of Game.REGIONS) {
+      const inRegion = (x: number, y: number) => region.ids.includes(islandAt(x, y)?.id ?? "");
+      let questTotal = 0;
+      let questDone = 0;
+      for (const npc of this.npcs) {
+        if (!npc.questId || !inRegion(npc.pos.x, npc.pos.z)) continue;
+        questTotal++;
+        if (getSideQuest(npc.questId).completed) questDone++;
+      }
+      if (region.ids.includes("main")) {
+        questTotal++;
+        if (getElderQuest().completed) questDone++;
+      }
+      let chestTotal = 0;
+      let chestDone = 0;
+      ALL_BUILDINGS.forEach((spot, id) => {
+        if (spot.variant === "shop" || !inRegion(spot.x + 4.5, spot.y + 3)) return;
+        chestTotal++;
+        if (isChestClaimed(id) || claimed.includes(spot.id)) chestDone++;
+      });
+      const dungeons = DUNGEONS.filter((d) => inRegion(d.x, d.y));
+      const islands = ISLANDS.filter((i) => region.ids.includes(i.id)).length;
+      const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 100);
+      const bar = (a: number, b: number) => {
+        const filled = b ? Math.round((a / b) * 10) : 10;
+        return "🟩".repeat(filled) + "⬜".repeat(10 - filled);
+      };
+      const all = questDone === questTotal && chestDone === chestTotal;
+      const card = document.createElement("div");
+      Object.assign(card.style, {
+        background: "rgba(255,255,255,0.08)", border: `2px solid ${region.color}`, borderRadius: "8px", padding: "8px 10px",
+        minWidth: "230px", fontSize: "13px", lineHeight: "1.6", whiteSpace: "pre",
+      });
+      if (region === hereRegion) Object.assign(card.style, { border: `4px solid #ffe08a`, background: "rgba(255,224,138,0.15)" });
+      card.textContent =
+        `${region === hereRegion ? "📍 YOU ARE HERE\n" : ""}${region.title}${all ? "  ⭐ ALL DONE!" : ""}\n` +
+        `🏝 ${islands} island${islands === 1 ? "" : "s"} · 💀 ${dungeons.length} dungeon${dungeons.length === 1 ? "" : "s"}\n` +
+        `📜 Quests:   ${questDone}/${questTotal} (${pct(questDone, questTotal)}%)\n   ${bar(questDone, questTotal)}\n` +
+        `💰 Treasure: ${chestDone}/${chestTotal} (${pct(chestDone, chestTotal)}%)\n   ${bar(chestDone, chestTotal)}`;
+      card.style.color = "#fff6d8";
+      cards.appendChild(card);
+    }
+    el.appendChild(cards);
+
+    // ONLY the quests you still have left on the island you're standing on.
+    const hereIsland = ISLANDS.find((i) => i.id === hereId);
+    if (hereIsland) {
+      const left: string[] = [];
+      const inHere = (x: number, y: number) => islandAt(x, y)?.id === hereIsland.id;
+      const elder = getElderQuest();
+      if (hereIsland.id === "main" && !elder.completed) {
+        left.push(elder.given
+          ? `• Greenmeadow · Elder Moss: defeat ${QUEST_KILL_TARGET} monsters (${Math.min(this.kills, QUEST_KILL_TARGET)}/${QUEST_KILL_TARGET})`
+          : "• Greenmeadow · Elder Moss: ❗ talk to him to start it");
+      }
+      for (const npc of this.npcs) {
+        if (!npc.questId || !inHere(npc.pos.x, npc.pos.z)) continue;
+        const state = getSideQuest(npc.questId);
+        if (state.completed) continue;
+        const q = SIDE_QUESTS[npc.questId];
+        const island = islandAt(npc.pos.x, npc.pos.z)?.name ?? "";
+        if (!state.given && q.secret) {
+          left.push(`• ${island} · ${npc.name}: 🤫 a secret quest (someone will tell you about it)`);
+          continue;
+        }
+        const item = this.itemLabel(q.item).toLowerCase();
+        left.push(state.given
+          ? `• ${island} · ${npc.name}: bring ${q.needed} ${item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins`
+          : `• ${island} · ${npc.name}: ❗ talk to them to start it`);
+      }
+      const box = document.createElement("div");
+      Object.assign(box.style, {
+        border: "3px solid #ffe08a", borderRadius: "8px", padding: "8px 12px", background: "rgba(255,224,138,0.1)",
+        fontSize: "13px", lineHeight: "1.6", whiteSpace: "pre-wrap", maxWidth: "900px", width: "100%", boxSizing: "border-box",
+      });
+      box.textContent = left.length
+        ? `📍 YOU'RE ON ${hereIsland.name.toUpperCase()} · QUESTS LEFT HERE (${left.length})\n${left.join("\n")}`
+        : `📍 YOU'RE ON ${hereIsland.name.toUpperCase()} · ⭐ No quests left on this island. You did them all!`;
+      el.appendChild(box);
+    }
+    const foot = document.createElement("div");
+    foot.textContent = `⭐ Level ${playerLevel()} · Press O, Esc or B to close`;
+    Object.assign(foot.style, { fontSize: "13px", color: "#cfe8ef" });
+    el.appendChild(foot);
+  }
+
   /** Your level when we last looked: finishing quests can push it up. */
   private shownLevel = 1;
 

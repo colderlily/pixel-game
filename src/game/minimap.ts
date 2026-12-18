@@ -173,6 +173,17 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
       ctx.strokeText(title, gx, gy);
       ctx.fillText(title, gx, gy);
     }
+    // Meadowlands: written in the sea between Hearth Isle and Harvest Isle.
+    const hearth = ISLANDS.find((i) => i.id === "village");
+    const harvest = ISLANDS.find((i) => i.id === "farm");
+    if (hearth && harvest) {
+      ctx.font = "bold 11px monospace";
+      ctx.lineWidth = 3;
+      ctx.fillStyle = "#c8f5b0";
+      const my = (hearth.y + hearth.radiusY + harvest.y - harvest.radiusY) / 2 + 3;
+      ctx.strokeText("🌿 MEADOWLANDS 🌿", (hearth.x + harvest.x) / 2, my);
+      ctx.fillText("🌿 MEADOWLANDS 🌿", (hearth.x + harvest.x) / 2, my);
+    }
     ctx.lineWidth = 2;
     ctx.fillStyle = "#fff6d8";
     ctx.font = "5px monospace";

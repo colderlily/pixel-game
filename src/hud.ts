@@ -60,6 +60,7 @@ const HOW_TO_USE = [
   "   The PEBBLE MINE: a second mining cave on Pebble Cove (warp there with J). Walk into its dark mouth. It has its own boulders and chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
   "⛏ MATERIALS: Boulders give coal, copper, iron and rare crystals. Trees drop apples and feathers. Sea fishing brings up seashells. Skeletons drop bones, spiders drop silk. See them all on the ITEMS page, and sell them at the market.",
+  "🗺 WORLD MAP: Press O to see the whole world at once, with a red dot where you are. It shows how many quests and treasure chests you've done in the Meadowlands, Starter Isle, Dragonvale and the Sunset Isles. Press O again to close it.",
   "⭐ LEVELS: Every 5 quests you finish, you level up! Each level gives you +1 heart, but the monsters get stronger too (more health, and every 4 levels they hit harder). Your level is in the top left.",
   "🐴 HORSE: Finish 11 side quests to earn a horse. Whistle with L to call it and hop on (R hops on or off). It runs a good bit faster than walking. You can whistle any time, even before you have a horse.",
   "🌙 Monsters only come out at night. In the daytime they hide away.",
@@ -83,7 +84,7 @@ const HOW_TO_USE = [
   "   Some village houses have two floors: climb the stairs on the side to the balcony, and the loft inside.",
   "   Skeletons burn up in the sun unless they're in the shade, and rise again at night.",
   "",
-  "E talk / open / pick up · P inventory · K save · M map · wheel zoom",
+  "E talk / open / pick up · P inventory · K save · M map · O world map · wheel zoom",
 ].join("\n");
 
 export interface InventoryModalState {
