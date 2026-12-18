@@ -32,7 +32,8 @@ export type UpgradeId =
   | "mithrilPick"
   | "starPurse"
   | "cometCharm"
-  | "frostWard";
+  | "frostWard"
+  | "diamondBlade";
 
 export interface UpgradeInfo {
   id: UpgradeId;
@@ -83,6 +84,7 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "starPurse", label: "Star Purse", emoji: "🌟", price: 350, max: 1, what: "Monsters drop 3 times the coins", star: true, mats: { starShard: 3 } },
   { id: "cometCharm", label: "Comet Charm", emoji: "☄️", price: 250, max: 1, what: "Run 20% faster", star: true, mats: { meteorite: 5 } },
   { id: "frostWard", label: "Frost Ward", emoji: "❄️", price: 280, max: 1, what: "Monster hits hurt 10% less", star: true, mats: { iceGem: 6 } },
+  { id: "diamondBlade", label: "Diamond Sword", emoji: "💎", price: 800, max: 1, what: "Sword hits do 8 times the damage! The best sword there is", star: true, mats: { diamond: 5, mithril: 6 } },
   { id: "fishNet", label: "Fishing Net", emoji: "🥅", price: 80, max: 1, what: "Catch 1 extra fish every time", dragon: true },
 ];
 

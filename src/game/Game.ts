@@ -737,6 +737,102 @@ const SIDE_QUESTS: Record<SideQuestId, { item: InventoryItemId; needed: number; 
     given: "Help me catch the night fish! Bring me 15 fish and I'll pay you 55 coins.",
     waiting: (n) => `I still need fish. You have ${n} of 15.`,
   },
+  rigelMeteor: {
+    item: "meteorite", needed: 6, reward: 90, bonus: { items: { starShard: 1 } },
+    completed: "These meteorites are amazing! Here's a Star Shard I found.",
+    given: "I want to study falling stars! Bring me 6 meteorites and I'll pay you 90 coins.",
+    waiting: (n) => `I still need meteorites. You have ${n} of 6.`,
+  },
+  vegaStone: {
+    item: "rock", needed: 20, reward: 60, bonus: { items: { goldenApple: 1 } },
+    completed: "Best crater fort ever! Thanks!",
+    given: "I'm building a crater fort! Bring me 20 rocks and I'll pay you 60 coins.",
+    waiting: (n) => `I still need rocks. You have ${n} of 20.`,
+  },
+  grumMithril: {
+    item: "mithril", needed: 10, reward: 100, bonus: { items: { diamond: 1 } },
+    completed: "Shiny as new! Take this diamond I dug up long ago.",
+    given: "My old pickaxe needs a mithril tip. Bring me 10 mithril and I'll pay you 100 coins.",
+    waiting: (n) => `I still need mithril. You have ${n} of 10.`,
+  },
+  peakFood: {
+    item: "food", needed: 12, reward: 60, bonus: { items: { speedPotion: 1 } },
+    completed: "Mmm! Now I can climb all day.",
+    given: "Climbing makes me SO hungry. Bring me 12 food and I'll pay you 60 coins.",
+    waiting: (n) => `I still need food. You have ${n} of 12.`,
+  },
+  auraGem: {
+    item: "iceGem", needed: 5, reward: 95, bonus: { items: { healPotion: 2 } },
+    completed: "Look how they glow! Thank you, friend.",
+    given: "Ice Gems catch the aurora's light. Bring me 5 and I'll pay you 95 coins.",
+    waiting: (n) => `I still need ice gems. You have ${n} of 5.`,
+  },
+  kikiFish: {
+    item: "fish", needed: 10, reward: 60, bonus: { items: { food: 3 } },
+    completed: "He loves them! Look, he's not shy anymore.",
+    given: "My snow fox is hungry! Bring me 10 fish and I'll pay you 60 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 10.`,
+  },
+  zephyrFeather: {
+    item: "feather", needed: 15, reward: 70, bonus: { items: { speedPotion: 1 } },
+    completed: "Now we can glide from cloud to cloud!",
+    given: "I'm making wings for the cloud gliders. Bring me 15 feathers and I'll pay you 70 coins.",
+    waiting: (n) => `I still need feathers. You have ${n} of 15.`,
+  },
+  skyeSilk: {
+    item: "silk", needed: 10, reward: 75, bonus: { items: { strengthPotion: 1 } },
+    completed: "Strong and light! Perfect.",
+    given: "I need strong straps for my glider. Bring me 10 silk and I'll pay you 75 coins.",
+    waiting: (n) => `I still need silk. You have ${n} of 10.`,
+  },
+  halleyShard: {
+    item: "starShard", needed: 2, reward: 120, bonus: { items: { diamond: 1 } },
+    completed: "They really do come from comets! Take this diamond.",
+    given: "Star Shards come from comets! Bring me 2 and I'll pay you 120 coins.",
+    waiting: (n) => `I still need star shards. You have ${n} of 2.`,
+  },
+  novaWood: {
+    item: "wood", needed: 30, reward: 70, bonus: { items: { food: 4 } },
+    completed: "She'll sail again! Thank you!",
+    given: "My old boat needs fixing. Bring me 30 wood and I'll pay you 70 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 30.`,
+  },
+  bjornJrCoal: {
+    item: "coal", needed: 10, reward: 80, bonus: { items: { healPotion: 2 } },
+    completed: "Toasty! The guards thank you.",
+    given: "The gate guards need warm fires. Bring me 10 coal and I'll pay you 80 coins.",
+    waiting: (n) => `I still need coal. You have ${n} of 10.`,
+  },
+  pippaFish: {
+    item: "fish", needed: 15, reward: 70, bonus: { items: { goldenApple: 1 } },
+    completed: "Waddle waddle! They're so happy!",
+    given: "The penguins are hungry! Bring me 15 fish and I'll pay you 70 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 15.`,
+  },
+  celesteShard: {
+    item: "starShard", needed: 3, reward: 150, bonus: { items: { diamond: 2 } },
+    completed: "Now my star map is complete! Take these diamonds.",
+    given: "I'm making a map of the stars. Bring me 3 Star Shards and I'll pay you 150 coins.",
+    waiting: (n) => `I still need star shards. You have ${n} of 3.`,
+  },
+  tomCrystal: {
+    item: "crystal", needed: 4, reward: 80, bonus: { items: { strengthPotion: 1 } },
+    completed: "Wow, I can see the stars so clearly now!",
+    given: "My telescope needs new crystal lenses. Bring me 4 crystals and I'll pay you 80 coins.",
+    waiting: (n) => `I still need crystals. You have ${n} of 4.`,
+  },
+  flintIron: {
+    item: "iron", needed: 8, reward: 85, bonus: { items: { strengthPotion: 1 } },
+    completed: "Let's dance! Thanks!",
+    given: "I'm building a fire pit for dancing. Bring me 8 iron and I'll pay you 85 coins.",
+    waiting: (n) => `I still need iron. You have ${n} of 8.`,
+  },
+  ivyBone: {
+    item: "bone", needed: 10, reward: 80, bonus: { items: { healPotion: 2 } },
+    completed: "Perfect sticks! Want a marshmallow?",
+    given: "I'm making marshmallow sticks out of bones. Bring me 10 bones and I'll pay you 80 coins.",
+    waiting: (n) => `I still need bones. You have ${n} of 10.`,
+  },
 };
 
 interface Pickup {
@@ -1595,7 +1691,61 @@ export class Game {
     const rng = new Rng("enemy-seed");
     this.spawnEnemyBatch(rng, BASIC_KINDS, 34);
     if (getElderQuest().completed) this.spawnEliteEnemies();
+    this.spawnWorldBosses();
   }
+
+  /** The giant bosses: one for each group of islands. Beat one and it stays beaten. */
+  private static readonly WORLD_BOSSES: Array<{ id: string; name: string; island: string; kind: EnemyKind; hp: number; reward: Array<[InventoryItemId, number]> }> = [
+    { id: "boss-goblinKing", name: "👑 Goblin King", island: "crown", kind: "goblin", hp: 60, reward: [["goldenApple", 2], ["diamond", 1], ["iron", 5]] },
+    { id: "boss-orcWarlord", name: "🐉 Orc Warlord", island: "dragon", kind: "orc", hp: 110, reward: [["goldenApple", 2], ["diamond", 2], ["emerald", 3]] },
+    { id: "boss-volcanoWraith", name: "🌋 Volcano Wraith", island: "volcano", kind: "wraith", hp: 140, reward: [["goldenApple", 3], ["diamond", 2], ["crystal", 5]] },
+    { id: "boss-frostGiant", name: "❄️ Frost Giant", island: "glacier", kind: "orc", hp: 200, reward: [["goldenApple", 3], ["diamond", 3], ["starShard", 3], ["iceGem", 5]] },
+  ];
+
+  private spawnWorldBosses() {
+    const beaten = readClaimedChests(this.registry.get("claimedChests"));
+    for (const b of Game.WORLD_BOSSES) {
+      if (beaten.includes(b.id)) continue;
+      const island = ISLANDS.find((i) => i.id === b.island);
+      if (!island) continue;
+      // Find an open spot near the middle of the island (spiraling out until one is free).
+      let spot: { x: number; z: number } | undefined;
+      for (let r = 4; r < 16 && !spot; r++) {
+        for (let a = 0; a < 16 && !spot; a++) {
+          const x = Math.floor(island.x + Math.cos((a / 16) * Math.PI * 2) * r) + 0.5;
+          const z = Math.floor(island.y + Math.sin((a / 16) * Math.PI * 2) * r * 0.7) + 0.5;
+          if (!isWaterTile(Math.floor(x), Math.floor(z)) && !isBridgeTile(Math.floor(x), Math.floor(z)) && !this.collision.hits(x, z, 0.9) && islandAt(x, z)?.id === b.island) spot = { x, z };
+        }
+      }
+      if (!spot) continue;
+      const boss = new Enemy(spot.x, spot.z, b.kind);
+      boss.makeWorldBoss(b.id, b.name, Math.round(b.hp * (1 + 0.2 * (playerLevel() - 1))));
+      this.enemies.push(boss);
+      this.worldGroup.add(boss.root);
+    }
+  }
+
+  /** A boss was beaten: big rewards, an extra heart, and it never comes back. */
+  private onWorldBossBeaten(enemy: Enemy) {
+    const b = Game.WORLD_BOSSES.find((x) => x.id === enemy.worldBoss);
+    if (!b) return;
+    this.registry.set("claimedChests", [...readClaimedChests(this.registry.get("claimedChests")), b.id]);
+    const coins = 300 * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    let inv = this.inventory;
+    for (const [id, n] of b.reward) for (let i = 0; i < n; i++) inv = addInventoryItem(inv, id);
+    this.inventory = inv;
+    addBonusMaxHp(1);
+    this.player.maxHp += 1;
+    this.player.heal(this.player.maxHp);
+    playQuestComplete();
+    this.floatText(`+${coins} coins`, enemy.pos.x, 3, enemy.pos.z, "#ffe08a");
+    const loot = b.reward.map(([id, n]) => `${n} ${this.itemLabel(id)}`).join(", ");
+    this.toast(`🏆 You beat the ${b.name}! +1 ❤️ heart, ${coins} coins, ${loot}!`, 6000);
+  }
+
+  /** "BOSS!" when you first get close to a giant boss. */
+  private bossWarned = new Set<string>();
 
   /** Orc brutes and wraiths: unlocked by finishing the Elder's quest. */
   private spawnEliteEnemies() {
@@ -1859,13 +2009,21 @@ export class Game {
       const shaded = enemy.burnsInDaylight && !enemy.dead && isShaded(enemy.pos.x, enemy.pos.z, this.world.trees);
       enemy.sunlight(day && !shaded, now);
       // No monsters in the daytime: they hide until night. (Skeletons caught out in the sun burn up first.)
-      const sleeping = day && !enemy.dead && !(enemy.burnsInDaylight && !shaded);
+      const sleeping = day && !enemy.dead && !enemy.worldBoss && !(enemy.burnsInDaylight && !shaded);
       if (sleeping !== enemy.asleep) {
         enemy.asleep = sleeping;
         enemy.root.visible = !sleeping;
       }
       if (enemy.asleep) continue;
       enemy.update(dt, now, p.isDead ? -999 : p.pos.x, p.isDead ? -999 : p.pos.z, this.collision);
+      if (enemy.worldBoss && !enemy.dead) {
+        const near = distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) < 14;
+        if (near && !this.bossWarned.has(enemy.worldBoss)) {
+          this.bossWarned.add(enemy.worldBoss);
+          this.toast(`⚠️ BOSS: the ${enemy.bossName}! Beat it for a big reward and an extra heart!`, 4500, "#ff9a8a");
+        }
+        if (near && Math.floor(now / 1500) !== Math.floor((now - dt * 1000) / 1500)) this.setMessage(`${enemy.bossName}: ${Math.max(0, enemy.hp)} health left`);
+      }
       if (enemy.dead || p.isDead || p.isInvulnerable(now)) continue;
       if (distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) < enemy.reach) {
         if (p.isShieldRaised) {
@@ -2106,7 +2264,7 @@ export class Game {
   /** Sword damage multiplier: the Sword Sharpener, and a Strength Potion (or Golden Apple) while it lasts. */
   private swordBoost(): number {
     // Your sword's level (from quests) adds 10% per level on top of everything else.
-    return (1 + 0.1 * (swordLevel() - 1)) * (upgradeActive("legendBlade") ? 5 : upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
+    return (1 + 0.1 * (swordLevel() - 1)) * (upgradeActive("diamondBlade") ? 8 : upgradeActive("legendBlade") ? 5 : upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
   }
 
   /** Drink a potion (or eat a Golden Apple). */
@@ -2496,6 +2654,7 @@ export class Game {
 
   private onEnemyKilled(enemy: Enemy) {
     this.kills++;
+    if (enemy.worldBoss) this.onWorldBossBeaten(enemy);
     // The Vampire Fang: sometimes a defeated monster heals you.
     if (upgradeActive("vampireFang") && !this.player.isDead && this.player.hp < this.player.maxHp && Math.random() < 0.3) {
       this.player.heal(1);

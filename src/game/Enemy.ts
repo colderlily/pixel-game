@@ -53,14 +53,17 @@ export class Enemy {
   private body: THREE.Group;
   private legs: THREE.Group[];
   private arms: THREE.Group[];
-  readonly damage: number;
-  readonly reach: number;
+  damage: number;
+  reach: number;
   readonly elite: boolean;
   pos: { x: number; z: number };
   hp: number;
   dead = false;
   /** A dungeon boss: bigger and much tougher. */
   boss = false;
+  /** For the giant bosses out in the world: which one it is (empty for everyone else). */
+  worldBoss = "";
+  bossName = "";
   /** Daytime: monsters hide away (not there, can't hurt you or be hit) until night. */
   asleep = false;
   /** True once the death animation has finished and it can be removed. */
@@ -248,6 +251,18 @@ export class Enemy {
     this.boss = true;
     this.hp = hp;
     this.root.scale.setScalar(1.6);
+  }
+
+  /** Turn this monster into one of the giant world bosses: huge, tough, hits hard and sees you from far away. */
+  makeWorldBoss(id: string, name: string, hp: number) {
+    this.makeBoss(hp);
+    this.worldBoss = id;
+    this.bossName = name;
+    this.root.scale.setScalar(2.6);
+    this.reach *= 2;
+    this.damage += 1;
+    this.chaseRange = 10;
+    this.speed *= 0.85;
   }
 
   takeDamage(amount: number, fromX: number, fromZ: number, now: number): boolean {

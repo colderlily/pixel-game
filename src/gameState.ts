@@ -30,8 +30,8 @@ interface QuestState {
   completed: boolean;
 }
 
-export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold" | "marloFish" | "kitFeather" | "bjornCoal" | "yukiCrystal" | "solCopper" | "dotIron" | "fenSilk" | "pipFood" | "ignisIron" | "galenBone" | "coralShell" | "tessFish" | "lumiCoal" | "vitraRock" | "roccoRock" | "jadeGold" | "orenWood" | "rexBone" | "nimbusFeather" | "breezeSilk" | "cocoApple" | "gusFood" | "indyWood" | "pollyFeather" | "blazeCoal" | "magnusIron" | "zedFish" | "tutBone" | "gemmaCrystal" | "rubyGold" | "redbeardGold" | "sallyWood" | "lunaEmerald" | "orionFish";
-export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold", "marloFish", "kitFeather", "bjornCoal", "yukiCrystal", "solCopper", "dotIron", "fenSilk", "pipFood", "ignisIron", "galenBone", "coralShell", "tessFish", "lumiCoal", "vitraRock", "roccoRock", "jadeGold", "orenWood", "rexBone", "nimbusFeather", "breezeSilk", "cocoApple", "gusFood", "indyWood", "pollyFeather", "blazeCoal", "magnusIron", "zedFish", "tutBone", "gemmaCrystal", "rubyGold", "redbeardGold", "sallyWood", "lunaEmerald", "orionFish"];
+export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold" | "marloFish" | "kitFeather" | "bjornCoal" | "yukiCrystal" | "solCopper" | "dotIron" | "fenSilk" | "pipFood" | "ignisIron" | "galenBone" | "coralShell" | "tessFish" | "lumiCoal" | "vitraRock" | "roccoRock" | "jadeGold" | "orenWood" | "rexBone" | "nimbusFeather" | "breezeSilk" | "cocoApple" | "gusFood" | "indyWood" | "pollyFeather" | "blazeCoal" | "magnusIron" | "zedFish" | "tutBone" | "gemmaCrystal" | "rubyGold" | "redbeardGold" | "sallyWood" | "lunaEmerald" | "orionFish" | "rigelMeteor" | "vegaStone" | "grumMithril" | "peakFood" | "auraGem" | "kikiFish" | "zephyrFeather" | "skyeSilk" | "halleyShard" | "novaWood" | "bjornJrCoal" | "pippaFish" | "celesteShard" | "tomCrystal" | "flintIron" | "ivyBone";
+export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold", "marloFish", "kitFeather", "bjornCoal", "yukiCrystal", "solCopper", "dotIron", "fenSilk", "pipFood", "ignisIron", "galenBone", "coralShell", "tessFish", "lumiCoal", "vitraRock", "roccoRock", "jadeGold", "orenWood", "rexBone", "nimbusFeather", "breezeSilk", "cocoApple", "gusFood", "indyWood", "pollyFeather", "blazeCoal", "magnusIron", "zedFish", "tutBone", "gemmaCrystal", "rubyGold", "redbeardGold", "sallyWood", "lunaEmerald", "orionFish", "rigelMeteor", "vegaStone", "grumMithril", "peakFood", "auraGem", "kikiFish", "zephyrFeather", "skyeSilk", "halleyShard", "novaWood", "bjornJrCoal", "pippaFish", "celesteShard", "tomCrystal", "flintIron", "ivyBone"];
 export type IslandQuestId = SideQuestId;
 
 export interface GameProgressSnapshot {
@@ -170,6 +170,22 @@ const sideQuests: Record<SideQuestId, QuestState> = {
   sallyWood: { given: false, completed: false },
   lunaEmerald: { given: false, completed: false },
   orionFish: { given: false, completed: false },
+  rigelMeteor: { given: false, completed: false },
+  vegaStone: { given: false, completed: false },
+  grumMithril: { given: false, completed: false },
+  peakFood: { given: false, completed: false },
+  auraGem: { given: false, completed: false },
+  kikiFish: { given: false, completed: false },
+  zephyrFeather: { given: false, completed: false },
+  skyeSilk: { given: false, completed: false },
+  halleyShard: { given: false, completed: false },
+  novaWood: { given: false, completed: false },
+  bjornJrCoal: { given: false, completed: false },
+  pippaFish: { given: false, completed: false },
+  celesteShard: { given: false, completed: false },
+  tomCrystal: { given: false, completed: false },
+  flintIron: { given: false, completed: false },
+  ivyBone: { given: false, completed: false },
 };
 
 export function getElderQuest(): QuestState {
