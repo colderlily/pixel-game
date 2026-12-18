@@ -117,7 +117,11 @@ export function isOpenGround(tileX: number, tileY: number, exclusions: TileRect[
   return !exclusions.some((r) => tileX >= r.x && tileX < r.x + r.width && tileY >= r.y && tileY < r.y + r.height);
 }
 
-/** Moves a spot saved on map version 3 (before the world grew) to where it is now. */
-export function fromMapVersion3(x: number, y: number) {
-  return { x: x + SX, y: y + SY };
+/** How far a spot saved on an older map has to move to be in the same place now (or undefined: too old). */
+export function oldMapShift(version: number | undefined): { x: number; y: number } | undefined {
+  // Version 3: before the world grew. Version 4: before the Starfall Isles were added up north (the world was 40 rows shorter at the top).
+  if (version === 3) return { x: SX, y: SY };
+  if (version === 4) return { x: 0, y: SY - 40 };
+  if (version === D.MAP_VERSION) return { x: 0, y: 0 };
+  return undefined;
 }

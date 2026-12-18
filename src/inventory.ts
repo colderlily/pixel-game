@@ -29,6 +29,13 @@ export const INVENTORY_ITEMS = [
   { id: "speedPotion", label: "Speed Potion" },
   { id: "strengthPotion", label: "Strength Potion" },
   { id: "goldenApple", label: "Golden Apple" },
+  // Materials from the Starfall Isles up north
+  { id: "mithril", label: "Mithril" },
+  { id: "meteorite", label: "Meteorite" },
+  { id: "iceGem", label: "Ice Gem" },
+  { id: "starShard", label: "Star Shard" },
+  // The rarest ore of all: any boulder might have one (more often up north)
+  { id: "diamond", label: "Diamond" },
 ] as const;
 
 /** Things you can drink or eat for a boost, and their quick keys. */
@@ -43,7 +50,7 @@ export const POTIONS: Partial<Record<InventoryItemId, { key: string; code: strin
 export const BAR_ITEM_COUNT = 15;
 
 /** Materials you collect for quests and selling. */
-export const MATERIALS = new Set<InventoryItemId>(["coal", "copper", "iron", "crystal", "apple", "feather", "shell", "bone", "silk"]);
+export const MATERIALS = new Set<InventoryItemId>(["coal", "copper", "iron", "crystal", "apple", "feather", "shell", "bone", "silk", "mithril", "meteorite", "iceGem", "starShard", "diamond"]);
 
 /** Treasure from mining: shown on the item bar with how many you have (dim and empty at 0). */
 export const TREASURE = new Set<InventoryItemId>(["gold", "foolsGold", "emerald"]);
@@ -94,6 +101,11 @@ export function readInventory(value: unknown): Inventory {
     speedPotion: 0,
     strengthPotion: 0,
     goldenApple: 0,
+    mithril: 0,
+    meteorite: 0,
+    iceGem: 0,
+    starShard: 0,
+    diamond: 0,
   };
   if (typeof value !== "object" || value === null) return inventory;
 

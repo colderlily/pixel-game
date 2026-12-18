@@ -10,7 +10,7 @@
  * slides everything over by WORLD_SHIFT, so there's sea on every side (and room out west).
  * Design spots can go negative (the far west islands) as far as -WORLD_SHIFT.
  */
-export const WORLD_SHIFT = { x: 440, y: 40 };
+export const WORLD_SHIFT = { x: 440, y: 420 };
 export const WORLD_COLS = 840 + WORLD_SHIFT.x + 40;
 export const WORLD_ROWS = 530 + WORLD_SHIFT.y + 40;
 const SX = WORLD_SHIFT.x;
@@ -20,7 +20,7 @@ const cell = (x: number, y: number) => (y + SY) * WORLD_COLS + (x + SX);
 /** Player positions in save files are still stored in the old 16px units. */
 export const SAVE_SCALE = 16;
 /** Bumped when the map moves things around, so old saves can be moved too. */
-export const MAP_VERSION = 4;
+export const MAP_VERSION = 5;
 
 /**
  * Greenmeadow's contents were designed on a map that started at 0,0. This is
@@ -55,7 +55,7 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training" | "whale" | "frost" | "sunstone" | "marsh" | "dragon" | "reef" | "lantern" | "pebble" | "starter" | "rainbow"
   // The far, far, FAR away islands out west
-  | "sunset" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon";
+  | "sunset" | "starfall" | "meteor" | "mithril" | "aurora" | "skyreach" | "comet" | "glacier" | "starpeak" | "frostfire" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon";
 
 export interface Island {
   id: IslandId;
@@ -95,6 +95,16 @@ const BASE_ISLANDS: Island[] = [
   // The newest island, east of Lantern Isle (already where it belongs: it isn't moved or grown).
   { id: "rainbow", name: "Rainbow Isle", x: 785, y: 310, radiusX: 42, radiusY: 32, power: 2 },
   // Sunset Isle: the Sunset Isles' village island, east of Crystal Isle. Already in place.
+  // The Starfall Isles: way up north, above the Meadowlands (already in place). Starfall Village is in the middle.
+  { id: "starfall", name: "Starfall Isle", x: 250, y: -100, radiusX: 56, radiusY: 40, power: 3 },
+  { id: "meteor", name: "Meteor Crater", x: 60, y: -90, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "mithril", name: "Mithril Peaks", x: 440, y: -90, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "aurora", name: "Aurora Glade", x: 60, y: -210, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "skyreach", name: "Skyreach", x: 250, y: -210, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "comet", name: "Comet Cove", x: 440, y: -210, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "glacier", name: "Glacier Gate", x: 60, y: -330, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "starpeak", name: "Star Peak", x: 250, y: -330, radiusX: 46, radiusY: 34, power: 2 },
+  { id: "frostfire", name: "Frostfire Isle", x: 440, y: -330, radiusX: 46, radiusY: 34, power: 2 },
   { id: "sunset", name: "Sunset Isle", x: -32, y: 300, radiusX: 54, radiusY: 44, power: 3 },
   // The far, far, FAR away islands: way out west of Greenmeadow (warp there!). Already in place.
   { id: "cloud", name: "Cloud Peak", x: -300, y: 60, radiusX: 44, radiusY: 33, power: 2 },
@@ -131,7 +141,9 @@ const FAR_IDS = new Set<string>(["frost", "whale", "sunstone", "marsh", "reef", 
 /** The islands that get two extra houses with folk in front: the far islands and Rainbow Isle. */
 /** The far, far, FAR away islands out west. */
 export const WEST_IDS = ["cloud", "candy", "jungle", "volcano", "desert", "crystal", "pirate", "moon"] as const;
-const HOUSE_IDS: string[] = [...FAR_IDS, "rainbow", ...WEST_IDS];
+/** The Starfall Isles up north (not counting Starfall Isle, which has a whole village). */
+export const NORTH_IDS = ["meteor", "mithril", "aurora", "skyreach", "comet", "glacier", "starpeak", "frostfire"] as const;
+const HOUSE_IDS: string[] = [...FAR_IDS, "rainbow", ...WEST_IDS, ...NORTH_IDS];
 
 /** Moves something written at a far island's old spot along with its island. */
 function farMoved<T extends { x: number; y: number }>(thing: T): T {
@@ -245,6 +257,25 @@ function farBridges(): TileRect[] {
   across("desert", "crystal");
   across("pirate", "moon");
   across("crystal", "sunset");
+  // The Starfall Isles: a grid of bridges, and one long bridge north from North Light up to Starfall Village
+  across("meteor", "starfall");
+  across("starfall", "mithril");
+  across("aurora", "skyreach");
+  across("skyreach", "comet");
+  down("aurora", "meteor");
+  down("skyreach", "starfall");
+  down("comet", "mithril");
+  down("glacier", "aurora");
+  down("starpeak", "skyreach");
+  down("frostfire", "comet");
+  across("glacier", "starpeak");
+  across("starpeak", "frostfire");
+  {
+    const sf = isle("starfall");
+    const ln = isle("lighthouseNorth");
+    const top = Math.round(sf.y + sf.radiusY - 5);
+    out.push({ x: Math.round(ln.x) - 1, y: top, width: 3, height: Math.round(ln.y - ln.radiusY + 5) - top });
+  }
   // Starter Isle
   const pebble = isle("pebble");
   // Straight across from Starter Isle's east shore onto Pebble Cove
@@ -405,6 +436,24 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   { id: "dragonvillage-10", x: 670, y: 460, variant: "wood" },
   { id: "dragonvillage-11", x: 682, y: 460, variant: "red" },
   { id: "dragonvillage-12", x: 602, y: 436, variant: "stone" },
+  // The other Starfall Isles (already in place)
+  { id: "meteor-home", x: 55, y: -100, variant: "stone" },
+  { id: "mithril-home", x: 435, y: -100, variant: "stone" },
+  { id: "aurora-home", x: 55, y: -220, variant: "wood" },
+  { id: "skyreach-home", x: 245, y: -220, variant: "red" },
+  { id: "comet-home", x: 435, y: -220, variant: "wood" },
+  { id: "glacier-home", x: 55, y: -340, variant: "stone" },
+  { id: "starpeak-home", x: 245, y: -340, variant: "red" },
+  { id: "frostfire-home", x: 435, y: -340, variant: "stone" },
+  // Starfall Village on Starfall Isle (already in place); the Star Forge is a walk-in shop
+  { id: "starfall-1", x: 218, y: -123, variant: "wood" },
+  { id: "starfall-2", x: 232, y: -123, variant: "red" },
+  { id: "star-forge", x: 258, y: -123, variant: "shop" },
+  { id: "starfall-4", x: 272, y: -123, variant: "wood" },
+  { id: "starfall-5", x: 218, y: -93, variant: "red" },
+  { id: "starfall-6", x: 232, y: -93, variant: "wood" },
+  { id: "starfall-7", x: 258, y: -93, variant: "red" },
+  { id: "starfall-8", x: 272, y: -93, variant: "stone" },
   // Sunset Village on Sunset Isle (already in place)
   { id: "sunset-1", x: -64, y: 277, variant: "wood" },
   { id: "sunset-2", x: -50, y: 277, variant: "red" },
@@ -519,6 +568,11 @@ export const STARTER_PATHS: TileRect[] = [
   { x: 296, y: 409, width: 70, height: 3 }, // south street
   { x: 329, y: 368, width: 3, height: 52 }, // main street, north to south through the square
   { x: 323, y: 386, width: 15, height: 15 }, // the village square
+  // Starfall Village (on Starfall Isle), laid out like the Starter Village
+  { x: 216, y: -116, width: 70, height: 3 },
+  { x: 216, y: -86, width: 70, height: 3 },
+  { x: 249, y: -127, width: 3, height: 52 },
+  { x: 243, y: -109, width: 15, height: 15 },
   // Dragon Village (on Dragon's Rest): a street in front of each row of houses
   { x: 618, y: 399, width: 75, height: 3 },
   { x: 626, y: 467, width: 67, height: 3 },
@@ -715,6 +769,16 @@ export const DUNGEONS = ([
   { id: "sand-tomb", name: "SAND TOMB", x: -289, y: 297, level: 3 },
   { id: "pirate-cave", name: "PIRATE CAVE", x: -307, y: 425, level: 2 },
   { id: "moon-crypt", name: "MOON CRYPT", x: -150, y: 404, level: 4 },
+  // The Starfall Isles up north: one on every island
+  { id: "star-vault", name: "STAR VAULT", x: 290, y: -106, level: 3 },
+  { id: "meteor-pit", name: "METEOR PIT", x: 71, y: -93, level: 3 },
+  { id: "mithril-mine", name: "MITHRIL MINE", x: 440, y: -106, level: 3 },
+  { id: "aurora-cave", name: "AURORA CAVE", x: 81, y: -211, level: 3 },
+  { id: "sky-tower", name: "SKY TOWER", x: 247, y: -200, level: 4 },
+  { id: "comet-cavern", name: "COMET CAVERN", x: 441, y: -200, level: 4 },
+  { id: "frozen-tomb", name: "FROZEN TOMB", x: 57, y: -320, level: 4 },
+  { id: "starlight-crypt", name: "STARLIGHT CRYPT", x: 254, y: -320, level: 4 },
+  { id: "frostfire-forge", name: "FROSTFIRE FORGE", x: 451, y: -333, level: 4 },
 ]);
 
 /** Warp stones: one on every island. Touch one to warp to any other island. */
@@ -739,6 +803,15 @@ export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y:
   { island: "pebble", emoji: "🪨", x: 470.5, y: 291.5 },
   { island: "rainbow", emoji: "🌈", x: 787.5, y: 310.5 },
   { island: "sunset", emoji: "🌅", x: -31.5, y: 299.5 },
+  { island: "starfall", emoji: "⭐", x: 250.5, y: -100.5 },
+  { island: "meteor", emoji: "☄️", x: 62.5, y: -89.5 },
+  { island: "mithril", emoji: "🔷", x: 442.5, y: -89.5 },
+  { island: "aurora", emoji: "🌌", x: 62.5, y: -209.5 },
+  { island: "skyreach", emoji: "🪽", x: 252.5, y: -209.5 },
+  { island: "comet", emoji: "💫", x: 442.5, y: -209.5 },
+  { island: "glacier", emoji: "🧊", x: 62.5, y: -329.5 },
+  { island: "starpeak", emoji: "🌟", x: 252.5, y: -329.5 },
+  { island: "frostfire", emoji: "🔥", x: 442.5, y: -329.5 },
   { island: "cloud", emoji: "☁️", x: -297.5, y: 60.5 },
   { island: "candy", emoji: "🍭", x: -147.5, y: 60.5 },
   { island: "jungle", emoji: "🌴", x: -297.5, y: 180.5 },
@@ -876,6 +949,11 @@ export const NPCS: NpcDef[] = ([
   { x: 690, y: 405, look: "girl", name: "Dragon Rider Kai", activity: "idle", lines: ["One day I'll ride a real dragon.", "Welcome to Dragon Village, the biggest village in Dragonvale!"] },
   { x: 640, y: 472, look: "girl", name: "Tiny Tilda", lines: ["I found a dragon scale once! Or maybe a rock.", "Race you around the village!"] },
   { x: 675, y: 472, look: "elder", name: "Grandma Rosa", lines: ["I've lived in Dragon Village my whole life.", "Stay away from the Dragon's Lair, dear. Or bring lots of potions."] },
+  // Starfall Village (already in place)
+  { x: 246, y: -104, look: "elder", name: "Mayor Polaris", activity: "idle", lines: ["Welcome to Starfall Village, the top of the world!", "Stars fall on these islands. Their shards are very rare."] },
+  { x: 238, y: -110, look: "villagerA", name: "Watcher Orion", activity: "idle", lines: ["The long bridge south takes you to North Light and the Meadowlands.", "Nova at the Star Forge makes the best armor in the world."] },
+  { x: 265, y: -109, look: "girl", name: "Little Luna", activity: "idle", lines: ["I make wishes on every falling star!", "Mithril Peaks is east, Meteor Crater is west."] },
+  { x: 270, y: -98, look: "villagerB", name: "Snowball Sam", lines: ["Brrr! It's chilly up north.", "Want to build a snow fort?"] },
   // Sunset Village (already in place)
   { x: -36, y: 296, look: "elder", name: "Mayor Dusk", activity: "idle", lines: ["Welcome to Sunset Village, the heart of the Sunset Isles!", "Every evening the whole sky turns orange and pink."] },
   { x: -26, y: 303, look: "girl", name: "Shell Seller Shelly", activity: "shopkeeper" },
@@ -903,6 +981,14 @@ function farFolk(): NpcDef[] {
     lantern: [["elder", "Lamp Maker Ada", ["I made every lamp on this island.", "At night the whole island glows."]], ["villagerB", "Night Owl Ned", ["I stay up all night watching the lanterns.", "Shh, I'm sleepy in the daytime."]]],
     pebble: [["villagerA", "Rock Stacker Rudy", ["My tallest rock tower had nine stones!", "Balance is everything."]], ["girl", "Pebble Pia", ["I collect the smoothest pebbles.", "This one looks like a heart!"]]],
     rainbow: [["girl", "Painter Iris", ["I paint with every color of the rainbow.", "Red, orange, yellow, green, blue, purple!"]], ["villagerA", "Kite Flyer Kip", ["The wind here is perfect for kites.", "Mine got stuck in a tree once. Twice, actually."]]],
+    meteor: [["villagerB", "Stargazer Rigel", ["A falling star made this crater!", "Break the boulders here: some have Star Shards inside."]], ["girl", "Crater Kid Vega", ["I found a glowing rock once. Mom says it's a Star Shard!", "Star Shards sparkle in the dark."]]],
+    mithril: [["elder", "Old Miner Grum", ["Mithril is lighter than a feather and stronger than iron.", "Mine the boulders on these peaks to find it."]], ["villagerA", "Climber Peak", ["I've climbed every peak up here. Twice!", "The view from the top is amazing."]]],
+    aurora: [["wizard", "Light Weaver Aura", ["At night the sky glows green and purple here.", "That's the aurora. Isn't it beautiful?"]], ["girl", "Snow Fox Kiki", ["I have a pet snow fox. He's shy.", "Shh, he's hiding behind that tree."]]],
+    skyreach: [["villagerB", "Cloud Keeper Zephyr", ["Skyreach is the highest island in the world.", "On a clear day you can see Greenmeadow way down south."]], ["girl", "Wing Rider Skye", ["I want to fly like the birds up here.", "Have you seen the hawks? They're huge!"]]],
+    glacier: [["villagerB", "Ice Guard Bjorn Jr.", ["Glacier Gate is the coldest place in the world.", "Wear something warm, or at least a hat!"]], ["girl", "Penguin Pal Pippa", ["The penguins here love fish.", "Waddle waddle!"]]],
+    starpeak: [["wizard", "Star Sage Celeste", ["Star Peak is closer to the stars than anywhere.", "Every dungeon up north guards Star Shards."]], ["villagerA", "Telescope Tom", ["With my telescope I can see the moon's craters!", "Want a look? Oops, it's daytime."]]],
+    frostfire: [["villagerB", "Fire Dancer Flint", ["Ice AND fire on one island. Weird, right?", "The hot springs keep us warm."]], ["girl", "Ember Ivy", ["I toast marshmallows on the frostfire vents.", "Careful, they're hot!"]]],
+    comet: [["villagerA", "Comet Chaser Halley", ["A comet zooms past here every hundred years.", "I'm waiting for the next one. Only 97 years to go!"]], ["elder", "Star Sailor Nova Sr.", ["My grandchild runs the Star Forge in Starfall Village.", "Tell Nova I said hi!"]]],
     cloud: [["villagerA", "Sky Captain Nimbus", ["Up here, you can touch the clouds!", "My airship needs feathers for its sails."], "nimbusFeather"], ["girl", "Kite Maker Breeze", ["The wind never stops on Cloud Peak.", "Silk makes the strongest kite strings."], "breezeSilk"]],
     candy: [["girl", "Candy Maker Coco", ["Everything here smells like sugar!", "Candy apples are my favorite thing to make."], "cocoApple"], ["villagerB", "Gumdrop Gus", ["I ate a gumdrop as big as my head once.", "I get SO hungry making candy all day."], "gusFood"]],
     jungle: [["villagerB", "Explorer Indy", ["I've explored every jungle in the world. Well, two.", "The Snake Temple is full of traps!"], "indyWood"], ["girl", "Parrot Keeper Polly", ["Polly want a cracker? That's my parrot's name too.", "My parrots love colorful feathers."], "pollyFeather"]],
@@ -939,6 +1025,7 @@ export function defaultNpcLines(look: Look): string[] {
 export const SHOP_BUILDINGS: Record<string, { sign: string; keeper: string; look: Look }> = {
   "grand-bazaar": { sign: "GRAND BAZAAR", keeper: "Trader Tobias", look: "villagerB" },
   "set-bazaar": { sign: "SET BAZAAR", keeper: "Outfitter Olivia", look: "girl" },
+  "star-forge": { sign: "STAR FORGE", keeper: "Star Smith Nova", look: "wizard" },
 };
 
 /** The Set Bazaar's door (Sunset Village), for the map. */
@@ -1000,6 +1087,15 @@ const PROP_PLAN: Record<string, Array<[PropKind, number]>> = {
   pirate: [["whaleBones", 1], ["anchor", 4], ["palm", 8], ["umbrella", 3]],
   moon: [["lampPost", 8], ["paperLantern", 8], ["iceCrystal", 6]],
   rainbow: [["flowerBed", 14], ["paperLantern", 8], ["bench", 4], ["sunflower", 8]],
+  starfall: [["well", 1], ["iceCrystal", 8], ["lampPost", 6], ["bench", 4]],
+  meteor: [["rockPile", 10], ["lavaRock", 8], ["cairn", 4]],
+  mithril: [["iceCrystal", 10], ["rockPile", 10], ["cairn", 4]],
+  aurora: [["iceCrystal", 12], ["paperLantern", 6], ["flowerBed", 4]],
+  skyreach: [["cairn", 8], ["bench", 3], ["iceCrystal", 6]],
+  comet: [["anchor", 3], ["iceCrystal", 8], ["lampPost", 6]],
+  glacier: [["iceCrystal", 16], ["rockPile", 4]],
+  starpeak: [["cairn", 6], ["lampPost", 6], ["iceCrystal", 6]],
+  frostfire: [["lavaRock", 10], ["iceCrystal", 10]],
   sunset: [["well", 1], ["flowerBed", 10], ["bench", 6], ["palm", 8]],
   starter: [["well", 1], ["flowerBed", 10], ["bench", 6], ["haystack", 6]],
 };

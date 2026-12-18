@@ -312,6 +312,25 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       add(0.04, 0.1, 0.04, 0x5a3a20, 0, 0.18, 0);
       add(0.12, 0.04, 0.07, 0x4caf50, 0.07, 0.2, 0);
       break;
+    case "mithril":
+      add(0.34, 0.24, 0.28, mat(0xb8d4f0, { metalness: 0.8, roughness: 0.25, emissive: 0x203850 }), 0, 0, 0);
+      add(0.12, 0.12, 0.12, mat(0xe8f4ff, { metalness: 0.9, roughness: 0.1 }), 0.1, 0.14, 0.05);
+      break;
+    case "meteorite":
+      add(0.32, 0.28, 0.3, 0x3a3030, 0, 0, 0);
+      add(0.1, 0.1, 0.1, mat(0xff7a2a, { emissive: 0xff5a10, emissiveIntensity: 0.8 }), 0.1, 0.1, 0.13);
+      add(0.08, 0.08, 0.08, mat(0xff7a2a, { emissive: 0xff5a10, emissiveIntensity: 0.8 }), -0.1, -0.04, 0.14);
+      break;
+    case "iceGem":
+      add(0.22, 0.34, 0.22, mat(0xbfefff, { emissive: 0x4ab8e0, emissiveIntensity: 0.5, roughness: 0.05 }), 0, 0, 0).rotation.y = 0.8;
+      break;
+    case "diamond":
+      add(0.26, 0.26, 0.26, mat(0xeefcff, { emissive: 0x9fe8ff, emissiveIntensity: 0.7, roughness: 0.02, metalness: 0.2 }), 0, 0, 0).rotation.set(0.6, 0.785, 0);
+      break;
+    case "starShard":
+      for (const [w, h] of [[0.36, 0.12], [0.12, 0.36]] as const) add(w, h, 0.1, mat(0xffe84a, { emissive: 0xffc020, emissiveIntensity: 0.9 }), 0, 0, 0);
+      add(0.2, 0.2, 0.11, mat(0xfff6b0, { emissive: 0xffe060, emissiveIntensity: 1 }), 0, 0, 0).rotation.z = 0.785;
+      break;
     case "silk":
       add(0.3, 0.3, 0.3, 0xf2f2f8, 0, 0, 0);
       add(0.34, 0.05, 0.34, 0xd8d8e8, 0, 0.06, 0);
@@ -658,6 +677,24 @@ export function buildHat(id: string): THREE.Group {
         add(0.07, 0.14, 0.07, 0xd9342b, s * 0.3, 0.42, -0.14);
       }
       add(0.12, 0.12, 0.04, 0xffd84a, 0, 0.06, 0.29);
+      break;
+    case "mithrilHelm":
+      // A shiny pale-blue helmet with a crest on top.
+      add(0.62, 0.26, 0.58, 0xb8d4f0, 0, 0.1, 0);
+      add(0.64, 0.06, 0.6, 0x8ab0d8, 0, -0.02, 0);
+      add(0.08, 0.16, 0.44, 0xe8f4ff, 0, 0.3, 0);
+      break;
+    case "starCrown":
+      // A dark-blue band with golden star points.
+      add(0.6, 0.12, 0.56, 0x1a1a4a, 0, 0.02, 0);
+      for (const [x, z] of [[0, 0.25], [0.24, 0], [-0.24, 0], [0, -0.25], [0.17, 0.17], [-0.17, 0.17]]) add(0.09, 0.2, 0.09, 0xffe84a, x, 0.16, z);
+      add(0.14, 0.14, 0.04, 0xffffff, 0, 0.04, 0.29);
+      break;
+    case "auroraHood":
+      // A soft hood in northern-lights green and purple.
+      add(0.66, 0.3, 0.62, 0x4ad9a0, 0, 0.08, -0.02);
+      add(0.5, 0.12, 0.5, 0xa07aff, 0, 0.28, -0.04);
+      add(0.2, 0.12, 0.2, 0xbfefff, 0, 0.38, -0.08);
       break;
     default:
       break;

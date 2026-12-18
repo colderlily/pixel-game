@@ -1,3 +1,4 @@
+import type { InventoryItemId } from "./inventory";
 // Things you can buy at the market that aren't items in your bag:
 // upgrades that change how you play, and hats to wear.
 
@@ -26,7 +27,12 @@ export type UpgradeId =
   | "vampireFang"
   | "potionBelt"
   | "appleBasket"
-  | "fishNet";
+  | "fishNet"
+  // Sold only at the Star Forge in Starfall Village (they cost materials too)
+  | "mithrilPick"
+  | "starPurse"
+  | "cometCharm"
+  | "frostWard";
 
 export interface UpgradeInfo {
   id: UpgradeId;
@@ -40,6 +46,10 @@ export interface UpgradeInfo {
   bazaar?: boolean;
   /** Only sold at the Dragon Village shop on Dragon's Rest. */
   dragon?: boolean;
+  /** Only sold at the Star Forge in Starfall Village. */
+  star?: boolean;
+  /** Materials it costs as well as coins. */
+  mats?: Partial<Record<InventoryItemId, number>>;
 }
 
 export const UPGRADES: UpgradeInfo[] = [
@@ -68,13 +78,19 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "vampireFang", label: "Vampire Fang", emoji: "🦷", price: 160, max: 1, what: "Defeating a monster sometimes heals 1 heart", dragon: true },
   { id: "potionBelt", label: "Potion Belt", emoji: "🧪", price: 90, max: 1, what: "Potions last twice as long", dragon: true },
   { id: "appleBasket", label: "Apple Basket", emoji: "🧺", price: 60, max: 1, what: "Every tree you chop drops 1-2 apples", dragon: true },
+  // New at the Star Forge (coins AND materials from the Starfall Isles)
+  { id: "mithrilPick", label: "Mithril Pickaxe Tip", emoji: "🔷", price: 300, max: 1, what: "Break boulders in 1 hit", star: true, mats: { mithril: 8 } },
+  { id: "starPurse", label: "Star Purse", emoji: "🌟", price: 350, max: 1, what: "Monsters drop 3 times the coins", star: true, mats: { starShard: 3 } },
+  { id: "cometCharm", label: "Comet Charm", emoji: "☄️", price: 250, max: 1, what: "Run 20% faster", star: true, mats: { meteorite: 5 } },
+  { id: "frostWard", label: "Frost Ward", emoji: "❄️", price: 280, max: 1, what: "Monster hits hurt 10% less", star: true, mats: { iceGem: 6 } },
   { id: "fishNet", label: "Fishing Net", emoji: "🥅", price: 80, max: 1, what: "Catch 1 extra fish every time", dragon: true },
 ];
 
 export type HatId =
   | "straw" | "party" | "flower" | "cowboy" | "wizard" | "pirate" | "top" | "crown"
   | "viking" | "chef" | "bunny" | "beanie" | "knight" | "dragonHorns"
-  | "frostCrown" | "lavaHelm" | "captainHat" | "shadowHood" | "rainbowHalo";
+  | "frostCrown" | "lavaHelm" | "captainHat" | "shadowHood" | "rainbowHalo"
+  | "mithrilHelm" | "starCrown" | "auroraHood";
 
 export interface HatInfo {
   id: HatId;
@@ -85,6 +101,10 @@ export interface HatInfo {
   bazaar?: boolean;
   /** Only sold at the Dragon Village shop. */
   dragon?: boolean;
+  /** Only sold at the Star Forge. */
+  star?: boolean;
+  /** Materials it costs as well as coins. */
+  mats?: Partial<Record<InventoryItemId, number>>;
 }
 
 export const HATS: HatInfo[] = [
@@ -108,12 +128,17 @@ export const HATS: HatInfo[] = [
   { id: "captainHat", label: "Captain's Hat", emoji: "⚓", price: 70, dragon: true },
   { id: "shadowHood", label: "Shadow Hood", emoji: "🌑", price: 120, dragon: true },
   { id: "rainbowHalo", label: "Rainbow Halo", emoji: "🌈", price: 200, dragon: true },
+  // New at the Star Forge
+  { id: "mithrilHelm", label: "Mithril Helmet", emoji: "🔷", price: 150, star: true, mats: { mithril: 5 } },
+  { id: "starCrown", label: "Star Crown", emoji: "🌟", price: 250, star: true, mats: { starShard: 3 } },
+  { id: "auroraHood", label: "Aurora Hood", emoji: "🌌", price: 180, star: true, mats: { iceGem: 4 } },
 ];
 
 // --- Armor sets (sold at the Grand Bazaar; wear one at a time) ------------------
 
 export type SuitId = "leather" | "featherSuit" | "chainmail" | "goldSuit" | "crystalSuit" | "dragonSuit"
-  | "pirateSuit" | "frostSuit" | "lavaSuit" | "shadowSuit" | "rainbowSuit";
+  | "pirateSuit" | "frostSuit" | "lavaSuit" | "shadowSuit" | "rainbowSuit"
+  | "mithrilSuit" | "auroraSuit" | "starSuit";
 
 export interface SuitInfo {
   id: SuitId;
@@ -126,6 +151,10 @@ export interface SuitInfo {
   what?: string;
   /** Only sold at the Dragon Village shop. */
   dragon?: boolean;
+  /** Only sold at the Star Forge. */
+  star?: boolean;
+  /** Materials it costs as well as coins. */
+  mats?: Partial<Record<InventoryItemId, number>>;
   colors: { body: number; shoulder: number; trim: number };
 }
 
@@ -144,6 +173,10 @@ export const SUITS: SuitInfo[] = [
   { id: "frostSuit", label: "Frost Armor", emoji: "❄️", price: 260, block: 0.5, dragon: true, colors: { body: 0xd8f0ff, shoulder: 0x9fd0f0, trim: 0x4a8ad9 } },
   { id: "lavaSuit", label: "Lava Armor", emoji: "🌋", price: 340, block: 0.6, dragon: true, colors: { body: 0x3a2a26, shoulder: 0x241a18, trim: 0xff6a1a } },
   { id: "shadowSuit", label: "Shadow Armor", emoji: "🌑", price: 420, block: 0.65, dragon: true, colors: { body: 0x2a2440, shoulder: 0x16122a, trim: 0xa07aff } },
+  // New at the Star Forge (coins AND materials)
+  { id: "mithrilSuit", label: "Mithril Armor", emoji: "🔷", price: 550, block: 0.7, star: true, mats: { mithril: 12 }, colors: { body: 0xb8d4f0, shoulder: 0x8ab0d8, trim: 0xe8f4ff } },
+  { id: "auroraSuit", label: "Aurora Armor", emoji: "🌌", price: 650, block: 0.72, star: true, mats: { iceGem: 8, mithril: 4 }, what: "Glows like the northern lights", colors: { body: 0x4ad9a0, shoulder: 0xa07aff, trim: 0xbfefff } },
+  { id: "starSuit", label: "Starlight Armor", emoji: "🌟", price: 900, block: 0.8, star: true, mats: { starShard: 6, meteorite: 4 }, colors: { body: 0x1a1a4a, shoulder: 0x2a2a6a, trim: 0xffe84a } },
   { id: "rainbowSuit", label: "Rainbow Armor", emoji: "🌈", price: 600, block: 0.75, dragon: true, colors: { body: 0xff6ab0, shoulder: 0x6ad0ff, trim: 0xffe04a } },
 ];
 
@@ -170,6 +203,9 @@ export const ARMOR_SETS: ArmorSet[] = [
   { name: "Lava Set", suit: "lavaSuit", hat: "lavaHelm" },
   { name: "Shadow Set", suit: "shadowSuit", hat: "shadowHood" },
   { name: "Rainbow Set", suit: "rainbowSuit", hat: "rainbowHalo" },
+  { name: "Mithril Set", suit: "mithrilSuit", hat: "mithrilHelm" },
+  { name: "Aurora Set", suit: "auroraSuit", hat: "auroraHood" },
+  { name: "Starlight Set", suit: "starSuit", hat: "starCrown" },
 ];
 
 /** The armor set you're wearing all of, if any. */

@@ -15,6 +15,7 @@ import {
   isOverWaterBridge,
   isPondWater,
   ISLANDS,
+  BRIDGES,
   LIGHTHOUSES,
   MARKET,
   MINES,
@@ -26,6 +27,7 @@ import {
   WORLD_COLS,
   WORLD_ROWS,
   WEST_IDS,
+  NORTH_IDS,
 } from "../world/layout";
 
 /** Everyone who runs a shop (the Market Keeper's stall is drawn on its own). */
@@ -38,7 +40,7 @@ const SHOPKEEPERS: Array<{ x: number; y: number; name?: string }> = [
 
 
 /** Pixels per tile; the canvas is scaled down on screen. */
-const SCALE = 3;
+const SCALE = 2;
 
 /**
  * A picture of the whole world: sea, the seven islands, bridges, paths,
@@ -54,20 +56,38 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
   // Sea, shallower near the shore
   ctx.fillStyle = "#2a7fa3";
   ctx.fillRect(0, 0, WORLD_COLS, WORLD_ROWS);
-  for (let y = 0; y < WORLD_ROWS; y++) {
-    for (let x = 0; x < WORLD_COLS; x++) {
-      if (isIslandTile(x, y)) {
+  // Work out which tiles are land once (the world is big!), then only look near land.
+  const land = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+  for (const island of ISLANDS) {
+    for (let y = Math.max(0, Math.floor(island.y - island.radiusY - 2)); y <= Math.min(WORLD_ROWS - 1, island.y + island.radiusY + 2); y++)
+      for (let x = Math.max(0, Math.floor(island.x - island.radiusX - 2)); x <= Math.min(WORLD_COLS - 1, island.x + island.radiusX + 2); x++)
+        if (!land[y * WORLD_COLS + x] && isIslandTile(x, y)) land[y * WORLD_COLS + x] = 1;
+  }
+  const isLand = (x: number, y: number) => x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS && land[y * WORLD_COLS + x] === 1;
+  for (const b of BRIDGES) for (let y = b.y; y < b.y + b.height; y++) for (let x = b.x; x < b.x + b.width; x++) {
+    if (!isLand(x, y) && isOverWaterBridge(x, y)) {
+      ctx.fillStyle = "#a86f42";
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+  for (const island of ISLANDS) {
+   const y0 = Math.max(0, Math.floor(island.y - island.radiusY - 5)), y1 = Math.min(WORLD_ROWS - 1, island.y + island.radiusY + 5);
+   const x0 = Math.max(0, Math.floor(island.x - island.radiusX - 5)), x1 = Math.min(WORLD_COLS - 1, island.x + island.radiusX + 5);
+   for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (isLand(x, y)) {
         ctx.fillStyle = isPondWater(x, y) ? "#3e91a4" : isCoastTile(x, y) ? "#e0c98a" : (x * 7 + y * 13) % 11 === 0 ? "#6fb44e" : "#78bf56";
       } else if (isOverWaterBridge(x, y)) {
-        ctx.fillStyle = "#a86f42";
+        continue;
       } else {
         let nearLand = false;
-        for (let dy = -3; dy <= 3 && !nearLand; dy++) for (let dx = -3; dx <= 3 && !nearLand; dx++) nearLand = isIslandTile(x + dx, y + dy);
+        for (let dy = -3; dy <= 3 && !nearLand; dy++) for (let dx = -3; dx <= 3 && !nearLand; dx++) nearLand = isLand(x + dx, y + dy);
         if (!nearLand) continue;
         ctx.fillStyle = "#3f9cbc";
       }
       ctx.fillRect(x, y, 1, 1);
     }
+   }
   }
 
   ctx.fillStyle = "#9a6d47";
@@ -160,7 +180,7 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
     }
     // Sunset Isles and Dragonvale's names, big, in the open sea between their islands.
     const EAST = ["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"];
-    const groups: Array<[string, string[], string]> = [["🌅 SUNSET ISLES 🌅", [...WEST_IDS], "#ffd6f0"], ["🐉 DRAGONVALE 🐉", EAST, "#bfe8ff"]];
+    const groups: Array<[string, string[], string]> = [["🌅 SUNSET ISLES 🌅", [...WEST_IDS], "#ffd6f0"], ["🐉 DRAGONVALE 🐉", EAST, "#bfe8ff"], ["⭐ STARFALL ISLES ⭐", [...NORTH_IDS], "#d6e4ff"]];
     for (const [title, ids, color] of groups) {
       const group = ISLANDS.filter((i) => ids.includes(i.id));
       if (!group.length) continue;
