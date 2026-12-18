@@ -5,7 +5,7 @@
 // middle (the original village, farm and mine) and six smaller islands around
 // it, each joined to Greenmeadow by a bridge.
 
-export const WORLD_COLS = 850;
+export const WORLD_COLS = 740;
 export const WORLD_ROWS = 530;
 
 /** Player positions in save files are still stored in the old 16px units. */
@@ -92,15 +92,17 @@ const ISLAND_SHIFT: Record<string, { x: number; y: number }> = {
   fisher: { x: -35, y: 0 },
   lighthouseSouth: { x: -35, y: 0 },
   // The far islands, spread out wide (everything on them moves along with farMoved)
-  frost: { x: 30, y: 10 },
-  whale: { x: 140, y: 10 },
-  sunstone: { x: 30, y: 60 },
-  marsh: { x: 140, y: 60 },
-  reef: { x: 30, y: 110 },
-  lantern: { x: 140, y: 110 },
-  pebble: { x: 30, y: 162 },
-  dragon: { x: 140, y: 162 },
+  frost: { x: 50, y: 20 },
+  whale: { x: 40, y: 20 },
+  sunstone: { x: 50, y: 60 },
+  marsh: { x: 40, y: 60 },
+  reef: { x: 50, y: 100 },
+  lantern: { x: 40, y: 100 },
+  pebble: { x: 50, y: 142 },
+  dragon: { x: 40, y: 142 },
 };
+/** The far islands are grown this much bigger than first written, so the bridges between them are short. */
+const FAR_GROW: Record<string, number> = { frost: 2.3, whale: 2.3, sunstone: 2.3, marsh: 2.3, reef: 2.3, lantern: 2.3, pebble: 2.3, dragon: 1.8 };
 const FAR_IDS = new Set<string>(["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"]);
 
 /** Moves something written at a far island's old spot along with its island. */
@@ -119,7 +121,8 @@ function farMoved<T extends { x: number; y: number }>(thing: T): T {
 
 export const ISLANDS: Island[] = BASE_ISLANDS.map((island) => {
   const d = ISLAND_SHIFT[island.id] ?? { x: 0, y: 0 };
-  return { ...island, x: island.x + d.x, y: island.y + d.y };
+  const grow = FAR_GROW[island.id] ?? 1;
+  return { ...island, x: island.x + d.x, y: island.y + d.y, radiusX: Math.round(island.radiusX * grow), radiusY: Math.round(island.radiusY * grow) };
 });
 
 /** How far a spot laid out on an outer island moves with it (0 on Greenmeadow). */
@@ -201,10 +204,11 @@ function farBridges(): TileRect[] {
   across("sunstone", "marsh");
   across("reef", "lantern");
   across("pebble", "dragon");
-  // Starter Isle: east from its shore, then down onto Pebble Cove
+  // Starter Isle
   const pebble = isle("pebble");
-  out.push({ x: 412, y: 419, width: Math.round(pebble.x) + 2 - 412, height: 3 });
-  out.push({ x: Math.round(pebble.x) - 1, y: 419, width: 3, height: Math.round(pebble.y - pebble.radiusY + 5) - 419 });
+  // Straight across from Starter Isle's east shore onto Pebble Cove
+  const py = Math.round(pebble.y) - 1;
+  out.push({ x: 404, y: py, width: Math.round(pebble.x - pebble.radiusX + 6) - 404, height: 3 });
   return out;
 }
 
@@ -351,7 +355,20 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   { id: "starter-6", x: 312, y: 402, variant: "wood" },
   { id: "starter-7", x: 338, y: 402, variant: "red" },
   { id: "starter-8", x: 352, y: 402, variant: "stone" },
-] as BuildingSpot[]).map(farMoved));
+] as BuildingSpot[]).map(farMoved), farHouses());
+
+/** Two more houses on each far island (they grew big): to the left and right of the middle, a bit south. */
+function farHouses(): BuildingSpot[] {
+  const variants: BuildingVariant[] = ["wood", "red", "stone"];
+  const out: BuildingSpot[] = [];
+  [...FAR_IDS].forEach((id, i) => {
+    const isle = ISLANDS.find((x) => x.id === id)!;
+    const y = Math.round(isle.y + isle.radiusY * 0.18);
+    out.push({ id: `${id}-west`, x: Math.round(isle.x - isle.radiusX * 0.55) - 4, y, variant: variants[i % 3] });
+    out.push({ id: `${id}-east`, x: Math.round(isle.x + isle.radiusX * 0.42) - 4, y, variant: variants[(i + 1) % 3] });
+  });
+  return out;
+}
 
 export const ALL_BUILDINGS = [...VILLAGE_BUILDINGS, ...ISLAND_BUILDINGS];
 
@@ -499,6 +516,11 @@ export const WINDMILL = at(16, 129);
 export const BARN = rect(44, 92, 9, 6);
 export const PEN = rect(44, 102, 14, 10);
 export const MINE = at(40, 140);
+/** Mining caves: the old Greenmeadow mine, and the Pebble Mine on Pebble Cove (its mouth faces south). */
+export const MINES = [
+  { id: "mine", sign: "MINE", name: "old mine", x: MINE.x, y: MINE.y },
+  { id: "pebble-mine", sign: "PEBBLE MINE", name: "Pebble Mine", x: 500, y: 414 },
+];
 
 export const ROCK_SPOTS = ([
   at(7, 58),
@@ -531,6 +553,7 @@ export function getOpenGroundExclusions(): TileRect[] {
     rect(11, 123, 10, 10),
     rect(42, 90, 18, 24),
     rect(26, 126, 27, 20), // the mine hill and its yard
+    ...MINES.slice(1).map((m) => ({ x: m.x - 11, y: m.y - 11, width: 23, height: 20 })), // other mines' hills and yards
     rect(36, 46, 6, 5),
     rect(31, 58, 8, 8), // Birdwatch Balcony
     { x: Math.floor(CRAFTING_TABLE.x) + 1, y: Math.floor(CRAFTING_TABLE.y), width: 8, height: 3 }, // bonfires
@@ -542,6 +565,10 @@ export function getOpenGroundExclusions(): TileRect[] {
     ...DUNGEONS.map((d) => ({ x: d.x - 5, y: d.y - 6, width: 11, height: 10 })),
     ...WARP_STONES.map((w) => ({ x: Math.floor(w.x) - 2, y: Math.floor(w.y) - 2, width: 5, height: 5 })),
     ...SHOP_STALLS.map((st) => ({ x: Math.floor(st.x) - 4, y: Math.floor(st.y) - 3, width: 9, height: 6 })),
+    ...PROPS.map((pr) => {
+      const r = (pr.kind === "whaleBones" ? 4 : pr.kind === "dragonStatue" ? 3 : 2);
+      return { x: Math.floor(pr.x) - r, y: Math.floor(pr.y) - r, width: r * 2 + 1, height: r * 2 + 1 };
+    }),
     { x: 144, y: 19, width: 8, height: 5 }, // the chopping log on Crown Isle
     ...getVillagePaths(),
   ];
@@ -741,7 +768,30 @@ export const NPCS: NpcDef[] = ([
   { x: 345, y: 386, look: "villagerB", name: "Farmer Joe", activity: "idle", lines: ["Starter Isle has the best soil in the sea.", "Huge island, huh? You could walk all day out there."] },
   { x: 310, y: 395, look: "girl", name: "Lily", lines: ["Race you to the warp stone!", "I'm going to be an explorer when I grow up."] },
   { x: 350, y: 397, look: "villagerA", name: "Timmy", lines: ["Have you been to Dragon's Rest? I'm scared of dragons.", "My mom makes the best pies."] },
-] as NpcDef[]).map(farMoved));
+] as NpcDef[]).map(farMoved), farFolk());
+
+/** Someone in front of each new far-island house, with something to say. */
+function farFolk(): NpcDef[] {
+  const folk: Record<string, Array<[Look, string, string[]]>> = {
+    frost: [["villagerB", "Skier Sven", ["I built every snowman on this island!", "Watch out for the slippery ice."]], ["girl", "Snowflake Nora", ["No two snowflakes are the same. I've checked!", "Cocoa tastes best on Frostpeak."]]],
+    whale: [["elder", "Old Sailor Finn", ["That big skeleton? A whale washed up here long ago.", "I've sailed past every island you can see."]], ["villagerA", "Net Mender Bo", ["I fix the fishing nets all day.", "The puffins steal my fish when I'm not looking."]]],
+    sunstone: [["girl", "Sunflower Sunny", ["My sunflowers always turn to face the sun.", "It's always warm on Sunstone Isle."]], ["villagerB", "Palm Climber Raj", ["I can climb a palm tree in ten seconds!", "Coconuts? Not today, sorry."]]],
+    marsh: [["wizard", "Mushroom Sage Moro", ["Never eat a mushroom you don't know.", "The glowing ones light up at night."]], ["girl", "Frog Catcher Lulu", ["I catch frogs and then let them go.", "Ribbit! That's frog for hello."]]],
+    reef: [["villagerA", "Snorkel Sam", ["There are fish of every color down there!", "Coral is alive, so don't step on it."]], ["girl", "Beach Bella", ["My umbrella keeps the sun off.", "Want to build a sandcastle?"]]],
+    lantern: [["elder", "Lamp Maker Ada", ["I made every lamp on this island.", "At night the whole island glows."]], ["villagerB", "Night Owl Ned", ["I stay up all night watching the lanterns.", "Shh, I'm sleepy in the daytime."]]],
+    pebble: [["villagerA", "Rock Stacker Rudy", ["My tallest rock tower had nine stones!", "Balance is everything."]], ["girl", "Pebble Pia", ["I collect the smoothest pebbles.", "This one looks like a heart!"]]],
+    dragon: [["wizard", "Dragon Scholar Wyn", ["The statue shows the dragon that slept here.", "The glowing rocks are still warm from dragon fire."]], ["villagerB", "Brave Knight Tam", ["I'm not scared of dragons. Well, maybe a little.", "The Dragon's Lair is the hardest dungeon of all."]]],
+  };
+  const out: NpcDef[] = [];
+  for (const id of FAR_IDS) {
+    for (const [k, side] of (["west", "east"] as const).entries()) {
+      const house = ISLAND_BUILDINGS.find((b) => b.id === `${id}-${side}`)!;
+      const [look, name, lines] = folk[id][k];
+      out.push({ x: house.x + BUILDING_DOOR_COL + 2.5, y: house.y + BUILDING_DEPTH + 2, look, name, activity: "idle", lines });
+    }
+  }
+  return out;
+}
 
 export function defaultNpcName(look: Look): string {
   return look === "elder" ? "Elder Moss" : look === "wizard" ? "Green Seer" : look === "girl" ? "Mira" : "Rowan";
@@ -774,3 +824,82 @@ export const SHOP_STALLS = NPCS.filter((n) => n.activity === "shopkeeper" && n.n
   x: n.x,
   y: n.y - 1.4,
 }));
+
+// --- Island decorations ----------------------------------------------------------
+// Things that make each island look like itself: snowmen on Frostpeak, mushrooms
+// in the marsh, lamps on Lantern Isle... Placed once, the same every game.
+
+export type PropKind =
+  | "snowman" | "iceCrystal" | "whaleBones" | "anchor" | "sundial" | "sunflower" | "palm"
+  | "bigMushroom" | "toadstool" | "coral" | "umbrella" | "lampPost" | "paperLantern"
+  | "cairn" | "rockPile" | "dragonStatue" | "lavaRock" | "well" | "flowerBed" | "bench" | "haystack";
+
+export interface Prop {
+  kind: PropKind;
+  x: number;
+  y: number;
+}
+
+const PROP_PLAN: Record<string, Array<[PropKind, number]>> = {
+  frost: [["snowman", 6], ["iceCrystal", 10]],
+  whale: [["whaleBones", 1], ["anchor", 3], ["rockPile", 4]],
+  sunstone: [["sundial", 1], ["sunflower", 14], ["palm", 6]],
+  marsh: [["bigMushroom", 7], ["toadstool", 16]],
+  reef: [["coral", 14], ["umbrella", 4]],
+  lantern: [["lampPost", 10], ["paperLantern", 6]],
+  pebble: [["cairn", 8], ["rockPile", 8]],
+  dragon: [["dragonStatue", 1], ["lavaRock", 12], ["rockPile", 4]],
+  starter: [["well", 1], ["flowerBed", 10], ["bench", 6], ["haystack", 6]],
+};
+
+/** How much room each kind needs (tiles from its middle). */
+const PROP_SIZE: Partial<Record<PropKind, number>> = { whaleBones: 4, dragonStatue: 3, sundial: 2, well: 2, bigMushroom: 2, palm: 2, umbrella: 2 };
+
+export const PROPS: Prop[] = (() => {
+  // A tiny seeded random, so the islands look the same every time.
+  let seed = 20261217;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const busy: Array<{ x: number; y: number; r: number }> = [];
+  for (const b of ALL_BUILDINGS) busy.push({ x: b.x + BUILDING_WIDTH / 2, y: b.y + BUILDING_DEPTH / 2 + 1, r: 7.5 });
+  for (const n of NPCS) busy.push({ x: n.x, y: n.y, r: 3 });
+  for (const w of WARP_STONES) busy.push({ x: w.x, y: w.y, r: 4 });
+  for (const d of DUNGEONS) busy.push({ x: d.x, y: d.y - 1, r: 8 });
+  for (const st of SHOP_STALLS) busy.push({ x: st.x, y: st.y, r: 5 });
+  for (const m of MINES) busy.push({ x: m.x, y: m.y - 2, r: 13 });
+  const paths = getVillagePaths();
+  const out: Prop[] = [];
+  for (const [id, plan] of Object.entries(PROP_PLAN)) {
+    const isle = ISLANDS.find((i) => i.id === id)!;
+    for (const [kind, count] of plan) {
+      const size = PROP_SIZE[kind] ?? 1;
+      let placed = 0;
+      // The big one-of-a-kind pieces sit near the middle; the rest anywhere on the island.
+      const reach = count === 1 ? 0.45 : 0.85;
+      for (let tries = 0; tries < 400 && placed < count; tries++) {
+        const a = rand() * Math.PI * 2;
+        const d = Math.sqrt(rand()) * reach;
+        const x = Math.round(isle.x + Math.cos(a) * d * isle.radiusX) + 0.5;
+        const y = Math.round(isle.y + Math.sin(a) * d * isle.radiusY) + 0.5;
+        let ok = true;
+        for (let dy = -size; dy <= size && ok; dy++) for (let dx = -size; dx <= size && ok; dx++) {
+          const tx = Math.floor(x) + dx;
+          const ty = Math.floor(y) + dy;
+          if (!isIslandTile(tx, ty) || isCoastTile(tx, ty) || isBridgeTile(tx, ty)) ok = false;
+        }
+        if (!ok) continue;
+        if (busy.some((b) => Math.hypot(b.x - x, b.y - y) < b.r + size)) continue;
+        if (paths.some((p) => x > p.x - size - 1 && x < p.x + p.width + size + 1 && y > p.y - size - 1 && y < p.y + p.height + size + 1)) continue;
+        busy.push({ x, y, r: size + 1.5 });
+        out.push({ kind, x, y });
+        placed++;
+      }
+    }
+  }
+  return out;
+})();

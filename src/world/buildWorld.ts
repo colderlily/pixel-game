@@ -26,8 +26,10 @@ import {
   isPondWater,
   isWaterTile,
   MARKET,
+  PROPS,
+  type Prop,
   SHOP_STALLS,
-  MINE,
+  MINES,
   DUNGEONS,
   WARP_STONES,
   OCEAN,
@@ -126,7 +128,7 @@ export interface WorldObjects {
   pondWater: THREE.Mesh;
   windowMaterial: THREE.MeshStandardMaterial;
   /** Walking into the mine mouth takes you down into the cave. */
-  mineDoor: Door;
+  mineDoors: Door[];
   /** Walking into a dungeon doorway takes you down to its monsters and treasure. */
   dungeonDoors: Door[];
   stumps: THREE.Group;
@@ -623,6 +625,183 @@ function buildMarket(group: THREE.Group, batch: Batcher, collision: Collision) {
   addShade(x - 2.2, z - 1.0, x + 2.2, z + 0.9);
 }
 
+/** One island decoration (see PROPS in the layout). */
+function buildProp(batch: Batcher, collision: Collision, lights: LightSource[], pr: Prop, rng: Rng) {
+  const { x, y: z } = pr;
+  const solid = (w: number, d: number) => collision.add(x, z, w, d);
+  switch (pr.kind) {
+    case "snowman":
+      batch.box(1.0, 0.8, 1.0, 0xf4f8fc, x, 0, z);
+      batch.box(0.75, 0.6, 0.75, 0xf4f8fc, x, 0.8, z);
+      batch.box(0.55, 0.5, 0.55, 0xf4f8fc, x, 1.4, z);
+      batch.box(0.1, 0.1, 0.3, 0xf28a1a, x, 1.6, z + 0.38);
+      for (const s of [-1, 1]) batch.box(0.08, 0.08, 0.04, 0x1a1a1a, x + s * 0.13, 1.72, z + 0.28);
+      batch.box(0.5, 0.35, 0.5, 0x1a1a1a, x, 1.9, z);
+      batch.box(0.8, 0.12, 0.16, 0xd9342b, x, 1.38, z + 0.3);
+      solid(0.9, 0.9);
+      break;
+    case "iceCrystal": {
+      const h = rng.float(0.8, 1.8);
+      batch.box(0.35, h, 0.35, 0xbfe8f8, x, 0, z, { rotY: rng.float(0, 1.5), emissive: 0x3a7a9a, emissiveIntensity: 0.4 });
+      batch.box(0.25, h * 0.6, 0.25, 0xe0f6ff, x + 0.3, 0, z + 0.1, { rotZ: -0.3, emissive: 0x3a7a9a, emissiveIntensity: 0.4 });
+      solid(0.6, 0.6);
+      break;
+    }
+    case "whaleBones":
+      // A giant ribcage arching over the sand, with the skull at one end
+      for (let i = 0; i < 6; i++) {
+        const bx = x - 2.5 + i;
+        for (const s of [-1, 1]) {
+          batch.box(0.25, 2.2 - Math.abs(i - 2.5) * 0.25, 0.25, 0xece6d4, bx, 0, z + s * 1.1, { rotX: s * 0.35 });
+        }
+      }
+      batch.box(6.5, 0.3, 0.3, 0xe2dcc8, x, 0.1, z);
+      batch.box(1.6, 1.0, 1.4, 0xece6d4, x + 3.6, 0, z);
+      solid(1.6, 1.4);
+      break;
+    case "anchor":
+      batch.box(0.2, 1.6, 0.2, 0x4a4c52, x, 0, z, { rotZ: 0.4 });
+      batch.box(1.0, 0.2, 0.2, 0x4a4c52, x - 0.3, 0.1, z, { rotZ: 0.4 });
+      batch.box(0.5, 0.15, 0.15, 0x4a4c52, x + 0.25, 1.35, z, { rotZ: 0.4 });
+      solid(0.7, 0.5);
+      break;
+    case "sundial":
+      batch.box(2.6, 0.3, 2.6, 0xd9c69a, x, 0, z);
+      batch.box(2.2, 0.05, 2.2, 0xf2e2b0, x, 0.3, z);
+      batch.box(0.12, 1.2, 1.0, 0xd9a520, x, 0.3, z, { rotX: -0.6 });
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        batch.box(0.1, 0.06, 0.25, 0x7a5030, x + Math.cos(a) * 0.95, 0.32, z + Math.sin(a) * 0.95, { rotY: -a });
+      }
+      solid(2.6, 2.6);
+      break;
+    case "sunflower": {
+      const h = rng.float(1.2, 1.8);
+      batch.box(0.1, h, 0.1, 0x4f9a3f, x, 0, z);
+      batch.box(0.6, 0.6, 0.1, 0xffd23a, x, h, z + 0.05);
+      batch.box(0.25, 0.25, 0.12, 0x6b4226, x, h + 0.17, z + 0.08);
+      batch.box(0.35, 0.1, 0.2, 0x4f9a3f, x + 0.15, h * 0.45, z);
+      break;
+    }
+    case "palm": {
+      for (let i = 0; i < 6; i++) batch.box(0.32, 0.6, 0.32, i % 2 ? 0x9a6a3c : 0x8a5a32, x + i * 0.06, i * 0.58, z);
+      const top = 3.5;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        batch.box(0.4, 0.1, 1.6, 0x3fa84a, x + 0.3 + Math.cos(a) * 0.7, top - 0.15, z + Math.sin(a) * 0.7, { rotY: -a + Math.PI / 2, rotX: 0.35 });
+      }
+      for (const [cx, cz] of [[0.15, 0.15], [0.45, 0.05], [0.3, -0.15]]) batch.box(0.22, 0.22, 0.22, 0x6b4226, x + cx, top - 0.5, z + cz);
+      solid(0.5, 0.5);
+      break;
+    }
+    case "bigMushroom": {
+      const h = rng.float(1.6, 2.6);
+      const cap = rng.pick([0xd9342b, 0xb86ad8, 0xe8702a]);
+      batch.box(0.5, h, 0.5, 0xf2eee0, x, 0, z);
+      batch.box(2.0, 0.6, 2.0, cap, x, h, z);
+      batch.box(1.4, 0.3, 1.4, cap, x, h + 0.6, z);
+      for (const [dx, dz] of [[-0.6, 0.4], [0.5, -0.5], [0.3, 0.7], [-0.4, -0.6]]) batch.box(0.25, 0.1, 0.25, 0xffffff, x + dx, h + 0.6, z + dz);
+      solid(0.7, 0.7);
+      break;
+    }
+    case "toadstool": {
+      const cap = rng.pick([0xd9342b, 0xb86ad8, 0x6ad8c8]);
+      batch.box(0.14, 0.3, 0.14, 0xf2eee0, x, 0, z);
+      batch.box(0.4, 0.14, 0.4, cap, x, 0.3, z, cap === 0x6ad8c8 ? { emissive: 0x2a8a7a, emissiveIntensity: 0.8 } : {});
+      break;
+    }
+    case "coral": {
+      const c = rng.pick([0xf26a8a, 0xf2a03a, 0xb86ad8, 0x6ad8c8]);
+      for (let i = 0; i < 4; i++) batch.box(0.16, rng.float(0.5, 1.1), 0.16, c, x + rng.float(-0.35, 0.35), 0, z + rng.float(-0.35, 0.35), { rotZ: rng.float(-0.4, 0.4) });
+      batch.box(0.3, 0.08, 0.25, 0xf4ece0, x + 0.6, 0, z + 0.3);
+      break;
+    }
+    case "umbrella": {
+      const c = rng.pick([0xd9342b, 0x3a7ad9, 0xffd23a]);
+      batch.box(0.1, 2.0, 0.1, 0xf4f4f4, x, 0, z, { rotZ: 0.1 });
+      for (let i = 0; i < 4; i++) batch.box(0.6, 0.1, 2.0, i % 2 ? c : 0xf4f4f4, x - 0.9 + i * 0.6, 2.0, z, { rotZ: (i < 2 ? 1 : -1) * 0.2 });
+      batch.box(1.0, 0.05, 1.8, 0xf2d27a, x + 0.6, 0, z + 1.0, { cast: false });
+      solid(0.3, 0.3);
+      break;
+    }
+    case "lampPost":
+      batch.box(0.16, 2.4, 0.16, 0x2a2a30, x, 0, z);
+      batch.box(0.4, 0.1, 0.4, 0x2a2a30, x, 0, z);
+      batch.box(0.4, 0.45, 0.4, 0xffd27a, x, 2.4, z, { emissive: 0xffa040, emissiveIntensity: 1.6, cast: false });
+      batch.box(0.5, 0.1, 0.5, 0x2a2a30, x, 2.85, z);
+      lights.push({ x, y: 2.6, z, color: 0xffc070, intensity: 5, range: 7 });
+      solid(0.3, 0.3);
+      break;
+    case "paperLantern": {
+      const c = rng.pick([0xd9342b, 0xf2a03a, 0xffd23a]);
+      for (const s of [-1, 1]) batch.box(0.12, 2.0, 0.12, 0x6b4226, x + s * 1.0, 0, z);
+      batch.box(2.1, 0.08, 0.08, 0x3a2a1a, x, 1.95, z);
+      for (const dx of [-0.55, 0, 0.55]) batch.box(0.32, 0.42, 0.32, c, x + dx, 1.4, z, { emissive: 0xff7a30, emissiveIntensity: 1.2, cast: false });
+      solid(2.1, 0.3);
+      break;
+    }
+    case "cairn": {
+      let h = 0;
+      const n = rng.between(3, 6);
+      for (let i = 0; i < n; i++) {
+        const w = 0.8 - i * 0.1;
+        const t = rng.float(0.2, 0.3);
+        batch.box(w, t, w * 0.85, rng.pick([0x8c8a86, 0x9d9b96, 0x7d7b76]), x + rng.float(-0.05, 0.05), h, z, { rotY: rng.float(0, 1) });
+        h += t;
+      }
+      solid(0.7, 0.7);
+      break;
+    }
+    case "rockPile":
+      for (let i = 0; i < 4; i++) batch.box(rng.float(0.3, 0.6), rng.float(0.2, 0.45), rng.float(0.3, 0.6), rng.pick([0x8c8a86, 0x6f6d68, 0x9d9b96]), x + rng.float(-0.45, 0.45), 0, z + rng.float(-0.45, 0.45), { rotY: rng.float(0, 1.5) });
+      break;
+    case "dragonStatue":
+      // A stone dragon curled on a plinth, with glowing eyes
+      batch.box(3.2, 0.6, 2.4, 0x6f6d68, x, 0, z);
+      batch.box(2.2, 1.0, 1.2, 0x55535c, x, 0.6, z);
+      batch.box(0.7, 1.4, 0.6, 0x55535c, x + 1.0, 1.4, z);
+      batch.box(1.0, 0.6, 0.7, 0x4a4852, x + 1.35, 2.6, z);
+      for (const s of [-1, 1]) {
+        batch.box(0.12, 0.12, 0.06, 0xff5a2a, x + 1.7, 2.85, z + s * 0.2, { emissive: 0xff3a10, emissiveIntensity: 2 });
+        batch.box(0.12, 0.4, 0.12, 0xece6d4, x + 1.15, 3.2, z + s * 0.25, { rotZ: -0.4 });
+        batch.box(1.4, 0.1, 0.9, 0x4a4852, x - 0.2, 1.7, z + s * 0.85, { rotX: s * 0.5 });
+      }
+      batch.box(1.6, 0.35, 0.35, 0x55535c, x - 1.6, 0.6, z + 0.3, { rotY: 0.5 });
+      lights.push({ x: x + 1.8, y: 2.9, z, color: 0xff6a3a, intensity: 3, range: 5 });
+      solid(3.2, 2.4);
+      break;
+    case "lavaRock":
+      batch.box(rng.float(0.5, 0.8), rng.float(0.3, 0.6), rng.float(0.5, 0.8), 0x2a2628, x, 0, z, { rotY: rng.float(0, 1.5) });
+      batch.box(0.2, 0.05, 0.4, 0xff6a1a, x, rng.float(0.3, 0.35), z, { emissive: 0xff4a10, emissiveIntensity: 1.6, cast: false });
+      solid(0.6, 0.6);
+      break;
+    case "well":
+      for (const [dx, dz] of [[-0.8, 0], [0.8, 0], [0, -0.8], [0, 0.8]]) batch.box(dx ? 0.3 : 1.9, 0.8, dz ? 0.3 : 1.9, 0x9d9b94, x + dx, 0, z + dz);
+      batch.box(1.3, 0.05, 1.3, 0x2a5a7a, x, 0.5, z, { cast: false });
+      for (const s of [-1, 1]) batch.box(0.15, 1.6, 0.15, 0x6b4226, x + s * 0.8, 0.8, z);
+      batch.box(2.2, 0.15, 1.4, 0xc0473a, x, 2.4, z);
+      batch.box(0.35, 0.3, 0.35, 0x8a5a32, x, 1.6, z);
+      solid(1.9, 1.9);
+      break;
+    case "flowerBed": {
+      batch.box(1.6, 0.2, 0.9, 0x6b4a2e, x, 0, z);
+      for (let i = 0; i < 6; i++) batch.box(0.16, 0.16, 0.16, rng.pick([0xff7aa8, 0xffe08a, 0xb07aff, 0xffffff, 0xd9342b]), x - 0.6 + (i % 3) * 0.6, 0.3, z - 0.2 + Math.floor(i / 3) * 0.4);
+      break;
+    }
+    case "bench":
+      batch.box(1.6, 0.1, 0.5, 0x9a6a3c, x, 0.45, z);
+      batch.box(1.6, 0.4, 0.08, 0x9a6a3c, x, 0.55, z - 0.22);
+      for (const s of [-1, 1]) batch.box(0.1, 0.45, 0.4, 0x5b3a22, x + s * 0.7, 0, z);
+      solid(1.6, 0.5);
+      break;
+    case "haystack":
+      batch.box(1.2, 0.8, 1.2, 0xe6c36a, x, 0, z);
+      batch.box(0.9, 0.4, 0.9, 0xd9b25a, x, 0.8, z);
+      solid(1.2, 1.2);
+      break;
+  }
+}
+
 /** A stall behind each island shopkeeper, with a striped roof and the shop's name on top. The Grand Bazaar's is extra big. */
 function buildShopStall(group: THREE.Group, batch: Batcher, collision: Collision, st: (typeof SHOP_STALLS)[number]) {
   {
@@ -848,8 +1027,8 @@ function buildPen(group: THREE.Group, batch: Batcher, collision: Collision, rng:
   return animals;
 }
 
-function buildMine(group: THREE.Group, batch: Batcher, collision: Collision, rng: Rng, lights: LightSource[], buildingId: number): Door {
-  const { x: cx, y: mouthZ } = MINE;
+function buildMine(group: THREE.Group, batch: Batcher, collision: Collision, rng: Rng, lights: LightSource[], buildingId: number, mine: (typeof MINES)[number]): Door {
+  const { x: cx, y: mouthZ } = mine;
   const greys = [0x6f7473, 0x7b8180, 0x8c8a86, 0x949a99];
   // The hill rises behind (north of) the mouth, so the entrance faces the camera.
   for (let i = 0; i < 160; i++) {
@@ -872,7 +1051,7 @@ function buildMine(group: THREE.Group, batch: Batcher, collision: Collision, rng
     batch.box(0.2, 0.28, 0.2, 0xffd27a, lx, 1.5, mouthZ + 0.25, { emissive: 0xff9a30, cast: false });
     lights.push({ x: lx, y: 1.8, z: mouthZ + 0.8, color: 0xffb050, intensity: 6, range: 7, flicker: true });
   }
-  const sign = textSign("MINE", 1.6, 0.45, "#51341f", "#fff2b3");
+  const sign = textSign(mine.sign, mine.sign.length > 5 ? 2.6 : 1.6, 0.45, "#51341f", "#fff2b3");
   sign.position.set(cx, 2.65, mouthZ + 0.3);
   sign.rotation.x = -0.2;
   group.add(sign);
@@ -898,7 +1077,8 @@ function buildMine(group: THREE.Group, batch: Batcher, collision: Collision, rng
 
   // Not a real door: walking into the dark mouth takes you inside.
   return {
-    spot: { id: "mine", x: Math.floor(cx), y: Math.floor(mouthZ), variant: "mine" },
+    spot: { id: mine.id, x: Math.floor(cx), y: Math.floor(mouthZ), variant: "mine" },
+    label: mine.name,
     buildingId,
     x: cx,
     z: mouthZ,
@@ -1356,6 +1536,9 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
   buildPondRim(batch, collision, new Rng("pond"));
   asOne(() => buildCraftingTable(batch, collision));
   asOne(() => buildMarket(group, batch, collision));
+  // Island decorations, each its own object
+  const propRng = new Rng("island-props");
+  for (const pr of PROPS) asOne(() => buildProp(batch, collision, lights, pr, propRng));
   // Each stall is its own object, so it only hides when you're really behind it.
   for (const st of SHOP_STALLS) asOne(() => buildShopStall(group, batch, collision, st));
   asOne(() => buildSignpost(group, batch));
@@ -1366,7 +1549,7 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
   const windmillSails = asOne(() => buildWindmill(group, batch, collision, lights, towerDoors, ALL_BUILDINGS.length + 1));
   asOne(() => buildBarn(batch, collision, lights));
   const animals = buildPen(group, batch, collision, new Rng("pen"));
-  const mineDoor = asOne(() => buildMine(group, batch, collision, new Rng("mine"), lights, ALL_BUILDINGS.length + 4));
+  const mineDoors = MINES.map((m, i) => asOne(() => buildMine(group, batch, collision, new Rng(m.id), lights, i === 0 ? ALL_BUILDINGS.length + 4 : ALL_BUILDINGS.length + 60 + i, m)));
   for (const w of WARP_STONES) asOne(() => buildWarpStone(group, batch, collision, lights, w.x, w.y));
   const dungeonDoors = DUNGEONS.map((d, i) => asOne(() => buildDungeonEntrance(group, batch, collision, new Rng(d.id), lights, d, ALL_BUILDINGS.length + 30 + i)));
   const beams = LIGHTHOUSES.map((spot, i) =>
@@ -1412,7 +1595,7 @@ export function buildWorld(group: THREE.Group, collision: Collision): WorldObjec
     water: objects.water!,
     pondWater: objects.pondWater!,
     windowMaterial,
-    mineDoor,
+    mineDoors,
     dungeonDoors,
     stumps,
     bonfireGroup,

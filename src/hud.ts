@@ -55,6 +55,7 @@ const HOW_TO_USE = [
   "🎩 GEAR: Press P and open the GEAR tab to wear your hats, shoes, armor and trinkets (tap to put on or take off).",
   "🧰 CHESTS: Press E at a chest. Tap one of your items, then an empty chest slot, to put it in (50 slots). Tap a chest item, then your stuff, to take it.",
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
+  "   The PEBBLE MINE: a second mining cave on Pebble Cove (warp there with J). Walk into its dark mouth. It has its own boulders and chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
   "⛏ MATERIALS: Boulders give coal, copper, iron and rare crystals. Trees drop apples and feathers. Sea fishing brings up seashells. Skeletons drop bones, spiders drop silk. See them all on the ITEMS page, and sell them at the market.",
   "🐴 HORSE: Finish 11 side quests to earn a horse. Whistle with L to call it and hop on (R hops on or off). It runs a good bit faster than walking. You can whistle any time, even before you have a horse.",
@@ -598,6 +599,8 @@ const BASE_WIDTH = 800;
 const BASE_HEIGHT = 600;
 const lines = new Map<string, LineEntry>();
 let inventoryBar: HTMLDivElement | null = null;
+/** How far the item bar sits above the bottom of the screen (in 800×600 HUD units). */
+const BAR_LIFT = 44;
 let inventorySlots: HTMLDivElement[] = [];
 let inventoryKeys: HTMLSpanElement[] = [];
 let inventoryLabels: HTMLSpanElement[] = [];
@@ -656,7 +659,8 @@ function syncLayout() {
     Object.assign(inventoryBar.style, {
       left: `${8 * scale}px`,
       right: `${8 * scale}px`,
-      bottom: `${8 * scale}px`,
+      // Raised off the very bottom, so a computer's app bar (like a Chromebook shelf) can't cover it.
+      bottom: `${BAR_LIFT * scale}px`,
       height: `${46 * scale}px`,
       gap: `${3 * scale}px`,
       padding: `${3 * scale}px`,
@@ -1046,7 +1050,7 @@ export function updateInventoryModal(state: InventoryModalState) {
       "Quick save any time with K.",
       "The game also saves itself every minute and when you close the tab.",
       "Your save loads automatically next time you open the game.",
-      "You always start in the Starter Village, in the town square.",
+      "When you come back, you start right where you were when the game last saved. A brand-new game starts in the Starter Village.",
     ].join("\n");
     modalSaveButton.style.display = "inline-block";
     if (!modalSaveStatus.textContent) modalSaveStatus.textContent = state.saveStatus;

@@ -105,6 +105,7 @@ import {
   DUNGEONS,
   WARP_STONES,
   isBridgeTile,
+  MAP_VERSION,
   isPondWater,
   isWaterTile,
   NPCS,
@@ -136,7 +137,7 @@ import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADE
 import { getItemIconUrl } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
 import { buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
-import { ALL_BUILDINGS, BUILDING_DOOR_COL, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINE, type BuildingSpot } from "../world/layout";
+import { ALL_BUILDINGS, BUILDING_DOOR_COL, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINES, type BuildingSpot } from "../world/layout";
 
 /** A big rock you can break with the pickaxe. */
 interface Boulder {
@@ -343,9 +344,9 @@ const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
 const DAY = { sky: new THREE.Color(0x9fd3e6), sun: 2.6, hemi: 1.1, exposure: 1.05 };
 const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure: 1.2 };
 
-const PROMPT: HudLineOptions = { x: 400, y: 540, originX: 0.5, originY: 0.5, fontSize: 12, color: "#fffbe3", background: "#263b32", padding: 6 };
-const DIALOGUE: HudLineOptions = { x: 400, y: 450, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
-const TOAST: HudLineOptions = { x: 400, y: 505, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5 };
+const PROMPT: HudLineOptions = { x: 400, y: 500, originX: 0.5, originY: 0.5, fontSize: 12, color: "#fffbe3", background: "#263b32", padding: 6 };
+const DIALOGUE: HudLineOptions = { x: 400, y: 425, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
+const TOAST: HudLineOptions = { x: 400, y: 470, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5 };
 
 /** What a quest gives you besides coins: some materials, and maybe a new move or the Wind Cape. */
 interface QuestBonus {
@@ -759,6 +760,8 @@ export class Game {
   private mapRegion = HOME_REGION;
   /** When the Healing Ring next gives a heart (0: not counting yet). */
   private nextRingHeal = 0;
+  /** When the Feather Armor next drops a feather (0: not counting yet). */
+  private nextFeatherAt = 0;
   private mapMask?: HTMLDivElement;
   private compass?: { wrap: HTMLDivElement; dial: HTMLDivElement; letters: HTMLDivElement[] };
   private mapMode: "small" | "big" | "hidden" = "small";
@@ -801,9 +804,21 @@ export class Game {
     this.player = new Player(getMaxHp(), saved.player && saved.player.hp > 0 ? saved.player.hp : undefined);
     this.applyUpgrades();
     this.kills = saved.player?.kills ?? 0;
-    // Always start in the Starter Village's town square (items and progress still load).
-    const spawnX = DEFAULT_SPAWN.x;
-    const spawnZ = DEFAULT_SPAWN.y;
+    // Start where you were when the game last saved (Greenmeadow, a far island...).
+    // A brand-new game, or a save from before the islands moved, starts in the Starter Village.
+    let spawnX = DEFAULT_SPAWN.x;
+    let spawnZ = DEFAULT_SPAWN.y;
+    if (saved.player && saved.mapVersion === MAP_VERSION) {
+      const x = saved.player.x / SAVE_SCALE;
+      const z = saved.player.y / SAVE_SCALE;
+      const tx = Math.floor(x);
+      const tz = Math.floor(z);
+      const ground = isBridgeTile(tx, tz) || (isIslandTile(tx, tz) && !isWaterTile(tx, tz));
+      if (ground && !this.collision.hits(x, z, 0.45)) {
+        spawnX = x;
+        spawnZ = z;
+      }
+    }
     this.lastSafePos = { x: spawnX, z: spawnZ };
     this.player.setPosition(spawnX, spawnZ);
     this.worldScene.add(this.player.rig.root);
@@ -834,9 +849,9 @@ export class Game {
     this.minimap = drawMinimap(false);
     this.bigMap = drawMinimap(true);
     this.minimapWrap = document.createElement("div");
-    Object.assign(this.minimapWrap.style, { position: "fixed", zIndex: "99997", border: "2px solid #263b32", borderRadius: "6px", overflow: "hidden", boxShadow: "0 2px 8px rgba(0,0,0,.4)", lineHeight: "0" });
+    Object.assign(this.minimapWrap.style, { position: "fixed", zIndex: "99997", background: "#2a7fa3", border: "2px solid #263b32", borderRadius: "6px", overflow: "hidden", boxShadow: "0 2px 8px rgba(0,0,0,.4)", lineHeight: "0" });
     for (const canvas of [this.minimap, this.bigMap]) {
-      Object.assign(canvas.style, { width: "100%", height: "100%", imageRendering: "pixelated", opacity: "0.95" });
+      Object.assign(canvas.style, { width: "100%", height: "100%", imageRendering: "pixelated", opacity: "1" });
       this.minimapWrap.appendChild(canvas);
     }
     this.minimapMarker = document.createElement("div");
@@ -1027,6 +1042,11 @@ export class Game {
     const inventory = this.inventory;
     const selected = INVENTORY_ITEMS[this.selectedItemIndex].id;
     this.player.setHeldItem(selected);
+    // One armor at a time: an old save wearing both gets the plain armor put back in the bag.
+    if (wornSuit() && this.registry.get("armorEquipped") === true) {
+      this.inventory = addInventoryItem(this.inventory, "armor");
+      this.registry.set("armorEquipped", false);
+    }
     const armor = this.registry.get("armorEquipped") === true;
     this.player.setWearingArmor(armor || !!wornSuit(), wornSuit()?.colors);
     this.registry.set("armorEquipped", armor);
@@ -1536,6 +1556,16 @@ export class Game {
     const now = this.now;
     const input = this.input;
     advanceClock(dt * 1000);
+    // Feather Armor: a feather floats off every 30 to 60 seconds.
+    if (wornSuit()?.id === "featherSuit" && !this.player.isDead) {
+      if (this.nextFeatherAt === 0) this.nextFeatherAt = now + randomBetween(30, 60) * 1000;
+      else if (now >= this.nextFeatherAt) {
+        this.dropFeather();
+        this.nextFeatherAt = now + randomBetween(30, 60) * 1000;
+      }
+    } else {
+      this.nextFeatherAt = 0;
+    }
     // The Healing Ring: a heart back every 20 seconds.
     if (upgradeActive("healingRing") && !this.player.isDead && this.player.hp < this.player.maxHp) {
       if (now >= this.nextRingHeal) {
@@ -1716,6 +1746,12 @@ export class Game {
     }
     inventory = updated;
     if (next === "armor" && this.registry.get("armorEquipped") !== true) {
+      // Only one armor at a time: putting on plain armor takes off an armor set.
+      const suit = wornSuit();
+      if (suit) {
+        wearSuit("");
+        this.toast(`You took off your ${suit.label} to wear plain armor (one armor at a time).`, 2500);
+      }
       inventory = removeInventoryItem(inventory, "armor");
       this.player.setWearingArmor(true);
       this.registry.set("armorEquipped", true);
@@ -2108,7 +2144,7 @@ export class Game {
     const paths = getVillagePaths();
     const onPath = (x: number, z: number) =>
       paths.some((r) => x > r.x - 1.2 && x < r.x + r.width + 1.2 && z > r.y - 1.2 && z < r.y + r.height + 1.2) ||
-      (Math.abs(x - MINE.x) < 2.2 && z > MINE.y - 1 && z < MINE.y + 5);
+      MINES.some((m) => Math.abs(x - m.x) < 2.2 && z > m.y - 1 && z < m.y + 5);
     const free = (x: number, z: number) =>
       !onPath(x, z) &&
       !isWaterTile(Math.floor(x), Math.floor(z)) &&
@@ -2118,11 +2154,14 @@ export class Game {
       distance(x, z, DEFAULT_SPAWN.x, DEFAULT_SPAWN.y) > SPAWN_SAFE_RADIUS &&
       distance(x, z, HOME_SPAWN.x, HOME_SPAWN.y) > SPAWN_SAFE_RADIUS &&
       spots.every((s) => distance(s.x, s.z, x, z) > 2.2);
-    for (let i = 0; i < 400 && spots.length < 12; i++) {
-      // In the yard in front of the mine.
-      const x = MINE.x + rng.float(-11, 11);
-      const z = MINE.y + rng.float(1.5, 8);
-      if (free(x, z) && isIslandTile(Math.floor(x), Math.floor(z))) spots.push({ x, z });
+    // In the yard in front of each mine.
+    for (const [k, m] of MINES.entries()) {
+      const want = spots.length + (k === 0 ? 12 : 8);
+      for (let i = 0; i < 400 && spots.length < want; i++) {
+        const x = m.x + rng.float(-11, 11);
+        const z = m.y + rng.float(1.5, 8);
+        if (free(x, z) && isIslandTile(Math.floor(x), Math.floor(z))) spots.push({ x, z });
+      }
     }
     for (let i = 0; i < 4000 && spots.length < 50; i++) {
       const tx = rng.between(2, WORLD_COLS - 2);
@@ -2208,7 +2247,8 @@ export class Game {
     }
     // Ores inside: coal is common, crystal is rare (more of everything down in the mine).
     const deep = this.area === "world" ? 1 : 1.6;
-    this.gainMaterials([["coal", 0.45 * deep, 1, 2], ["copper", 0.25 * deep, 1, 2], ["iron", 0.15 * deep, 1, 1], ["crystal", 0.03 * luck, 1, 1]], boulder.x, boulder.z);
+    const coal: [InventoryItemId, number, number, number] = upgradeActive("coalBracelet") ? ["coal", 0.9, 2, 3] : ["coal", 0.45 * deep, 1, 2];
+    this.gainMaterials([coal, ["copper", 0.25 * deep, 1, 2], ["iron", 0.15 * deep, 1, 1], ["crystal", 0.03 * luck, 1, 1]], boulder.x, boulder.z);
     inventory = this.inventory;
     const rocks = inventory.rock;
     if (!got) this.setMessage("The boulder crumbled to dust. Nothing in this one!");
@@ -2634,7 +2674,7 @@ export class Game {
           : !hasRod
             ? "You need a fishing rod to fish"
             : !rodSelected
-              ? "Select your fishing rod to fish"
+              ? `Press ${this.keyFor("fishingRod")} for your fishing rod, then E to fish`
               : this.fishSpot
                 ? "Bubbles! Press E to catch a fish"
                 : "Wait for bubbles to fish",
@@ -2677,7 +2717,7 @@ export class Game {
     const boulder = this.boulders.find((b) => !b.respawnAt && distance(p.pos.x, p.pos.z, b.x, b.z) < 1.7);
     if (boulder) {
       const selected = this.selectedItem === "pickaxe";
-      setHudLine("prompt", selected ? "SPACE / click  Mine rock" : this.inventory.pickaxe > 0 ? "Press H for your pickaxe to mine this rock" : "You need a pickaxe to mine rocks", PROMPT);
+      setHudLine("prompt", selected ? "SPACE / click  Mine rock" : this.inventory.pickaxe > 0 ? `Press ${this.keyFor("pickaxe")} for your pickaxe, then SPACE to mine this rock` : "You need a pickaxe to mine rocks (buy one at a shop)", PROMPT);
       return;
     }
 
@@ -2685,11 +2725,29 @@ export class Game {
     if (tree) {
       const axeSelected = this.selectedItem === "axe";
       const hasAxe = this.inventory.axe > 0 || axeSelected;
-      setHudLine("prompt", !hasAxe ? "You need an axe to chop trees" : axeSelected ? "SPACE / click  Chop tree" : "Select your axe to chop trees", PROMPT);
+      setHudLine("prompt", !hasAxe ? "You need an axe to chop trees (buy one at a shop)" : axeSelected ? "SPACE / click  Chop tree" : `Press ${this.keyFor("axe")} for your axe, then SPACE to chop this tree`, PROMPT);
       return;
     }
 
+    // Training dummies: how to practice
+    const dummy = this.dummies.find((d) => distance(p.pos.x, p.pos.z, d.x, d.z) < 2.2);
+    if (dummy) {
+      setHudLine("prompt", this.selectedItem === "sword" ? "SPACE / click  Swing your sword (hold SPACE for a spin attack)" : `Press ${this.keyFor("sword")} for your sword, then SPACE to hit the dummy`, PROMPT);
+      return;
+    }
+    // Near a shore with your rod out: how to fish in the sea (the rod check above handles casting)
+    if (this.selectedItem !== "fishingRod" && this.inventory.fishingRod > 0 && this.nearestSeaWater()) {
+      setHudLine("prompt", `Press ${this.keyFor("fishingRod")} for your fishing rod, then E to fish in the sea`, PROMPT);
+      return;
+    }
     setHudLineVisible("prompt", false);
+  }
+
+  /** The key that picks up an item in your hand, e.g. "4" for the axe. */
+  private keyFor(id: InventoryItemId): string {
+    const index = INVENTORY_ITEMS.findIndex((i) => i.id === id);
+    const code = SLOT_KEYS[index];
+    return code ? code.replace("Digit", "").replace("Minus", "-").replace("Key", "") : "P";
   }
 
   /** Standing next to someone: E talks to them (or opens their shop). */
@@ -2795,7 +2853,7 @@ export class Game {
         label: x.label,
         emoji: x.emoji,
         price: on ? "Wearing ✓" : own ? "Tap to wear" : `${x.price} coins`,
-        note: `Stops ${Math.round(x.block * 100)} of 100 hits`,
+        note: `Stops ${Math.round(x.block * 100)} of 100 hits${x.what ? ` · ${x.what}` : ""}`,
         disabled: !own && coins < x.price,
         active: on,
         onPick: () => this.buyOrWearSuit(x),
@@ -2902,7 +2960,7 @@ export class Game {
     addSuit(x.id);
     this.wearArmorSuit(x.id);
     playQuestComplete();
-    this.shop!.message = `${who}: ${x.emoji} ${x.label}! You're wearing it now. It stops ${Math.round(x.block * 100)} of 100 hits.`;
+    this.shop!.message = `${who}: ${x.emoji} ${x.label}! You're wearing it now. It stops ${Math.round(x.block * 100)} of 100 hits.${x.what ? ` ${x.what}!` : ""}`;
   }
 
   private buyOrWearHat(h: HatInfo) {
@@ -2945,14 +3003,25 @@ export class Game {
     if (wearingArmor || this.inventory.armor > 0) {
       armor.push({ key: "armor", label: "Armor", icon: getItemIconUrl("armor"), on: wearingArmor && !wornSuit(), note: `Stops ${Math.round(PLAIN_ARMOR_BLOCK * 100)} of 100 hits` });
     }
-    for (const x of SUITS) if (ownsSuit(x.id)) armor.push({ key: `suit:${x.id}`, label: x.label, emoji: x.emoji, on: wornSuit()?.id === x.id, note: `Stops ${Math.round(x.block * 100)} of 100 hits` });
+    for (const x of SUITS) if (ownsSuit(x.id)) armor.push({ key: `suit:${x.id}`, label: x.label, emoji: x.emoji, on: wornSuit()?.id === x.id, note: `Stops ${Math.round(x.block * 100)} of 100 hits${x.what ? ` · ${x.what}` : ""}` });
     const trinkets: GearItem[] = TRINKETS.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `trinket:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: isTrinketOn(id), note: upgrade(id).what }));
     return {
       sections: [
-        { title: "🎩 HEAD", items: hats, empty: "No hats yet. Buy one at the market!" },
-        { title: "👟 FEET", items: shoes, empty: "No special shoes yet. Swift Boots and Spring Shoes are at the market." },
-        { title: "🛡 BODY", items: armor, empty: "No armor. You can buy armor at the market or find it in chests." },
+        { title: "🎩 HEAD (1 at a time)", items: hats, empty: "No hats yet. Buy one at the market!" },
+        { title: "👟 FEET (1 at a time)", items: shoes, empty: "No special shoes yet. Swift Boots and Spring Shoes are at the market." },
+        { title: "🛡 BODY ARMOR (1 at a time)", items: armor, empty: "No armor. You can buy armor at the market or find it in chests." },
         { title: "✨ TRINKETS", items: trinkets, empty: "No trinkets yet. The Lucky Charm, Lantern and Coin Magnet are at the market." },
+        {
+          title: "⭐ UPGRADES (always working)",
+          items: UPGRADES.filter((u) => upgradeCount(u.id) > 0 && !SHOES.includes(u.id) && !TRINKETS.includes(u.id)).map((u) => ({
+            key: `upgrade:${u.id}`,
+            label: u.max > 1 ? `${u.label} ×${upgradeCount(u.id)}` : u.label,
+            emoji: u.emoji,
+            on: true,
+            note: u.what,
+          })),
+          empty: "No upgrades yet. Buy them on the UPGRADES tab at any shop!",
+        },
         {
           title: "🏅 QUEST REWARDS",
           items: (Object.keys(PERKS) as PerkId[]).filter((id) => (id === "horse" ? this.hasHorse() : hasPerk(id))).map((id) => ({
@@ -2998,6 +3067,12 @@ export class Game {
     this.applyUpgrades();
   }
 
+  /** Feather Armor sheds a feather into your bag. */
+  private dropFeather() {
+    this.inventory = addInventoryItem(this.inventory, "feather");
+    this.floatText("+1 🪶 feather", this.player.pos.x, 2.3, this.player.pos.z, "#f4f1e8");
+  }
+
   /** A monster hit you: your armor might stop it. */
   private hurtPlayer(damage: number, fromX: number, fromZ: number) {
     const p = this.player;
@@ -3005,6 +3080,8 @@ export class Game {
     const block = suit ? suit.block : this.registry.get("armorEquipped") === true ? PLAIN_ARMOR_BLOCK : 0;
     if (block > 0 && Math.random() < block) {
       p.shrugOff(fromX, fromZ, this.now);
+      // Feather Armor loses a feather when it takes a hit.
+      if (suit?.id === "featherSuit" && Math.random() < 0.5) this.dropFeather();
       this.setMessage(`Clang! Your ${suit ? suit.label : "armor"} stopped the hit!`);
       return;
     }
@@ -3394,11 +3471,13 @@ export class Game {
       }
     }
     // Walk into the dark mine mouth (heading north) to go down into the cave.
-    const mine = this.world.mineDoor;
-    const z = mine.zone;
-    if (!p.isDead && p.elevation < 0.5 && p.facing.z < 0 && p.pos.x > z.minX && p.pos.x < z.maxX && p.pos.z > z.minZ && p.pos.z < z.maxZ) {
-      this.enterBuilding(mine);
-      this.toast("You climb down into the old mine. Walk back out the bottom to leave.");
+    for (const mine of this.world.mineDoors) {
+      const z = mine.zone;
+      if (!p.isDead && p.elevation < 0.5 && p.facing.z < 0 && p.pos.x > z.minX && p.pos.x < z.maxX && p.pos.z > z.minZ && p.pos.z < z.maxZ) {
+        this.enterBuilding(mine);
+        this.toast(`You climb down into the ${mine.label ?? "mine"}. Walk back out the bottom to leave.`);
+        return;
+      }
     }
   }
 
@@ -3582,7 +3661,7 @@ export class Game {
     if (caveRock) {
       setHudLineVisible("storage", false);
       const selected = this.selectedItem === "pickaxe";
-      setHudLine("prompt", this.showingMessage ? this.message : selected ? "SPACE / click  Mine rock" : "Press H for your pickaxe to mine this rock", PROMPT);
+      setHudLine("prompt", this.showingMessage ? this.message : selected ? "SPACE / click  Mine rock" : `Press ${this.keyFor("pickaxe")} for your pickaxe, then SPACE to mine this rock`, PROMPT);
       return;
     }
 

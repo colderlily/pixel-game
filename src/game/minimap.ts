@@ -16,7 +16,7 @@ import {
   ISLANDS,
   LIGHTHOUSES,
   MARKET,
-  MINE,
+  MINES,
   NPCS,
   SHOP_NAMES,
   PEN,
@@ -80,7 +80,7 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
   ctx.fillStyle = "#f0e9d8";
   ctx.fillRect(WINDMILL.x - 1.5, WINDMILL.y - 1.5, 3, 3);
   ctx.fillStyle = "#7b8180";
-  ctx.fillRect(MINE.x - 9, MINE.y, 19, 9);
+  for (const m of MINES) ctx.fillRect(m.x - 9, m.y - 9, 19, 9);
 
   // Market and crafting table in gold
   ctx.fillStyle = "#f2c94c";
@@ -159,7 +159,7 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
     const small: Array<[string, number, number]> = [
       ["Market", MARKET.x + 2.5, MARKET.y + 9],
       ["Tree house", TREEHOUSE.x, TREEHOUSE.y + 9],
-      ["Mine", MINE.x, MINE.y + 15],
+      ...MINES.map((m): [string, number, number] => [m.id === "mine" ? "Mine" : "⛏ Pebble Mine", m.x, m.y + 6]),
       ...LIGHTHOUSES.map((l): [string, number, number] => ["Lighthouse", l.x, l.y - 5]),
     ];
     // Shop names in gold

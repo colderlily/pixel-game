@@ -17,7 +17,8 @@ export type UpgradeId =
   | "lumberGloves"
   | "rockHammer"
   | "racingSaddle"
-  | "treasureCompass";
+  | "treasureCompass"
+  | "coalBracelet";
 
 export interface UpgradeInfo {
   id: UpgradeId;
@@ -48,6 +49,7 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "lumberGloves", label: "Lumberjack Gloves", emoji: "🧤", price: 70, max: 1, what: "Trees drop 5 wood instead of 3", bazaar: true },
   { id: "rockHammer", label: "Rock Hammer", emoji: "🔨", price: 70, max: 1, what: "Boulders give 2 extra rocks", bazaar: true },
   { id: "racingSaddle", label: "Racing Saddle", emoji: "🏇", price: 140, max: 1, what: "Your horse runs even faster", bazaar: true },
+  { id: "coalBracelet", label: "Coal Bracelet", emoji: "📿", price: 120, max: 1, what: "Almost every boulder you mine gives 2-3 coal" },
   { id: "treasureCompass", label: "Treasure Compass", emoji: "🧭", price: 130, max: 1, what: "Dungeon treasure has 2 more piles of loot", bazaar: true },
 ];
 
@@ -83,7 +85,7 @@ export const HATS: HatInfo[] = [
 
 // --- Armor sets (sold at the Grand Bazaar; wear one at a time) ------------------
 
-export type SuitId = "leather" | "chainmail" | "goldSuit" | "crystalSuit" | "dragonSuit";
+export type SuitId = "leather" | "featherSuit" | "chainmail" | "goldSuit" | "crystalSuit" | "dragonSuit";
 
 export interface SuitInfo {
   id: SuitId;
@@ -92,6 +94,8 @@ export interface SuitInfo {
   price: number;
   /** Chance (0 to 1) that a hit does no damage. */
   block: number;
+  /** Something extra it does. */
+  what?: string;
   colors: { body: number; shoulder: number; trim: number };
 }
 
@@ -100,6 +104,7 @@ export const PLAIN_ARMOR_BLOCK = 0.2;
 
 export const SUITS: SuitInfo[] = [
   { id: "leather", label: "Leather Armor", emoji: "🟫", price: 40, block: 0.25, colors: { body: 0x8a5a32, shoulder: 0x6b4325, trim: 0xd9b25a } },
+  { id: "featherSuit", label: "Feather Armor", emoji: "🪶", price: 110, block: 0.3, what: "Drops a feather every so often", colors: { body: 0xf4f1e8, shoulder: 0xd9d2c0, trim: 0x8ab8e0 } },
   { id: "chainmail", label: "Chainmail", emoji: "⛓️", price: 90, block: 0.35, colors: { body: 0x7d8790, shoulder: 0x5f6870, trim: 0xb9c3c9 } },
   { id: "goldSuit", label: "Gold Armor", emoji: "🟨", price: 160, block: 0.45, colors: { body: 0xf2c230, shoulder: 0xd9a520, trim: 0xd9342b } },
   { id: "crystalSuit", label: "Crystal Armor", emoji: "💠", price: 250, block: 0.55, colors: { body: 0x7fd8f0, shoulder: 0x4fb8e0, trim: 0xe8f8ff } },
