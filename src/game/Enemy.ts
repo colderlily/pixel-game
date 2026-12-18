@@ -85,11 +85,11 @@ export class Enemy {
   constructor(x: number, z: number, kind: EnemyKind) {
     this.kind = kind;
     const stats = ENEMY_STATS[kind];
-    // Every level you go up, monsters get a quarter more health, and every 4 levels they hit half a heart harder.
-    this.hp = Math.round(stats.maxHp * (1 + 0.25 * (monsterLevel - 1)));
+    // Every level you go up, monsters get a fifth more health, and every 5 levels they hit half a heart harder.
+    this.hp = Math.round(stats.maxHp * (1 + 0.2 * (monsterLevel - 1)));
     this.speed = stats.speed;
     this.chaseRange = stats.chaseRange;
-    this.damage = stats.damage + 0.5 * Math.floor((monsterLevel - 1) / 4);
+    this.damage = stats.damage + 0.5 * Math.floor((monsterLevel - 1) / 5);
     this.reach = stats.reach;
     this.elite = ELITE_KINDS.includes(kind);
     this.pos = { x, z };

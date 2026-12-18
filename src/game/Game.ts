@@ -128,7 +128,7 @@ import { buildInterior, type InteriorRoom } from "./Interior";
 import { Npc } from "./Npc";
 import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
-import { addPlayerHouse, playerLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
+import { addPlayerHouse, playerLevel, swordLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
 import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
 import { hideShop, showShop, type ShopPopup, type ShopSection, type ShopSlot, type ShopView } from "./shopUi";
 import { hideChest, showChest, type ChestView } from "./chestUi";
@@ -948,6 +948,7 @@ export class Game {
     });
     // Your level (from quests you've finished) decides how tough the monsters are.
     this.shownLevel = playerLevel();
+    this.shownSwordLevel = swordLevel();
     setMonsterLevel(this.shownLevel);
     this.buildOverworld();
 
@@ -1765,7 +1766,7 @@ export class Game {
     }
 
     const night = getNightAmount();
-    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, level: playerLevel(), coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
+    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, level: playerLevel(), swordLevel: swordLevel(), coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
     updateInventoryBar(this.selectedItemIndex, this.inventory);
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
     setHudLine(
@@ -2078,7 +2079,8 @@ export class Game {
 
   /** Sword damage multiplier: the Sword Sharpener, and a Strength Potion (or Golden Apple) while it lasts. */
   private swordBoost(): number {
-    return (upgradeActive("legendBlade") ? 5 : upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
+    // Your sword's level (from quests) adds 10% per level on top of everything else.
+    return (1 + 0.1 * (swordLevel() - 1)) * (upgradeActive("legendBlade") ? 5 : upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
   }
 
   /** Drink a potion (or eat a Golden Apple). */
@@ -2323,9 +2325,16 @@ export class Game {
 
   /** Your level when we last looked: finishing quests can push it up. */
   private shownLevel = 1;
+  private shownSwordLevel = 1;
 
-  /** After a quest: level up if you've finished enough (+1 heart, and stronger monsters). */
+  /** After a quest: level up if you've finished enough (+1 heart, and stronger monsters), and maybe your sword too. */
   private checkLevelUp() {
+    const sword = swordLevel();
+    if (sword > this.shownSwordLevel) {
+      this.shownSwordLevel = sword;
+      this.floatText(`🗡 SWORD LEVEL ${sword}!`, this.player.pos.x, 2.6, this.player.pos.z, "#9fe8ff", 2500);
+      if (playerLevel() <= this.shownLevel) this.toast(`🗡 Your sword leveled up to level ${sword}! It hits ${Math.round((sword - 1) * 10)}% harder now.`, 4000);
+    }
     const level = playerLevel();
     setMonsterLevel(level);
     if (level <= this.shownLevel) return;

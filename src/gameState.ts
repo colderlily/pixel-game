@@ -245,12 +245,18 @@ export function getMaxHp(): number {
 // --- Levels: every few quests you finish, you level up -------------------------
 
 /** Finish this many quests (side quests and Elder Moss's) to go up a level. */
-export const QUESTS_PER_LEVEL = 5;
-export const MAX_LEVEL = 12;
+export const QUESTS_PER_LEVEL = 6;
+export const MAX_LEVEL = 25;
 
 /** How many quests you've finished in all. */
 export function questsFinished(): number {
   return SIDE_QUEST_IDS.filter((id) => sideQuests[id].completed).length + (elderQuest.completed ? 1 : 0);
+}
+
+/** Every 5 quests you finish, your sword goes up a level (each level: +10% damage). */
+export const QUESTS_PER_SWORD_LEVEL = 5;
+export function swordLevel(): number {
+  return 1 + Math.floor(questsFinished() / QUESTS_PER_SWORD_LEVEL);
 }
 
 /** Your level: starts at 1. Each level gives +1 heart, and the monsters get stronger too. */
