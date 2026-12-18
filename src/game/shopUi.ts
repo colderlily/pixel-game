@@ -39,6 +39,8 @@ export interface ShopView {
   tabs?: { titles: string[]; current: number; onPick: (index: number) => void };
   /** A small box on top of the shop (e.g. "how many do you want to sell?"). */
   popup?: ShopPopup;
+  /** Trying something on: the shop slides to the right and the screen stays clear, so you can see yourself. */
+  peek?: boolean;
 }
 
 export interface ShopPopup {
@@ -232,9 +234,12 @@ export function showShop(view: ShopView) {
   lastKey = key;
   liveSlots = [];
   el.replaceChildren();
+  Object.assign(el.style, view.peek
+    ? { background: "rgba(8, 12, 16, 0.15)", justifyContent: "flex-end", padding: "0 1vw" }
+    : { background: "rgba(8, 12, 16, 0.9)", justifyContent: "center", padding: "0" });
   const box = document.createElement("div");
   Object.assign(box.style, {
-    width: "min(96vw, 1150px)",
+    width: view.peek ? "min(44vw, 560px)" : "min(96vw, 1150px)",
     maxHeight: "92vh",
     overflow: "auto",
     boxSizing: "border-box",

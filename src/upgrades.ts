@@ -64,7 +64,7 @@ export const UPGRADES: UpgradeInfo[] = [
   // New at the Dragon Village shop
   { id: "legendBlade", label: "Legendary Blade", emoji: "🗡️", price: 500, max: 1, what: "Sword hits do 5 times the damage!", dragon: true },
   { id: "dragonBlade", label: "Dragonfire Blade", emoji: "🔥", price: 220, max: 1, what: "Sword hits do triple damage", dragon: true },
-  { id: "dragonScale", label: "Dragon Scale Charm", emoji: "🐲", price: 180, max: 1, what: "15% more chance to shrug off a hit", dragon: true },
+  { id: "dragonScale", label: "Dragon Scale Charm", emoji: "🐲", price: 180, max: 1, what: "Monster hits hurt 15% less", dragon: true },
   { id: "vampireFang", label: "Vampire Fang", emoji: "🦷", price: 160, max: 1, what: "Defeating a monster sometimes heals 1 heart", dragon: true },
   { id: "potionBelt", label: "Potion Belt", emoji: "🧪", price: 90, max: 1, what: "Potions last twice as long", dragon: true },
   { id: "appleBasket", label: "Apple Basket", emoji: "🧺", price: 60, max: 1, what: "Every tree you chop drops 1-2 apples", dragon: true },
@@ -120,7 +120,7 @@ export interface SuitInfo {
   label: string;
   emoji: string;
   price: number;
-  /** Chance (0 to 1) that a hit does no damage. */
+  /** How much less a hit hurts (0.3 = 30% less). */
   block: number;
   /** Something extra it does. */
   what?: string;
@@ -129,7 +129,7 @@ export interface SuitInfo {
   colors: { body: number; shoulder: number; trim: number };
 }
 
-/** Plain armor (the item) stops this many hits out of 100. */
+/** Plain armor (the item) makes hits hurt this much less (0.2 = 20% less). */
 export const PLAIN_ARMOR_BLOCK = 0.2;
 
 export const SUITS: SuitInfo[] = [
@@ -155,7 +155,7 @@ export interface ArmorSet {
   hat: HatId;
 }
 
-/** Extra chance to shrug off a hit when you wear a full set. */
+/** How much less hits hurt, on top, when you wear a full set. */
 export const SET_BONUS_BLOCK = 0.15;
 
 export const ARMOR_SETS: ArmorSet[] = [

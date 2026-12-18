@@ -189,7 +189,7 @@ const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
   { id: "bow", price: 15 },
   { id: "sword", price: 20 },
   { id: "armor", price: 25 },
-  { id: "coal", price: 2 },
+  { id: "coal", price: 4 },
   { id: "copper", price: 4 },
   { id: "iron", price: 6 },
   { id: "crystal", price: 15 },
@@ -755,6 +755,14 @@ interface InteriorState {
 
 type ChestSlot = { id: InventoryItemId; count: number } | null;
 const CHEST_SLOTS = 50;
+
+/** How often every chest fills up with new treasure: 3 minutes. */
+const CHEST_REFILL_MS = 3 * 60 * 1000;
+
+/** The chest a saved key belongs to (without its refill number). */
+function chestBase(key: string): string {
+  return key.replace(/-(r|day)\d+$/, "");
+}
 
 function readClaimedChests(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
@@ -2429,7 +2437,7 @@ export class Game {
     const drops: Record<string, Array<[InventoryItemId, number, number, number]>> = {
       skeleton: [["bone", 0.8, 1, 2]],
       spider: [["silk", 0.7, 1, 2]],
-      goblin: [["coal", 0.3, 1, 1], ["copper", 0.2, 1, 1], ["apple", 0.2, 1, 1]],
+      goblin: [["coal", 0.1, 1, 1], ["copper", 0.2, 1, 1], ["apple", 0.2, 1, 1]],
       orc: [["iron", 0.6, 1, 2], ["bone", 0.4, 1, 1]],
       wraith: [["crystal", 0.25, 1, 1], ["silk", 0.4, 1, 1]],
     };
@@ -2602,9 +2610,9 @@ export class Game {
       this.setMessage(find === "emerald" ? `WOW, a rare EMERALD! The market pays ${GEM_PRICES.emerald} coins for it.` : `You found GOLD! The market pays ${GEM_PRICES.gold} coins for it.`);
       return;
     }
-    // Ores inside: coal is common, crystal is rare (more of everything down in the mine).
+    // Ores inside: copper is the most common, coal is fairly rare, crystal very rare (more of everything down in the mine).
     const deep = this.area === "world" ? 1 : 1.6;
-    const coal: [InventoryItemId, number, number, number] = upgradeActive("coalBracelet") ? ["coal", 0.9, 2, 3] : ["coal", 0.45 * deep, 1, 2];
+    const coal: [InventoryItemId, number, number, number] = upgradeActive("coalBracelet") ? ["coal", 0.9, 2, 3] : ["coal", 0.18 * deep, 1, 1];
     this.gainMaterials([coal, ["copper", 0.25 * deep, 1, 2], ["iron", 0.15 * deep, 1, 1], ["crystal", 0.03 * luck, 1, 1]], boulder.x, boulder.z);
     inventory = this.inventory;
     const rocks = inventory.rock;
@@ -3157,7 +3165,33 @@ export class Game {
 
   private closeShop() {
     this.shop = undefined;
+    this.endTryOn();
     hideShop();
+  }
+
+  // --- Trying things on in a shop ------------------------------------------------
+
+  /** What you're trying on right now (it goes back when you leave the shop, unless you buy it). */
+  private tryOn?: { hat?: HatId; suit?: SuitId };
+
+  private isTrying(hat?: HatId, suit?: SuitId): boolean {
+    return !!this.tryOn && this.tryOn.hat === hat && this.tryOn.suit === suit;
+  }
+
+  /** Put something on just to see how it looks. */
+  private startTryOn(hat?: HatId, suit?: SuitId) {
+    this.tryOn = { hat, suit };
+    this.player.setHat(hat ?? wornHat());
+    if (suit) this.player.setWearingArmor(true, SUITS.find((x) => x.id === suit)?.colors);
+    else this.applyEquipment();
+  }
+
+  /** Take off whatever you were trying on and put your own things back on. */
+  private endTryOn() {
+    if (!this.tryOn) return;
+    this.tryOn = undefined;
+    this.player.setHat(wornHat());
+    this.applyEquipment();
   }
 
   /** How many of an item you have, counting the one in your hand and armor you're wearing. */
@@ -3223,9 +3257,9 @@ export class Game {
         key: "",
         label: x.label,
         emoji: x.emoji,
-        price: on ? "Wearing ✓" : own ? "Tap to wear" : `${x.price} coins`,
-        note: `Stops ${Math.round(x.block * 100)} of 100 hits${x.what ? ` · ${x.what}` : ""}${setNote(x.id)}`,
-        disabled: !own && coins < x.price,
+        price: on ? "Wearing ✓" : own ? "Tap to wear" : this.isTrying(undefined, x.id) ? `👀 Tap to buy: ${x.price}` : `${x.price} coins`,
+        note: `Hits hurt ${Math.round(x.block * 100)}% less${x.what ? ` · ${x.what}` : ""}${setNote(x.id)}${own ? "" : " · tap to try on"}`,
+        disabled: false,
         active: on,
         onPick: () => this.buyOrWearSuit(x),
       };
@@ -3239,9 +3273,9 @@ export class Game {
         key: "",
         label: h.label,
         emoji: h.emoji,
-        price: on ? "Wearing ✓" : own ? "Tap to wear" : `${h.price} coins`,
-        note: (on ? "Tap to take it off" : own ? "You own this" : "A hat to wear") + setNote(h.id),
-        disabled: !own && coins < h.price,
+        price: on ? "Wearing ✓" : own ? "Tap to wear" : this.isTrying(h.id, undefined) ? `👀 Tap to buy: ${h.price}` : `${h.price} coins`,
+        note: (on ? "Tap to take it off" : own ? "You own this" : "Tap to try it on") + setNote(h.id),
+        disabled: false,
         active: on,
         onPick: () => this.buyOrWearHat(h),
       };
@@ -3256,9 +3290,9 @@ export class Game {
         key: "",
         label: set.name,
         emoji: `${suit.emoji}${hat.emoji}`,
-        price: on ? "Wearing ✓" : cost === 0 ? "Tap to wear" : `${cost} coins`,
-        note: `${suit.label} + ${hat.label} · stops ${Math.round(Math.min(0.9, suit.block + SET_BONUS_BLOCK) * 100)} of 100 hits`,
-        disabled: !on && coins < cost,
+        price: on ? "Wearing ✓" : cost === 0 ? "Tap to wear" : this.isTrying(set.hat, set.suit) ? `👀 Tap to buy: ${cost}` : `${cost} coins`,
+        note: `${suit.label} + ${hat.label} · hits hurt ${Math.round(Math.min(0.85, suit.block + SET_BONUS_BLOCK) * 100)}% less${cost > 0 ? " · tap to try on" : ""}`,
+        disabled: false,
         active: on,
         onPick: () => this.buyOrWearSet(set),
       };
@@ -3277,8 +3311,8 @@ export class Game {
       SELL: { title: "SELL", slots: sell, color: "#9fe6a0" },
       UPGRADES: { title: "UPGRADES", slots: upgrades },
       HATS: { title: "HATS", slots: hats },
-      ARMOR: { title: "ARMOR (wear one set at a time; it can stop monster hits)", slots: suits },
-      SETS: { title: "MATCHING SETS (armor + hat: shrug off 15% more hits!)", slots: sets, color: "#ffd6f0" },
+      ARMOR: { title: "ARMOR (wear one at a time; monster hits hurt you less)", slots: suits },
+      SETS: { title: "MATCHING SETS (armor + hat: hits hurt 15% less on top!)", slots: sets, color: "#ffd6f0" },
     };
     const page = this.shop?.page ?? 0;
     const store = STORES[this.shop?.store ?? ""];
@@ -3295,6 +3329,7 @@ export class Game {
         },
       },
       popup: this.sellPopup(),
+      peek: !!this.tryOn,
       note: this.shopPages()[page] === "SELL" ? "The tool in your hand and armor you're wearing aren't counted for selling. Switch to another item first if you want to sell it." : undefined,
       footer: "→ next box · ← back · tap a slot (or press its key) · B or Esc to leave the shop",
     };
@@ -3341,16 +3376,23 @@ export class Game {
       this.shop!.message = (wornSuit() ? `${who}: The ${x.label} fits you perfectly!` : `${who}: Armor off. Tap it again to put it back on.`) + this.setCheer();
       return;
     }
-    const coins = getCoins(this.registry.get("coins"));
-    if (coins < x.price) {
-      this.shop!.message = `${who}: The ${x.label} costs ${x.price} coins.`;
+    // First tap: try it on. Second tap: buy it.
+    if (!this.isTrying(undefined, x.id)) {
+      this.startTryOn(undefined, x.id);
+      this.shop!.message = `${who}: Ooh, the ${x.label} looks great on you! Tap it again to buy it for ${x.price} coins.`;
       return;
     }
+    const coins = getCoins(this.registry.get("coins"));
+    if (coins < x.price) {
+      this.shop!.message = `${who}: The ${x.label} costs ${x.price} coins. You have ${coins}.`;
+      return;
+    }
+    this.tryOn = undefined;
     this.registry.set("coins", changeCoins(coins, -x.price));
     addSuit(x.id);
     this.wearArmorSuit(x.id);
     playQuestComplete();
-    this.shop!.message = `${who}: ${x.emoji} ${x.label}! You're wearing it now. It stops ${Math.round(x.block * 100)} of 100 hits.${x.what ? ` ${x.what}!` : ""}` + this.setCheer();
+    this.shop!.message = `${who}: ${x.emoji} ${x.label}! You're wearing it now. Hits hurt ${Math.round(x.block * 100)}% less.${x.what ? ` ${x.what}!` : ""}` + this.setCheer();
   }
 
   private buyOrWearHat(h: HatInfo) {
@@ -3360,11 +3402,18 @@ export class Game {
       this.shop!.message = (wornHat() ? `${this.shopkeeper()}: Ooh, the ${h.label} looks great on you!` : `${this.shopkeeper()}: Hat off! Tap any hat you own to wear it again.`) + this.setCheer();
       return;
     }
-    const coins = getCoins(this.registry.get("coins"));
-    if (coins < h.price) {
-      this.shop!.message = `${this.shopkeeper()}: The ${h.label} costs ${h.price} coins.`;
+    // First tap: try it on. Second tap: buy it.
+    if (!this.isTrying(h.id, undefined)) {
+      this.startTryOn(h.id, undefined);
+      this.shop!.message = `${this.shopkeeper()}: The ${h.label} suits you! Tap it again to buy it for ${h.price} coins.`;
       return;
     }
+    const coins = getCoins(this.registry.get("coins"));
+    if (coins < h.price) {
+      this.shop!.message = `${this.shopkeeper()}: The ${h.label} costs ${h.price} coins. You have ${coins}.`;
+      return;
+    }
+    this.tryOn = undefined;
     this.registry.set("coins", changeCoins(coins, -h.price));
     addHat(h.id);
     wearHat(h.id);
@@ -3387,11 +3436,18 @@ export class Game {
   private buyOrWearSet(set: ArmorSet) {
     const who = this.shopkeeper();
     const cost = this.setPrice(set);
-    const coins = getCoins(this.registry.get("coins"));
-    if (cost > coins) {
-      this.shop!.message = `${who}: The ${set.name} costs ${cost} coins.`;
+    // First tap on a set you don't have: try the whole thing on. Second tap: buy it.
+    if (cost > 0 && !this.isTrying(set.hat, set.suit)) {
+      this.startTryOn(set.hat, set.suit);
+      this.shop!.message = `${who}: The whole ${set.name}! You look amazing. Tap it again to buy it for ${cost} coins.`;
       return;
     }
+    const coins = getCoins(this.registry.get("coins"));
+    if (cost > coins) {
+      this.shop!.message = `${who}: The ${set.name} costs ${cost} coins. You have ${coins}.`;
+      return;
+    }
+    this.tryOn = undefined;
     if (cost > 0) {
       this.registry.set("coins", changeCoins(coins, -cost));
       if (!ownsSuit(set.suit)) addSuit(set.suit);
@@ -3407,7 +3463,7 @@ export class Game {
   /** " ✨ FULL SET!" when the hat and armor you're wearing match. */
   private setCheer(): string {
     const set = activeSet();
-    return set ? ` ✨ FULL ${set.name.toUpperCase()}! You shrug off ${Math.round(SET_BONUS_BLOCK * 100)}% more hits.` : "";
+    return set ? ` ✨ FULL ${set.name.toUpperCase()}! Hits hurt ${Math.round(SET_BONUS_BLOCK * 100)}% less on top.` : "";
   }
 
   /** Put on an armor set (plain armor goes back in your bag), or take it off. */
@@ -3428,9 +3484,9 @@ export class Game {
     const shoes: GearItem[] = SHOES.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `shoes:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: wornShoes() === id, note: upgrade(id).what }));
     const armor: GearItem[] = [];
     if (wearingArmor || this.inventory.armor > 0) {
-      armor.push({ key: "armor", label: "Armor", icon: getItemIconUrl("armor"), on: wearingArmor && !wornSuit(), note: `Stops ${Math.round(PLAIN_ARMOR_BLOCK * 100)} of 100 hits` });
+      armor.push({ key: "armor", label: "Armor", icon: getItemIconUrl("armor"), on: wearingArmor && !wornSuit(), note: `Hits hurt ${Math.round(PLAIN_ARMOR_BLOCK * 100)}% less` });
     }
-    for (const x of SUITS) if (ownsSuit(x.id)) armor.push({ key: `suit:${x.id}`, label: x.label, emoji: x.emoji, on: wornSuit()?.id === x.id, note: `Stops ${Math.round(x.block * 100)} of 100 hits${x.what ? ` · ${x.what}` : ""}` });
+    for (const x of SUITS) if (ownsSuit(x.id)) armor.push({ key: `suit:${x.id}`, label: x.label, emoji: x.emoji, on: wornSuit()?.id === x.id, note: `Hits hurt ${Math.round(x.block * 100)}% less${x.what ? ` · ${x.what}` : ""}` });
     const trinkets: GearItem[] = TRINKETS.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `trinket:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: isTrinketOn(id), note: upgrade(id).what }));
     return {
       sections: [
@@ -3500,22 +3556,25 @@ export class Game {
     this.floatText("+1 🪶 feather", this.player.pos.x, 2.3, this.player.pos.z, "#f4f1e8");
   }
 
-  /** A monster hit you: your armor might stop it. */
+  /** A monster hit you: armor never stops a hit, but it makes it hurt less. */
   private hurtPlayer(damage: number, fromX: number, fromZ: number) {
     const p = this.player;
     const suit = wornSuit();
-    const armorBlock = suit ? suit.block : this.registry.get("armorEquipped") === true ? PLAIN_ARMOR_BLOCK : 0;
-    // The Dragon Scale Charm adds a bit more on top (with or without armor).
-    // ...and so does wearing a full armor set (matching hat and armor).
-    const block = Math.min(0.9, armorBlock + (upgradeActive("dragonScale") ? 0.15 : 0) + (activeSet() ? SET_BONUS_BLOCK : 0));
-    if (block > 0 && Math.random() < block) {
-      p.shrugOff(fromX, fromZ, this.now);
+    // How much less a hit hurts: from your armor, the Dragon Scale Charm, and a full matching set.
+    const less = this.armorProtection();
+    const hurt = Math.max(0.05, Math.round(damage * (1 - less) * 20) / 20);
+    if (p.takeDamage(hurt, fromX, fromZ, this.now) && less > 0) {
       // Feather Armor loses a feather when it takes a hit.
       if (suit?.id === "featherSuit" && Math.random() < 0.5) this.dropFeather();
-      this.setMessage(`Clang! Your ${suit ? suit.label : armorBlock > 0 ? "armor" : "Dragon Scale Charm"} stopped the hit!`);
-      return;
+      this.floatText(`🛡 -${Math.round(less * 100)}%`, p.pos.x, 2.4, p.pos.z, "#cfe8ff", 700);
     }
-    p.takeDamage(damage, fromX, fromZ, this.now);
+  }
+
+  /** How much less monster hits hurt you (0 to 0.85). */
+  private armorProtection(): number {
+    const suit = wornSuit();
+    const armor = suit ? suit.block : this.registry.get("armorEquipped") === true ? PLAIN_ARMOR_BLOCK : 0;
+    return Math.min(0.85, armor + (upgradeActive("dragonScale") ? 0.15 : 0) + (activeSet() ? SET_BONUS_BLOCK : 0));
   }
 
   /** Turn on what the upgrades you own do. */
@@ -3952,22 +4011,37 @@ export class Game {
       scene.add(this.player.rig.root);
 
       const level = spot.variant === "dungeon" ? (DUNGEONS.find((d) => `dungeon-${d.id}` === spot.id)?.level ?? 1) : 0;
-      // A dungeon's treasure fills up again every day, so you can come back for more.
-      const chestKey = level ? `${spot.id}-day${getClock().day}` : spot.id;
+      // Every chest fills up with new treasure every 3 minutes, so you can come back for more
+      // (a house you built just stores your things).
+      const ownHouse = spot.id.startsWith("player-house");
+      const chestKey = ownHouse ? spot.id : `${spot.id}-r${Math.floor(Date.now() / CHEST_REFILL_MS)}`;
       const rng = new Rng(chestKey);
-      // Usually about 4 things: supplies and maybe some gear (never gold or gems), in random slots.
+      // A random mix in random slots: different things and different amounts every time it refills.
       const loot: ChestSlot[] = Array.from({ length: CHEST_SLOTS }, () => null);
       const pool: Array<[InventoryItemId, number, number]> = level
         ? [
-            // Dungeon treasure: the good stuff, more of it the harder the dungeon.
-            ["iron", level, 2 * level], ["copper", level, 3 * level], ["coal", 2, 4 * level], ["crystal", 1, level],
-            ["gold", 1, level], ["emerald", 1, level], ["food", 2, 4], ["silk", 1, 2 * level], ["bone", 1, 2 * level],
+            // Dungeon treasure: the good stuff (they're hard!), lots more of it the harder the dungeon.
+            ["iron", 2 * level, 4 * level], ["copper", 2 * level, 5 * level], ["coal", 1, level + 1], ["crystal", level, 2 * level],
+            ["emerald", 1, level + 1], ["food", 3, 6], ["silk", level, 3 * level], ["bone", level, 3 * level],
+            ["healPotion", 1, 2], ["strengthPotion", 1, 2], ["speedPotion", 1, 2], ["goldenApple", 1, Math.max(1, level - 1)],
           ]
         : [
-            ["food", 1, 3], ["wood", 2, 6], ["rock", 2, 6], ["fish", 1, 3],
+            // House chests: a different mix every refill, from all sorts of things.
+            ["food", 1, 4], ["wood", 2, 8], ["rock", 2, 8], ["fish", 1, 4], ["apple", 1, 5], ["feather", 1, 4], ["shell", 1, 3],
+            ["coal", 1, 1], ["copper", 1, 3], ["iron", 1, 2], ["silk", 1, 3], ["bone", 1, 3], ["healPotion", 1, 1], ["speedPotion", 1, 1],
             ["sword", 1, 1], ["bow", 1, 1], ["axe", 1, 1], ["pickaxe", 1, 1], ["fishingRod", 1, 1], ["shield", 1, 1], ["armor", 1, 1],
           ];
-      const stacks = level ? 3 + level + (upgradeActive("treasureCompass") ? 2 : 0) : rng.pick([3, 4, 4, 4, 5]);
+      const stacks = level ? 5 + level + (upgradeActive("treasureCompass") ? 2 : 0) : rng.pick([3, 4, 4, 5, 5, 6]);
+      // Sometimes a house chest has something rare in it too.
+      if (!level && rng.frac() < 0.4) {
+        const [id, min, max] = rng.pick<[InventoryItemId, number, number]>([["gold", 1, 3], ["emerald", 1, 1], ["crystal", 1, 2], ["goldenApple", 1, 1], ["strengthPotion", 1, 1]]);
+        loot[rng.between(0, CHEST_SLOTS - 1)] = { id, count: rng.between(min, max) };
+      }
+      // Every dungeon chest always has a big pile of gold, bigger for harder dungeons and higher levels.
+      if (level) {
+        const gold = rng.between(3 * level, 6 * level) + Math.floor(playerLevel() / 2);
+        loot[rng.between(0, CHEST_SLOTS - 1)] = { id: "gold", count: gold };
+      }
       for (let k = 0; k < stacks && pool.length; k++) {
         const [id, min, max] = pool.splice(rng.between(0, pool.length - 1), 1)[0];
         let slot = rng.between(0, CHEST_SLOTS - 1);
@@ -3977,7 +4051,7 @@ export class Game {
       // A house you built has an empty chest for storing your things, not loot.
       const claimed = level
         ? readClaimedChests(this.registry.get("claimedChests")).includes(chestKey)
-        : spot.id.startsWith("player-house") || isChestClaimed(door.buildingId) || readClaimedChests(this.registry.get("claimedChests")).includes(spot.id);
+        : ownHouse || readClaimedChests(this.registry.get("claimedChests")).includes(chestKey);
       this.interior = {
         room,
         scene,
@@ -3986,9 +4060,9 @@ export class Game {
         buildingId: door.buildingId,
         chestOpen: claimed,
         chestClaimed: claimed,
-        storage: readStorageMap(this.registry.get("houseStorage"))[chestKey] ?? Array.from({ length: CHEST_SLOTS }, () => null),
+        storage: this.chestStorage(spot.id, chestKey),
         loot,
-        lootCoins: level ? rng.between(20 * level, 35 * level) : rng.between(6, 14),
+        lootCoins: level ? Math.round(rng.between(50 * level, 90 * level) * (1 + 0.1 * (playerLevel() - 1))) : rng.between(6, 14),
         dungeonLevel: level || undefined,
       };
       this.spawnDungeonMonsters(level, room, rng);
@@ -4167,7 +4241,9 @@ export class Game {
         if (slot && !state.storage[i]) state.storage[i] = { ...slot };
       });
       this.registry.set("coins", changeCoins(this.registry.get("coins"), state.lootCoins));
-      this.registry.set("claimedChests", [...readClaimedChests(this.registry.get("claimedChests")), state.houseId]);
+      // Remember this refill was opened (and forget older ones of the same chest).
+      const base = chestBase(state.houseId);
+      this.registry.set("claimedChests", [...readClaimedChests(this.registry.get("claimedChests")).filter((key) => chestBase(key) !== base), state.houseId]);
       this.saveStorage();
       this.floatText(`+${state.lootCoins} coins`, state.room.chest.x, 1.4, state.room.chest.z, "#ffe08a");
       this.openChestScreen(`Treasure! You found ${state.lootCoins} coins, and there's more in the chest. Tap an item, then tap your stuff to take it.`);
@@ -4179,8 +4255,19 @@ export class Game {
   private saveStorage() {
     const state = this.interior!;
     const map = readStorageMap(this.registry.get("houseStorage"));
+    // Only the newest refill of a chest is kept (so the save doesn't fill up with old ones).
+    const base = chestBase(state.houseId);
+    for (const key of Object.keys(map)) if (key !== state.houseId && chestBase(key) === base) delete map[key];
     map[state.houseId] = state.storage;
     this.registry.set("houseStorage", map);
+  }
+
+  /** What's in a chest: anything you left in it before the last refill stays in it. */
+  private chestStorage(spotId: string, chestKey: string): ChestSlot[] {
+    const map = readStorageMap(this.registry.get("houseStorage"));
+    if (map[chestKey]) return map[chestKey];
+    const old = Object.keys(map).find((key) => chestBase(key) === spotId);
+    return old ? map[old].map((slot) => (slot ? { ...slot } : null)) : Array.from({ length: CHEST_SLOTS }, () => null);
   }
 
   // --- Inventory screen, saving, retry -------------------------------------------

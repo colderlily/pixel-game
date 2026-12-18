@@ -66,18 +66,18 @@ const HOW_TO_USE = [
   "🌙 Monsters only come out at night. In the daytime they hide away.",
   "🏅 QUEST REWARDS: Quests give coins and materials. Some teach you moves: Jump Slash (Smith Cinder), Double Jump (Ranger Ash). Bridge Sage gives a Wind Cape to run faster. See them on the GEAR tab.",
   "🏪 GRAND BAZAAR: A big purple shop building in the Starter Village (north of the square). Walk in the door: Trader Tobias, behind the counter, sells supplies, materials, armor sets, every hat, and 6 special upgrades you can only get there (Coin Pouch, Healing Ring, Lumberjack Gloves, Rock Hammer, Racing Saddle, Treasure Compass). It buys your stuff too.",
-  "🛡 ARMOR: Armor can stop monster hits. Plain armor stops 20 of 100 hits; the Dragon Scale Armor stops 65! Wear it from the GEAR tab (P).",
+  "🛡 ARMOR: Armor makes monster hits hurt less (it never stops them). Plain armor: 20% less; Dragon Scale Armor: 65% less; Rainbow Armor: 75% less! Wear it from the GEAR tab (P).",
   "🏘 STARTER VILLAGE: A big village on huge Starter Isle, far to the south. It's first on the warp menu (J). Baker Bea has a shop there, and Chief Oren and Guard Rex have quests.",
   "🌿 MEADOWLANDS: Greenmeadow and the islands around it (Hearth Isle, Harvest Isle, Whisperwood, North Light, South Light, Tidewatch, Crown Isle and Training Isle).",
   "🐉 DRAGON VILLAGE: A big village on Dragon's Rest (warp there with J, under VILLAGES). Dragon Trader Drake sells dragon upgrades, new armor and new hats.",
-  "✨ ARMOR SETS: Wear the matching hat with an armor (like Knight Helmet + Chainmail) and you shrug off 15% more hits. The shop tells you which hat goes with which armor.",
+  "✨ ARMOR SETS: Wear the matching hat with an armor (like Knight Helmet + Chainmail) and hits hurt 15% less on top. The shop tells you which hat goes with which armor.",
   "🐉 DRAGONVALE: The far islands out east, from Frostpeak down to Dragon's Rest, plus Rainbow Isle. Warp there with J (look under DRAGONVALE).",
   "🌅 SUNSET ISLES: Eight islands far, far, FAR away west of Greenmeadow (Cloud Peak, Candy Isle, Jungle Isle, Volcano Isle, Desert Dunes, Crystal Isle, Pirate Cove and Moonlight Isle), plus Sunset Isle with Sunset Village and Shelly's shop. Warp there with J (look under SUNSET ISLES). They have 16 new quests and 6 dungeons!",
   "🗺 The map (M) shows just the place you're in: the home islands, Starter Isle, or the far island you warped to.",
   "🌀 WARP STONES: Every island has a glowing purple warp stone. Press J anywhere outside (or press E at a warp stone), then pick any island to warp there. The eight FAR islands (Frostpeak, Whale Rock, Sunstone Isle, Mushroom Marsh, Coral Reef, Lantern Isle, Pebble Cove and Dragon's Rest) are far, far away with no bridges: warping is the only way to get there!",
   "🛍 ISLAND SHOPS: Blacksmith Brann (Frostpeak), Fruit Seller Mango (Sunstone), Potion Brewer Hazel (Mushroom Marsh), Gem Trader Zara (Dragon's Rest) and Wick (Lantern Isle).",
   "🧪 POTIONS: Z = Healing Potion, X = Speed Potion, V = Strength Potion, N = Golden Apple. Or tap Drink on the ITEMS page.",
-  "💀 DUNGEONS: Goblin Hollow ★ (Harvest Isle), Spider Den ★★ (Whisperwood) and Bone Crypt ★★★ (Tidewatch). Walk in through the stone gate, beat every monster and the big boss, then open the treasure chest. The treasure fills up again every day.",
+  "💀 DUNGEONS: Goblin Hollow ★ (Harvest Isle), Spider Den ★★ (Whisperwood) and Bone Crypt ★★★ (Tidewatch). Walk in through the stone gate, beat every monster and the big boss, then open the treasure chest for lots of gold. Every chest (in dungeons and houses) fills up with new treasure every 3 minutes!",
   "🎯 TRAINING ISLE: South of Greenmeadow (3 bridges lead there). Hit the straw dummies with your sword, axe or pickaxe to practice. They never fight back, and no monsters go there.",
   "🏠 BUILD A HOUSE: With 50 rocks (stone house) or 50 wood (wooden house), stand on open ground and press U. It goes up just north of you.",
   "   Your house has two floors: take the stairs inside up to the loft, then press E at the loft door to step out onto the balcony (E at the balcony door goes back in).",
@@ -1191,22 +1191,22 @@ let lastHearts = "";
 /** Draws the health bar as hearts; hp counts hearts and moves in halves. */
 function setHearts(hp: number, maxHp: number) {
   if (!root) return;
-  const key = `${hp}/${maxHp}`;
+  const key = `${hp.toFixed(2)}/${maxHp}`;
   const entry = ensureLine("hp", { x: 6, y: 5, fontSize: 10 });
   if (key !== lastHearts) {
     lastHearts = key;
     const hearts: string[] = [];
     for (let i = 0; i < maxHp; i++) {
       const fill = Math.max(0, Math.min(1, hp - i));
-      // Half hearts clip the red to the left 3.5 pixels.
-      const clipWidth = fill >= 1 ? 7 : fill >= 0.5 ? 3.5 : 0;
+      // Part of a heart shows just that much red (armor makes hits take away small pieces).
+      const clipWidth = Math.round(fill * 7 * 4) / 4;
       hearts.push(
         `<svg viewBox="0 0 7 6" width="1.4em" height="1.2em" shape-rendering="crispEdges" style="margin-right:0.2em;filter:drop-shadow(1px 1px 0 #000)">` +
           `${HEART_EMPTY}<svg x="0" y="0" width="${clipWidth}" height="6">${HEART_FULL}${clipWidth ? HEART_SHINE : ""}</svg></svg>`,
       );
     }
     entry.el.innerHTML = hearts.join("");
-    entry.el.setAttribute("aria-label", `Health ${hp} of ${maxHp} hearts`);
+    entry.el.setAttribute("aria-label", `Health ${Math.round(hp * 10) / 10} of ${maxHp} hearts`);
   }
   entry.el.style.display = "flex";
   applyLine(entry, getScale());
