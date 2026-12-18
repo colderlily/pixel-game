@@ -18,7 +18,14 @@ export type UpgradeId =
   | "rockHammer"
   | "racingSaddle"
   | "treasureCompass"
-  | "coalBracelet";
+  | "coalBracelet"
+  // Sold only at the Dragon Village shop
+  | "dragonBlade"
+  | "dragonScale"
+  | "vampireFang"
+  | "potionBelt"
+  | "appleBasket"
+  | "fishNet";
 
 export interface UpgradeInfo {
   id: UpgradeId;
@@ -30,6 +37,8 @@ export interface UpgradeInfo {
   what: string;
   /** Only sold at the Grand Bazaar in the Starter Village. */
   bazaar?: boolean;
+  /** Only sold at the Dragon Village shop on Dragon's Rest. */
+  dragon?: boolean;
 }
 
 export const UPGRADES: UpgradeInfo[] = [
@@ -51,11 +60,19 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "racingSaddle", label: "Racing Saddle", emoji: "🏇", price: 140, max: 1, what: "Your horse runs even faster", bazaar: true },
   { id: "coalBracelet", label: "Coal Bracelet", emoji: "📿", price: 120, max: 1, what: "Almost every boulder you mine gives 2-3 coal" },
   { id: "treasureCompass", label: "Treasure Compass", emoji: "🧭", price: 130, max: 1, what: "Dungeon treasure has 2 more piles of loot", bazaar: true },
+  // New at the Dragon Village shop
+  { id: "dragonBlade", label: "Dragonfire Blade", emoji: "🔥", price: 220, max: 1, what: "Sword hits do triple damage", dragon: true },
+  { id: "dragonScale", label: "Dragon Scale Charm", emoji: "🐲", price: 180, max: 1, what: "15% more chance to shrug off a hit", dragon: true },
+  { id: "vampireFang", label: "Vampire Fang", emoji: "🦷", price: 160, max: 1, what: "Defeating a monster sometimes heals 1 heart", dragon: true },
+  { id: "potionBelt", label: "Potion Belt", emoji: "🧪", price: 90, max: 1, what: "Potions last twice as long", dragon: true },
+  { id: "appleBasket", label: "Apple Basket", emoji: "🧺", price: 60, max: 1, what: "Every tree you chop drops 1-2 apples", dragon: true },
+  { id: "fishNet", label: "Fishing Net", emoji: "🥅", price: 80, max: 1, what: "Catch 1 extra fish every time", dragon: true },
 ];
 
 export type HatId =
   | "straw" | "party" | "flower" | "cowboy" | "wizard" | "pirate" | "top" | "crown"
-  | "viking" | "chef" | "bunny" | "beanie" | "knight" | "dragonHorns";
+  | "viking" | "chef" | "bunny" | "beanie" | "knight" | "dragonHorns"
+  | "frostCrown" | "lavaHelm" | "captainHat" | "shadowHood" | "rainbowHalo";
 
 export interface HatInfo {
   id: HatId;
@@ -64,6 +81,8 @@ export interface HatInfo {
   price: number;
   /** Only sold at the Grand Bazaar in the Starter Village. */
   bazaar?: boolean;
+  /** Only sold at the Dragon Village shop. */
+  dragon?: boolean;
 }
 
 export const HATS: HatInfo[] = [
@@ -81,11 +100,18 @@ export const HATS: HatInfo[] = [
   { id: "viking", label: "Viking Helmet", emoji: "🪖", price: 45, bazaar: true },
   { id: "knight", label: "Knight Helmet", emoji: "⛑️", price: 60, bazaar: true },
   { id: "dragonHorns", label: "Dragon Horns", emoji: "🐲", price: 120, bazaar: true },
+  // New at the Dragon Village shop
+  { id: "frostCrown", label: "Frost Crown", emoji: "❄️", price: 90, dragon: true },
+  { id: "lavaHelm", label: "Lava Helmet", emoji: "🌋", price: 110, dragon: true },
+  { id: "captainHat", label: "Captain's Hat", emoji: "⚓", price: 70, dragon: true },
+  { id: "shadowHood", label: "Shadow Hood", emoji: "🌑", price: 120, dragon: true },
+  { id: "rainbowHalo", label: "Rainbow Halo", emoji: "🌈", price: 200, dragon: true },
 ];
 
 // --- Armor sets (sold at the Grand Bazaar; wear one at a time) ------------------
 
-export type SuitId = "leather" | "featherSuit" | "chainmail" | "goldSuit" | "crystalSuit" | "dragonSuit";
+export type SuitId = "leather" | "featherSuit" | "chainmail" | "goldSuit" | "crystalSuit" | "dragonSuit"
+  | "pirateSuit" | "frostSuit" | "lavaSuit" | "shadowSuit" | "rainbowSuit";
 
 export interface SuitInfo {
   id: SuitId;
@@ -96,6 +122,8 @@ export interface SuitInfo {
   block: number;
   /** Something extra it does. */
   what?: string;
+  /** Only sold at the Dragon Village shop. */
+  dragon?: boolean;
   colors: { body: number; shoulder: number; trim: number };
 }
 
@@ -109,7 +137,48 @@ export const SUITS: SuitInfo[] = [
   { id: "goldSuit", label: "Gold Armor", emoji: "🟨", price: 160, block: 0.45, colors: { body: 0xf2c230, shoulder: 0xd9a520, trim: 0xd9342b } },
   { id: "crystalSuit", label: "Crystal Armor", emoji: "💠", price: 250, block: 0.55, colors: { body: 0x7fd8f0, shoulder: 0x4fb8e0, trim: 0xe8f8ff } },
   { id: "dragonSuit", label: "Dragon Scale Armor", emoji: "🐉", price: 400, block: 0.65, colors: { body: 0x2f8a4a, shoulder: 0x1f6a36, trim: 0xe84a2a } },
+  // New at the Dragon Village shop
+  { id: "pirateSuit", label: "Pirate Captain's Coat", emoji: "🏴‍☠️", price: 150, block: 0.4, dragon: true, colors: { body: 0x8a1f2a, shoulder: 0x1d1d1d, trim: 0xf2c230 } },
+  { id: "frostSuit", label: "Frost Armor", emoji: "❄️", price: 260, block: 0.5, dragon: true, colors: { body: 0xd8f0ff, shoulder: 0x9fd0f0, trim: 0x4a8ad9 } },
+  { id: "lavaSuit", label: "Lava Armor", emoji: "🌋", price: 340, block: 0.6, dragon: true, colors: { body: 0x3a2a26, shoulder: 0x241a18, trim: 0xff6a1a } },
+  { id: "shadowSuit", label: "Shadow Armor", emoji: "🌑", price: 420, block: 0.65, dragon: true, colors: { body: 0x2a2440, shoulder: 0x16122a, trim: 0xa07aff } },
+  { id: "rainbowSuit", label: "Rainbow Armor", emoji: "🌈", price: 600, block: 0.75, dragon: true, colors: { body: 0xff6ab0, shoulder: 0x6ad0ff, trim: 0xffe04a } },
 ];
+
+// --- Armor sets: wear the matching hat with an armor for a bonus ------------------
+
+export interface ArmorSet {
+  name: string;
+  suit: SuitId;
+  hat: HatId;
+}
+
+/** Extra chance to shrug off a hit when you wear a full set. */
+export const SET_BONUS_BLOCK = 0.15;
+
+export const ARMOR_SETS: ArmorSet[] = [
+  { name: "Cowboy Set", suit: "leather", hat: "cowboy" },
+  { name: "Sky Set", suit: "featherSuit", hat: "flower" },
+  { name: "Knight Set", suit: "chainmail", hat: "knight" },
+  { name: "Royal Set", suit: "goldSuit", hat: "crown" },
+  { name: "Wizard Set", suit: "crystalSuit", hat: "wizard" },
+  { name: "Dragon Set", suit: "dragonSuit", hat: "dragonHorns" },
+  { name: "Pirate Set", suit: "pirateSuit", hat: "captainHat" },
+  { name: "Frost Set", suit: "frostSuit", hat: "frostCrown" },
+  { name: "Lava Set", suit: "lavaSuit", hat: "lavaHelm" },
+  { name: "Shadow Set", suit: "shadowSuit", hat: "shadowHood" },
+  { name: "Rainbow Set", suit: "rainbowSuit", hat: "rainbowHalo" },
+];
+
+/** The armor set you're wearing all of, if any. */
+export function activeSet(): ArmorSet | undefined {
+  return ARMOR_SETS.find((set) => set.suit === suitOn && set.hat === worn);
+}
+
+/** The set an armor or a hat belongs to. */
+export function setFor(id: SuitId | HatId): ArmorSet | undefined {
+  return ARMOR_SETS.find((set) => set.suit === id || set.hat === id);
+}
 
 /** Shoes: wear one pair at a time. */
 export const SHOES: UpgradeId[] = ["boots", "springs"];

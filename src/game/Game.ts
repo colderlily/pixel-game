@@ -132,7 +132,7 @@ import { addPlayerHouse, getPlayerHouses, isPickaxeGranted, markPickaxeGranted }
 import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
 import { hideShop, showShop, type ShopPopup, type ShopSection, type ShopSlot, type ShopView } from "./shopUi";
 import { hideChest, showChest, type ChestView } from "./chestUi";
-import { addSuit, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
+import { activeSet, addSuit, SET_BONUS_BLOCK, setFor, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
 type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR";
 import { isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
@@ -205,6 +205,9 @@ const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
 ];
 // (A and D turn the shop's pages, so they aren't sell keys.)
 /** Places on the map: the home islands (all joined by bridges), and the islands you can only warp to. */
+/** Somewhere the warp menu can send you: a warp stone, or the middle village. */
+type WarpSpot = (typeof WARP_STONES)[number] & { village?: boolean };
+
 interface MapRegion {
   key: string;
   x: number;
@@ -225,8 +228,8 @@ const AWAY_REGION: MapRegion = (() => {
   const y1 = Math.max(...away.map((i) => i.y + i.radiusY)) + pad + 8; // room for the bottom names
   return { key: "away", x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 })();
-/** Westvania, the far, far, FAR away west islands: their own map. */
-const WEST_SET = new Set<string>(WEST_IDS);
+/** The Sunset Isles, the far, far, FAR away west islands: their own map. */
+const WEST_SET = new Set<string>([...WEST_IDS, "sunset"]);
 const WEST_REGION: MapRegion = (() => {
   const west = ISLANDS.filter((i) => WEST_SET.has(i.id));
   const pad = 6;
@@ -294,6 +297,24 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
     stock: [
       { id: "food", price: 4, count: 1 }, { id: "food", price: 18, count: 5 }, { id: "apple", price: 4, count: 1 },
       { id: "goldenApple", price: 40, count: 1 }, { id: "healPotion", price: 20, count: 1 }, { id: "wood", price: 15, count: 10 },
+      { id: "fishingRod", price: 14, count: 1 }, { id: "axe", price: 18, count: 1 }, { id: "pickaxe", price: 18, count: 1 },
+    ],
+  },
+  "Dragon Trader Drake": {
+    title: "🐉 DRAKE'S DRAGON SHOP · DRAGON VILLAGE",
+    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS"],
+    greeting: "Dragon Trader Drake: Welcome to Dragon Village! Check out my dragon upgrades, the best in all the seas.",
+    stock: [
+      { id: "food", price: 18, count: 5 }, { id: "healPotion", price: 20, count: 1 }, { id: "strengthPotion", price: 28, count: 1 },
+      { id: "goldenApple", price: 40, count: 1 }, { id: "iron", price: 30, count: 2 }, { id: "crystal", price: 45, count: 1 },
+    ],
+  },
+  "Shell Seller Shelly": {
+    title: "🌅 SHELLY'S SUNSET SHOP · SUNSET VILLAGE",
+    greeting: "Shell Seller Shelly: Welcome to the Sunset Shop! Supplies for brave explorers.",
+    stock: [
+      { id: "food", price: 18, count: 5 }, { id: "healPotion", price: 20, count: 1 }, { id: "speedPotion", price: 22, count: 1 },
+      { id: "strengthPotion", price: 28, count: 1 }, { id: "goldenApple", price: 40, count: 1 }, { id: "wood", price: 15, count: 10 },
       { id: "fishingRod", price: 14, count: 1 }, { id: "axe", price: 18, count: 1 }, { id: "pickaxe", price: 18, count: 1 },
     ],
   },
@@ -2031,7 +2052,7 @@ export class Game {
 
   /** Sword damage multiplier: the Sword Sharpener, and a Strength Potion (or Golden Apple) while it lasts. */
   private swordBoost(): number {
-    return (upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
+    return (upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
   }
 
   /** Drink a potion (or eat a Golden Apple). */
@@ -2050,8 +2071,9 @@ export class Game {
       p.heal(3);
       this.strengthUntil = Math.max(this.strengthUntil, this.now + 20000);
     }
-    if (id === "speedPotion") this.speedUntil = this.now + 45000;
-    if (id === "strengthPotion") this.strengthUntil = this.now + 45000;
+    const lasts = upgradeActive("potionBelt") ? 90000 : 45000;
+    if (id === "speedPotion") this.speedUntil = this.now + lasts;
+    if (id === "strengthPotion") this.strengthUntil = this.now + lasts;
     this.applyUpgrades();
     this.floatText(`${this.itemLabel(id)}!`, p.pos.x, 2.4, p.pos.z, "#9fe6ff", 1200);
     this.toast(`${this.itemLabel(id)}: ${info.what}.`, 3000);
@@ -2187,6 +2209,11 @@ export class Game {
 
   private onEnemyKilled(enemy: Enemy) {
     this.kills++;
+    // The Vampire Fang: sometimes a defeated monster heals you.
+    if (upgradeActive("vampireFang") && !this.player.isDead && this.player.hp < this.player.maxHp && Math.random() < 0.3) {
+      this.player.heal(1);
+      this.floatText("+1 ❤️", this.player.pos.x, 2, this.player.pos.z, "#ff8a9a");
+    }
     // Monsters drop materials too.
     const drops: Record<string, Array<[InventoryItemId, number, number, number]>> = {
       skeleton: [["bone", 0.8, 1, 2]],
@@ -2248,7 +2275,7 @@ export class Game {
     this.world.stumps.add(stump);
     const woodCount = upgradeActive("lumberGloves") ? 5 : 3;
     for (let i = 0; i < woodCount; i++) this.spawnPickup("wood", tree.x + (i - (woodCount - 1) / 2) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
-    const extra = this.gainMaterials([["apple", 0.4, 1, 2], ["feather", 0.25, 1, 1]], tree.x, tree.z);
+    const extra = this.gainMaterials([["apple", upgradeActive("appleBasket") ? 1 : 0.4, 1, 2], ["feather", 0.25, 1, 1]], tree.x, tree.z);
     this.setMessage(`Tree chopped! Pick up the ${woodCount} wood nearby.${extra.length ? ` You also got ${extra.join(" and ")}!` : ""}`);
   }
 
@@ -2559,8 +2586,9 @@ export class Game {
       return;
     }
     this.player.swing(this.now);
-    this.inventory = addInventoryItem(this.inventory, "fish");
-    this.floatText("+1 fish", this.fishSpot.x, 0.6, this.fishSpot.z, "#b9f1f1");
+    const pondFish = upgradeActive("fishNet") ? 2 : 1;
+    for (let i = 0; i < pondFish; i++) this.inventory = addInventoryItem(this.inventory, "fish");
+    this.floatText(`+${pondFish} fish`, this.fishSpot.x, 0.6, this.fishSpot.z, "#b9f1f1");
     this.nextFishAt = this.now + 1800;
     this.clearFishBubbles();
     this.nextFishBubblesAt = this.nextFishAt + randomBetween(2000, 4500);
@@ -2652,11 +2680,11 @@ export class Game {
       return;
     }
     // Sea fish are bigger than pond fish: sometimes you land two.
-    const count = Math.random() < 0.2 ? 2 : 1;
+    const count = (Math.random() < 0.2 ? 2 : 1) + (upgradeActive("fishNet") ? 1 : 0);
     for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
     const shell = this.gainMaterials([["shell", 0.3, 1, 1]], line.x, line.z);
-    this.setMessage((count === 2 ? "A huge sea fish! It counts as 2 fish." : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
+    this.setMessage((count >= 2 ? `Great catch! ${count} fish.` : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
   }
 
   private reelInSeaLine() {
@@ -2947,8 +2975,11 @@ export class Game {
       onPick: () => this.shopBuy(g.id, g.price, g.count),
     }));
     // The Grand Bazaar's own upgrades come first there; other shops sell the classic ones.
-    const bazaarShop = this.shopPages().includes("ARMOR");
-    const upgradeList = bazaarShop ? [...UPGRADES.filter((u) => u.bazaar), ...UPGRADES.filter((u) => !u.bazaar)] : UPGRADES.filter((u) => !u.bazaar);
+    // The Dragon Village shop's own upgrades come first there.
+    const bazaarShop = this.shopkeeper() === "Trader Tobias";
+    const dragonShop = this.shopkeeper() === "Dragon Trader Drake";
+    const classic = UPGRADES.filter((u) => !u.bazaar && !u.dragon);
+    const upgradeList = bazaarShop ? [...UPGRADES.filter((u) => u.bazaar), ...classic] : dragonShop ? [...UPGRADES.filter((u) => u.dragon), ...classic] : classic;
     const upgrades: ShopSlot[] = upgradeList.map((u) => {
       const have = upgradeCount(u.id);
       const full = have >= u.max;
@@ -2963,8 +2994,17 @@ export class Game {
         onPick: () => this.buyUpgrade(u),
       };
     });
-    const bazaar = this.shopPages().includes("ARMOR");
-    const suits: ShopSlot[] = SUITS.map((x) => {
+    const bazaar = this.shopkeeper() === "Trader Tobias";
+    const dragonStore = this.shopkeeper() === "Dragon Trader Drake";
+    // The Dragon Village shop has its new armor first, then the rest; the Grand Bazaar has the classic armor.
+    const suitList = dragonStore ? [...SUITS.filter((x) => x.dragon), ...SUITS.filter((x) => !x.dragon)] : SUITS.filter((x) => !x.dragon);
+    const setNote = (id: SuitId | HatId) => {
+      const set = setFor(id);
+      if (!set) return "";
+      const other = set.suit === id ? HATS.find((h) => h.id === set.hat)! : SUITS.find((x) => x.id === set.suit)!;
+      return ` · ${set.name}: wear with ${other.emoji} ${other.label}`;
+    };
+    const suits: ShopSlot[] = suitList.map((x) => {
       const own = ownsSuit(x.id);
       const on = wornSuit()?.id === x.id;
       return {
@@ -2972,14 +3012,15 @@ export class Game {
         label: x.label,
         emoji: x.emoji,
         price: on ? "Wearing ✓" : own ? "Tap to wear" : `${x.price} coins`,
-        note: `Stops ${Math.round(x.block * 100)} of 100 hits${x.what ? ` · ${x.what}` : ""}`,
+        note: `Stops ${Math.round(x.block * 100)} of 100 hits${x.what ? ` · ${x.what}` : ""}${setNote(x.id)}`,
         disabled: !own && coins < x.price,
         active: on,
         onPick: () => this.buyOrWearSuit(x),
       };
     });
     // The Grand Bazaar has every hat; the other shops have the classic ones.
-    const hats: ShopSlot[] = HATS.filter((h) => bazaar || !h.bazaar).map((h) => {
+    const hatList = dragonStore ? [...HATS.filter((h) => h.dragon), ...HATS.filter((h) => !h.dragon)] : HATS.filter((h) => !h.dragon && (bazaar || !h.bazaar));
+    const hats: ShopSlot[] = hatList.map((h) => {
       const own = ownsHat(h.id);
       const on = wornHat() === h.id;
       return {
@@ -2987,7 +3028,7 @@ export class Game {
         label: h.label,
         emoji: h.emoji,
         price: on ? "Wearing ✓" : own ? "Tap to wear" : `${h.price} coins`,
-        note: on ? "Tap to take it off" : own ? "You own this" : "A hat to wear",
+        note: (on ? "Tap to take it off" : own ? "You own this" : "A hat to wear") + setNote(h.id),
         disabled: !own && coins < h.price,
         active: on,
         onPick: () => this.buyOrWearHat(h),
@@ -3067,7 +3108,7 @@ export class Game {
     const who = this.shopkeeper();
     if (ownsSuit(x.id)) {
       this.wearArmorSuit(wornSuit()?.id === x.id ? "" : x.id);
-      this.shop!.message = wornSuit() ? `${who}: The ${x.label} fits you perfectly!` : `${who}: Armor off. Tap it again to put it back on.`;
+      this.shop!.message = (wornSuit() ? `${who}: The ${x.label} fits you perfectly!` : `${who}: Armor off. Tap it again to put it back on.`) + this.setCheer();
       return;
     }
     const coins = getCoins(this.registry.get("coins"));
@@ -3079,14 +3120,14 @@ export class Game {
     addSuit(x.id);
     this.wearArmorSuit(x.id);
     playQuestComplete();
-    this.shop!.message = `${who}: ${x.emoji} ${x.label}! You're wearing it now. It stops ${Math.round(x.block * 100)} of 100 hits.${x.what ? ` ${x.what}!` : ""}`;
+    this.shop!.message = `${who}: ${x.emoji} ${x.label}! You're wearing it now. It stops ${Math.round(x.block * 100)} of 100 hits.${x.what ? ` ${x.what}!` : ""}` + this.setCheer();
   }
 
   private buyOrWearHat(h: HatInfo) {
     if (ownsHat(h.id)) {
       wearHat(wornHat() === h.id ? "" : h.id);
       this.player.setHat(wornHat());
-      this.shop!.message = wornHat() ? `${this.shopkeeper()}: Ooh, the ${h.label} looks great on you!` : `${this.shopkeeper()}: Hat off! Tap any hat you own to wear it again.`;
+      this.shop!.message = (wornHat() ? `${this.shopkeeper()}: Ooh, the ${h.label} looks great on you!` : `${this.shopkeeper()}: Hat off! Tap any hat you own to wear it again.`) + this.setCheer();
       return;
     }
     const coins = getCoins(this.registry.get("coins"));
@@ -3099,7 +3140,13 @@ export class Game {
     wearHat(h.id);
     this.player.setHat(h.id);
     playChestOpen();
-    this.shop!.message = `${this.shopkeeper()}: A ${h.label}! You're wearing it now.`;
+    this.shop!.message = `${this.shopkeeper()}: A ${h.label}! You're wearing it now.` + this.setCheer();
+  }
+
+  /** " ✨ FULL SET!" when the hat and armor you're wearing match. */
+  private setCheer(): string {
+    const set = activeSet();
+    return set ? ` ✨ FULL ${set.name.toUpperCase()}! You shrug off ${Math.round(SET_BONUS_BLOCK * 100)}% more hits.` : "";
   }
 
   /** Put on an armor set (plain armor goes back in your bag), or take it off. */
@@ -3196,12 +3243,15 @@ export class Game {
   private hurtPlayer(damage: number, fromX: number, fromZ: number) {
     const p = this.player;
     const suit = wornSuit();
-    const block = suit ? suit.block : this.registry.get("armorEquipped") === true ? PLAIN_ARMOR_BLOCK : 0;
+    const armorBlock = suit ? suit.block : this.registry.get("armorEquipped") === true ? PLAIN_ARMOR_BLOCK : 0;
+    // The Dragon Scale Charm adds a bit more on top (with or without armor).
+    // ...and so does wearing a full armor set (matching hat and armor).
+    const block = Math.min(0.9, armorBlock + (upgradeActive("dragonScale") ? 0.15 : 0) + (activeSet() ? SET_BONUS_BLOCK : 0));
     if (block > 0 && Math.random() < block) {
       p.shrugOff(fromX, fromZ, this.now);
       // Feather Armor loses a feather when it takes a hit.
       if (suit?.id === "featherSuit" && Math.random() < 0.5) this.dropFeather();
-      this.setMessage(`Clang! Your ${suit ? suit.label : "armor"} stopped the hit!`);
+      this.setMessage(`Clang! Your ${suit ? suit.label : armorBlock > 0 ? "armor" : "Dragon Scale Charm"} stopped the hit!`);
       return;
     }
     p.takeDamage(damage, fromX, fromZ, this.now);
@@ -4063,34 +4113,38 @@ export class Game {
       hideShop();
       return true;
     }
-    const destinations = WARP_STONES.filter((w) => w !== from);
-    // Eastvania: the far islands out east (Dragon's Rest and friends, and Rainbow Isle).
+    // The middle village (Greenmeadow's village): land on the path in front of the market.
+    const middleVillage = { island: "main" as const, emoji: "🏡", x: HOME_SPAWN.x, y: HOME_SPAWN.y - 1.8, village: true };
+    const destinations: WarpSpot[] = [middleVillage, ...WARP_STONES.filter((w) => w !== from)];
+    // Dragonvale: the far islands out east (Dragon's Rest and friends, and Rainbow Isle).
     const far = new Set(["whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble", "rainbow"]);
-    // Westvania: the far, far, FAR away west islands.
-    const westvania = (id: string) => WEST_SET.has(id);
+    // The Sunset Isles: the far, far, FAR away west islands.
+    const sunsetIsles = (id: string) => WEST_SET.has(id);
     // Tell the player which islands have a dungeon (and a mine) on them.
     const islandNote = (id: string): string => {
       const parts: string[] = [];
       for (const d of DUNGEONS) if (islandAt(d.x, d.y)?.id === id) parts.push(`💀 DUNGEON HERE: ${d.name} ${"★".repeat(d.level)}`);
       for (const m of MINES) if (islandAt(m.x, m.y)?.id === id) parts.push(`⛏ ${m.sign} here`);
       if (parts.length) return parts.join(" · ");
-      return id === "starter" ? "The big village" : westvania(id) ? "Westvania" : far.has(id) ? "Eastvania" : "Nearby islands";
+      return id === "starter" ? "The big village on Starter Isle" : id === "sunset" ? "The village of the Sunset Isles" : sunsetIsles(id) ? "Sunset Isles" : far.has(id) ? "Dragonvale" : "Meadowlands";
     };
-    const slot = (w: (typeof WARP_STONES)[number], i: number): ShopSlot => ({
+    const slot = (w: WarpSpot, i: number): ShopSlot => ({
       key: i < 9 ? String(i + 1) : "",
-      label: ISLANDS.find((isl) => isl.id === w.island)!.name,
+      label: w.village ? "Middle Village" : w.island === "starter" ? "Starter Village" : w.island === "sunset" ? "Sunset Village" : w.island === "dragon" ? "Dragon Village" : ISLANDS.find((isl) => isl.id === w.island)!.name,
       emoji: w.emoji,
       price: "Warp! 🌀",
-      note: islandNote(w.island),
+      note: w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island),
       disabled: false,
       onPick: () => this.warpTo(w),
     });
     // The Starter Village always comes first.
-    const starter = destinations.filter((w) => w.island === "starter");
-    const near = destinations.filter((w) => !far.has(w.island) && !westvania(w.island) && w.island !== "starter");
-    const away = destinations.filter((w) => far.has(w.island));
-    const west = destinations.filter((w) => westvania(w.island));
-    const all = [...starter, ...near, ...away, ...west];
+    const middle = destinations.filter((w) => w.village);
+    const villageIds = ["starter", "dragon", "sunset"];
+    const starter = destinations.filter((w) => villageIds.includes(w.island)).sort((a, b) => villageIds.indexOf(a.island) - villageIds.indexOf(b.island));
+    const near = destinations.filter((w) => !w.village && !far.has(w.island) && !sunsetIsles(w.island) && w.island !== "starter");
+    const away = destinations.filter((w) => far.has(w.island) && w.island !== "dragon");
+    const west = destinations.filter((w) => sunsetIsles(w.island) && w.island !== "sunset");
+    const all: WarpSpot[] = [...middle, ...starter, ...near, ...away, ...west];
     all.forEach((w, i) => {
       if (i < 9 && input.justPressed(`Digit${i + 1}`)) this.warpTo(w);
     });
@@ -4101,10 +4155,11 @@ export class Game {
       coins: getCoins(this.registry.get("coins")),
       message: `You're on ${here}. Where do you want to go?`,
       sections: [
-        ...(starter.length ? [{ title: "🏘 STARTER VILLAGE", slots: starter.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" }] : []),
-        { title: "🏝 NEARBY ISLANDS", slots: near.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
-        { title: "🌊 EASTVANIA", slots: away.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
-        { title: "🌌 WESTVANIA", slots: west.map((w) => slot(w, all.indexOf(w))), color: "#ffb0e0" },
+        { title: "🏡 MIDDLE VILLAGE", slots: middle.map((w) => slot(w, all.indexOf(w))), color: "#9fe8a0" },
+        ...(starter.length ? [{ title: "🏘 VILLAGES", slots: starter.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" }] : []),
+        { title: "🌿 MEADOWLANDS", slots: near.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
+        { title: "🐉 DRAGONVALE", slots: away.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
+        { title: "🌅 SUNSET ISLES", slots: west.map((w) => slot(w, all.indexOf(w))), color: "#ffb0e0" },
       ],
       footer: "Tap an island (or press its number) to warp there · B or Esc to cancel",
     });
@@ -4112,7 +4167,7 @@ export class Game {
     return true;
   }
 
-  private warpTo(w: (typeof WARP_STONES)[number]) {
+  private warpTo(w: WarpSpot) {
     this.warpFrom = undefined;
     hideShop();
     playSpin();
@@ -4123,7 +4178,7 @@ export class Game {
       this.player.facing = { x: 0, z: 1 };
       this.lastSafePos = { x: w.x, z: w.y + 1.8 };
       this.player.syncModel();
-      const name = ISLANDS.find((isl) => isl.id === w.island)!.name;
+      const name = w.village ? "the Middle Village" : ISLANDS.find((isl) => isl.id === w.island)!.name;
       this.toast(`🌀 Whoosh! Welcome to ${name}.`, 3000);
     }, 350, 200);
   }

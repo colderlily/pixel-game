@@ -55,7 +55,7 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training" | "whale" | "frost" | "sunstone" | "marsh" | "dragon" | "reef" | "lantern" | "pebble" | "starter" | "rainbow"
   // The far, far, FAR away islands out west
-  | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon";
+  | "sunset" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon";
 
 export interface Island {
   id: IslandId;
@@ -94,6 +94,8 @@ const BASE_ISLANDS: Island[] = [
   { id: "pebble", name: "Pebble Cove", x: 470, y: 288, radiusX: 20, radiusY: 15, power: 2 },
   // The newest island, east of Lantern Isle (already where it belongs: it isn't moved or grown).
   { id: "rainbow", name: "Rainbow Isle", x: 785, y: 310, radiusX: 42, radiusY: 32, power: 2 },
+  // Sunset Isle: the Sunset Isles' village island, east of Crystal Isle. Already in place.
+  { id: "sunset", name: "Sunset Isle", x: -32, y: 300, radiusX: 54, radiusY: 44, power: 3 },
   // The far, far, FAR away islands: way out west of Greenmeadow (warp there!). Already in place.
   { id: "cloud", name: "Cloud Peak", x: -300, y: 60, radiusX: 44, radiusY: 33, power: 2 },
   { id: "candy", name: "Candy Isle", x: -150, y: 60, radiusX: 44, radiusY: 33, power: 2 },
@@ -124,7 +126,7 @@ const ISLAND_SHIFT: Record<string, { x: number; y: number }> = {
   dragon: { x: 40, y: 142 },
 };
 /** The far islands are grown this much bigger than first written, so the bridges between them are short. */
-const FAR_GROW: Record<string, number> = { frost: 2.3, whale: 2.3, sunstone: 2.3, marsh: 2.3, reef: 2.3, lantern: 2.3, pebble: 2.3, dragon: 1.8 };
+const FAR_GROW: Record<string, number> = { frost: 2.3, whale: 2.3, sunstone: 2.3, marsh: 2.3, reef: 2.3, lantern: 2.3, pebble: 2.3, dragon: 2.3 };
 const FAR_IDS = new Set<string>(["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"]);
 /** The islands that get two extra houses with folk in front: the far islands and Rainbow Isle. */
 /** The far, far, FAR away islands out west. */
@@ -242,6 +244,7 @@ function farBridges(): TileRect[] {
   across("jungle", "volcano");
   across("desert", "crystal");
   across("pirate", "moon");
+  across("crystal", "sunset");
   // Starter Isle
   const pebble = isle("pebble");
   // Straight across from Starter Isle's east shore onto Pebble Cove
@@ -389,6 +392,28 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   { id: "lantern-home", x: 615, y: 203, variant: "wood" },
   { id: "pebble-home", x: 465, y: 281, variant: "stone" },
   { id: "rainbow-home", x: 780, y: 300, variant: "red" }, // Rainbow Isle (already in place)
+  // Dragon Village on Dragon's Rest (already in place)
+  { id: "dragonvillage-1", x: 620, y: 392, variant: "wood" },
+  { id: "dragonvillage-2", x: 634, y: 392, variant: "red" },
+  { id: "dragonvillage-3", x: 668, y: 392, variant: "stone" },
+  { id: "dragonvillage-4", x: 682, y: 392, variant: "wood" },
+  { id: "dragonvillage-5", x: 606, y: 412, variant: "red" },
+  { id: "dragonvillage-6", x: 700, y: 412, variant: "stone" },
+  { id: "dragonvillage-7", x: 628, y: 460, variant: "wood" },
+  { id: "dragonvillage-8", x: 642, y: 460, variant: "red" },
+  { id: "dragonvillage-9", x: 656, y: 460, variant: "stone" },
+  { id: "dragonvillage-10", x: 670, y: 460, variant: "wood" },
+  { id: "dragonvillage-11", x: 682, y: 460, variant: "red" },
+  { id: "dragonvillage-12", x: 602, y: 436, variant: "stone" },
+  // Sunset Village on Sunset Isle (already in place)
+  { id: "sunset-1", x: -64, y: 277, variant: "wood" },
+  { id: "sunset-2", x: -50, y: 277, variant: "red" },
+  { id: "sunset-3", x: -24, y: 277, variant: "stone" },
+  { id: "sunset-4", x: -10, y: 277, variant: "wood" },
+  { id: "sunset-5", x: -64, y: 307, variant: "red" },
+  { id: "sunset-6", x: -50, y: 307, variant: "wood" },
+  { id: "sunset-7", x: -24, y: 307, variant: "red" },
+  { id: "sunset-8", x: -10, y: 307, variant: "stone" },
   // The far west islands (already in place)
   { id: "cloud-home", x: -305, y: 50, variant: "stone" },
   { id: "candy-home", x: -155, y: 50, variant: "red" },
@@ -494,6 +519,14 @@ export const STARTER_PATHS: TileRect[] = [
   { x: 296, y: 409, width: 70, height: 3 }, // south street
   { x: 329, y: 368, width: 3, height: 52 }, // main street, north to south through the square
   { x: 323, y: 386, width: 15, height: 15 }, // the village square
+  // Dragon Village (on Dragon's Rest): a street in front of each row of houses
+  { x: 618, y: 399, width: 75, height: 3 },
+  { x: 626, y: 467, width: 67, height: 3 },
+  // Sunset Village (on Sunset Isle), laid out just like the Starter Village
+  { x: -66, y: 284, width: 70, height: 3 },
+  { x: -66, y: 314, width: 70, height: 3 },
+  { x: -33, y: 273, width: 3, height: 52 },
+  { x: -39, y: 291, width: 15, height: 15 },
 ];
 
 // --- South district ------------------------------------------------------------
@@ -705,6 +738,7 @@ export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y:
   { island: "lantern", emoji: "🏮", x: 622.5, y: 213.5 },
   { island: "pebble", emoji: "🪨", x: 470.5, y: 291.5 },
   { island: "rainbow", emoji: "🌈", x: 787.5, y: 310.5 },
+  { island: "sunset", emoji: "🌅", x: -31.5, y: 299.5 },
   { island: "cloud", emoji: "☁️", x: -297.5, y: 60.5 },
   { island: "candy", emoji: "🍭", x: -147.5, y: 60.5 },
   { island: "jungle", emoji: "🌴", x: -297.5, y: 180.5 },
@@ -836,6 +870,19 @@ export const NPCS: NpcDef[] = ([
   { x: 619, y: 213, look: "elder", name: "Lantern Shopkeeper Wick", activity: "shopkeeper" },
   { x: 462, y: 289, look: "villagerA", name: "Stone Skipper Rocco", activity: "idle", questId: "roccoRock", lines: ["My record is twelve skips!", "The flattest stones are on Pebble Cove."] },
   { x: 477, y: 289, look: "girl", name: "Treasure Hunter Jade", activity: "idle", questId: "jadeGold", lines: ["I dig for buried treasure all over the islands.", "Gold is my favorite thing in the world."] },
+  // Dragon Village (already in place)
+  { x: 646, y: 408, look: "villagerB", name: "Dragon Trader Drake", activity: "shopkeeper" },
+  { x: 630, y: 405, look: "villagerA", name: "Blacksmith Ember", activity: "idle", lines: ["I forge armor that can stop a dragon's bite!", "Drake sells the best upgrades in all of Dragonvale."] },
+  { x: 690, y: 405, look: "girl", name: "Dragon Rider Kai", activity: "idle", lines: ["One day I'll ride a real dragon.", "Welcome to Dragon Village, the biggest village in Dragonvale!"] },
+  { x: 640, y: 472, look: "girl", name: "Tiny Tilda", lines: ["I found a dragon scale once! Or maybe a rock.", "Race you around the village!"] },
+  { x: 675, y: 472, look: "elder", name: "Grandma Rosa", lines: ["I've lived in Dragon Village my whole life.", "Stay away from the Dragon's Lair, dear. Or bring lots of potions."] },
+  // Sunset Village (already in place)
+  { x: -36, y: 296, look: "elder", name: "Mayor Dusk", activity: "idle", lines: ["Welcome to Sunset Village, the heart of the Sunset Isles!", "Every evening the whole sky turns orange and pink."] },
+  { x: -26, y: 303, look: "girl", name: "Shell Seller Shelly", activity: "shopkeeper" },
+  { x: -44, y: 290, look: "villagerA", name: "Watchman Rook", activity: "idle", lines: ["I watch the sun go down every night from here.", "The bridge west takes you to Crystal Isle."] },
+  { x: -17, y: 291, look: "villagerB", name: "Fisher Finn Jr.", activity: "idle", lines: ["My grandpa is Old Sailor Finn, out on Whale Rock!", "The fish are huge out west."] },
+  { x: -52, y: 300, look: "girl", name: "Daisy", lines: ["Have you seen the volcano? It's so cool!", "Candy Isle is my favorite. Yum!"] },
+  { x: -12, y: 302, look: "villagerA", name: "Max", lines: ["I'm not scared of the Moon Crypt. Okay, maybe a little.", "Race you to the warp stone!"] },
   // Starter Village
   { x: 326, y: 391, look: "elder", name: "Village Chief Oren", activity: "idle", questId: "orenWood", lines: ["Welcome to the Starter Village, the biggest village in the sea!", "The warp stone in the square can take you to every island."] },
   { x: 336, y: 398, look: "girl", name: "Baker Bea", activity: "shopkeeper" },
@@ -899,6 +946,8 @@ export const SHOP_NAMES: Record<string, string> = {
   "Potion Brewer Hazel": "POTIONS",
   "Gem Trader Zara": "GEMS",
   "Lantern Shopkeeper Wick": "SUPPLIES",
+  "Shell Seller Shelly": "SUNSET SHOP",
+  "Dragon Trader Drake": "DRAGON SHOP",
 };
 
 /** A market stall just behind every island shopkeeper (the Market Keeper has the big MARKET). */
@@ -942,6 +991,7 @@ const PROP_PLAN: Record<string, Array<[PropKind, number]>> = {
   pirate: [["whaleBones", 1], ["anchor", 4], ["palm", 8], ["umbrella", 3]],
   moon: [["lampPost", 8], ["paperLantern", 8], ["iceCrystal", 6]],
   rainbow: [["flowerBed", 14], ["paperLantern", 8], ["bench", 4], ["sunflower", 8]],
+  sunset: [["well", 1], ["flowerBed", 10], ["bench", 6], ["palm", 8]],
   starter: [["well", 1], ["flowerBed", 10], ["bench", 6], ["haystack", 6]],
 };
 

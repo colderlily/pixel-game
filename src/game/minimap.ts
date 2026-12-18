@@ -156,9 +156,9 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
       ctx.strokeText(island.name, island.x, y);
       ctx.fillText(island.name, island.x, y);
     }
-    // Westvania's and Eastvania's names, big, in the open sea between their islands.
+    // Sunset Isles and Dragonvale's names, big, in the open sea between their islands.
     const EAST = ["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"];
-    const groups: Array<[string, string[], string]> = [["✨ WESTVANIA ✨", [...WEST_IDS], "#ffd6f0"], ["🌊 EASTVANIA 🌊", EAST, "#bfe8ff"]];
+    const groups: Array<[string, string[], string]> = [["🌅 SUNSET ISLES 🌅", [...WEST_IDS], "#ffd6f0"], ["🐉 DRAGONVALE 🐉", EAST, "#bfe8ff"]];
     for (const [title, ids, color] of groups) {
       const group = ISLANDS.filter((i) => ids.includes(i.id));
       if (!group.length) continue;

@@ -123,7 +123,9 @@ export class Player {
     this.hatMesh = undefined;
     if (!id) return;
     this.hatMesh = buildHat(id);
-    this.hatMesh.position.set(0, 1.82, -0.02);
+    // Hats are drawn a bit bigger than the head, so they're easy to see.
+    this.hatMesh.scale.setScalar(1.3);
+    this.hatMesh.position.set(0, 1.8, -0.02);
     this.rig.body.add(this.hatMesh);
   }
 

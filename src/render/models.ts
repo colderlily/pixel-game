@@ -618,6 +618,38 @@ export function buildHat(id: string): THREE.Group {
       add(0.5, 0.06, 0.04, 0x1d1d1d, 0, 0.08, 0.32);
       add(0.08, 0.3, 0.3, 0xd9342b, 0, 0.36, -0.05);
       break;
+    case "frostCrown":
+      add(0.62, 0.12, 0.6, 0xbfe6ff, 0, 0, 0);
+      for (const [x, z, h] of [[0, 0.28, 0.34], [-0.2, 0.22, 0.24], [0.2, 0.22, 0.24], [-0.28, 0, 0.18], [0.28, 0, 0.18], [0, -0.28, 0.2]] as const) add(0.08, h, 0.08, 0xe8f8ff, x, 0.1, z);
+      add(0.1, 0.1, 0.04, 0x4a8ad9, 0, 0.05, 0.31);
+      break;
+    case "lavaHelm":
+      add(0.66, 0.42, 0.64, 0x3a2a26, 0, -0.08, 0);
+      add(0.68, 0.06, 0.66, 0xff6a1a, 0, 0.1, 0);
+      add(0.5, 0.06, 0.04, 0xffb02a, 0, 0.06, 0.33);
+      for (const [x, h] of [[-0.16, 0.18], [0, 0.26], [0.16, 0.18]] as const) add(0.1, h, 0.1, 0xff6a1a, x, 0.32, 0);
+      break;
+    case "captainHat":
+      add(1.0, 0.3, 0.56, 0x1d1d1d, 0, 0, 0);
+      add(1.05, 0.06, 0.6, 0xf2c230, 0, 0.27, 0);
+      add(0.16, 0.16, 0.03, 0xf2c230, 0, 0.12, 0.29);
+      add(0.08, 0.34, 0.08, 0xff7aa8, 0.28, 0.3, -0.08);
+      break;
+    case "shadowHood":
+      add(0.7, 0.46, 0.7, 0x2a2440, 0, -0.14, -0.02);
+      add(0.5, 0.3, 0.5, 0x2a2440, 0, 0.26, -0.06);
+      add(0.26, 0.2, 0.3, 0x2a2440, 0, 0.5, -0.12);
+      for (const s of [-1, 1]) add(0.08, 0.06, 0.03, 0xa07aff, s * 0.12, -0.02, 0.35);
+      break;
+    case "rainbowHalo": {
+      const colors = [0xff4a4a, 0xff9a2a, 0xffe04a, 0x4ad96a, 0x4a9aff, 0xa07aff];
+      colors.forEach((c, i) => {
+        const a = (i / colors.length) * Math.PI * 2;
+        add(0.18, 0.06, 0.18, c, Math.cos(a) * 0.32, 0.38, Math.sin(a) * 0.32);
+      });
+      add(0.06, 0.36, 0.06, 0xffe04a, 0, 0, -0.3);
+      break;
+    }
     case "dragonHorns":
       add(0.6, 0.08, 0.56, 0x2f8a4a, 0, 0, 0);
       for (const s of [-1, 1]) {
