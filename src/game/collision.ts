@@ -73,10 +73,46 @@ export class Collision {
     return false;
   }
 
+  /** The middle of the closest dry tile (up to 10 tiles away), or undefined. */
+  private nearestOpen(x: number, z: number): { x: number; z: number } | undefined {
+    const tx = Math.floor(x);
+    const tz = Math.floor(z);
+    for (let r = 1; r <= 10; r++) {
+      let best: { x: number; z: number } | undefined;
+      let bestD = Infinity;
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        const cx = tx + dx + 0.5;
+        const cz = tz + dz + 0.5;
+        if (this.blocked(cx, cz)) continue;
+        const d = Math.hypot(cx - x, cz - z);
+        if (d < bestD) {
+          bestD = d;
+          best = { x: cx, z: cz };
+        }
+      }
+      if (best) return best;
+    }
+    return undefined;
+  }
+
   /** Move a point by (dx, dz), sliding along anything solid. Returns true if blocked. */
   move(pos: { x: number; z: number }, dx: number, dz: number, radius: number, isPlayer = false): boolean {
     let blocked = false;
     const b = this.bounds;
+    if (this.blocked(pos.x, pos.z)) {
+      // In the water (knocked in, or spawned there): head straight back to the nearest land instead of wandering the sea.
+      const land = this.nearestOpen(pos.x, pos.z);
+      if (land) {
+        const step = Math.max(Math.hypot(dx, dz), 0.04);
+        const lx = land.x - pos.x;
+        const lz = land.z - pos.z;
+        const len = Math.hypot(lx, lz) || 1;
+        pos.x += (lx / len) * Math.min(step, len);
+        pos.z += (lz / len) * Math.min(step, len);
+        return true;
+      }
+    }
     if (this.hits(pos.x, pos.z, radius, isPlayer)) {
       // Already overlapping something (e.g. spawned inside it): let it walk out.
       pos.x = Math.min(b.maxX - radius, Math.max(b.minX + radius, pos.x + dx));

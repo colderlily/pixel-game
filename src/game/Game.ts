@@ -209,7 +209,7 @@ interface MapRegion {
   w: number;
   h: number;
 }
-const AWAY_ISLANDS = new Set<string>(["starter", "whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble"]);
+const AWAY_ISLANDS = new Set<string>(["starter", "whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble", "rainbow"]);
 const HOME_REGION: MapRegion = { key: "home", x: 30, y: 0, w: 245, h: 262 };
 /** The second islands: Starter Isle and the eight far islands, all on one map. */
 const AWAY_REGION: MapRegion = (() => {
@@ -1874,7 +1874,14 @@ export class Game {
   private spawnDungeonMonsters(level: number, room: InteriorRoom, rng: Rng) {
     this.dungeonEnemies = [];
     if (!level) return;
-    const kinds: EnemyKind[][] = [[], ["goblin", "spider"], ["spider", "skeleton", "goblin"], ["skeleton", "wraith", "orc"], ["orc", "wraith", "skeleton", "orc"]];
+    // Skeletons are the most common dungeon monster (they show up in the list many times).
+    const kinds: EnemyKind[][] = [
+      [],
+      ["skeleton", "skeleton", "goblin", "spider"],
+      ["skeleton", "skeleton", "skeleton", "spider", "goblin"],
+      ["skeleton", "skeleton", "skeleton", "wraith", "orc"],
+      ["skeleton", "skeleton", "skeleton", "orc", "wraith", "orc"],
+    ];
     const count = Math.min(room.monsterSpots.length - 1, 3 + level * 2);
     const spots = [...room.monsterSpots];
     for (let i = 0; i < count; i++) {
@@ -3945,13 +3952,21 @@ export class Game {
       return true;
     }
     const destinations = WARP_STONES.filter((w) => w !== from);
-    const far = new Set(["whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble"]);
+    const far = new Set(["whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble", "rainbow"]);
+    // Tell the player which islands have a dungeon (and a mine) on them.
+    const islandNote = (id: string): string => {
+      const parts: string[] = [];
+      for (const d of DUNGEONS) if (islandAt(d.x, d.y)?.id === id) parts.push(`💀 DUNGEON HERE: ${d.name} ${"★".repeat(d.level)}`);
+      for (const m of MINES) if (islandAt(m.x, m.y)?.id === id) parts.push(`⛏ ${m.sign} here`);
+      if (parts.length) return parts.join(" · ");
+      return id === "starter" ? "The big village" : far.has(id) ? "Far, far away" : "Nearby islands";
+    };
     const slot = (w: (typeof WARP_STONES)[number], i: number): ShopSlot => ({
       key: i < 9 ? String(i + 1) : "",
       label: ISLANDS.find((isl) => isl.id === w.island)!.name,
       emoji: w.emoji,
       price: "Warp! 🌀",
-      note: w.island === "starter" ? "The big village" : far.has(w.island) ? "Far, far away" : "Nearby islands",
+      note: islandNote(w.island),
       disabled: false,
       onPick: () => this.warpTo(w),
     });

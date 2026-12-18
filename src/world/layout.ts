@@ -5,7 +5,7 @@
 // middle (the original village, farm and mine) and six smaller islands around
 // it, each joined to Greenmeadow by a bridge.
 
-export const WORLD_COLS = 740;
+export const WORLD_COLS = 840;
 export const WORLD_ROWS = 530;
 
 /** Player positions in save files are still stored in the old 16px units. */
@@ -44,7 +44,7 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 // --- Islands -------------------------------------------------------------------
 
-export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training" | "whale" | "frost" | "sunstone" | "marsh" | "dragon" | "reef" | "lantern" | "pebble" | "starter";
+export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training" | "whale" | "frost" | "sunstone" | "marsh" | "dragon" | "reef" | "lantern" | "pebble" | "starter" | "rainbow";
 
 export interface Island {
   id: IslandId;
@@ -62,7 +62,7 @@ const BASE_ISLANDS: Island[] = [
   { id: "main", name: "Greenmeadow", x: 155, y: 122, radiusX: 48, radiusY: 84, power: 4 },
   { id: "village", name: "Hearth Isle", x: 38, y: 45, radiusX: 24, radiusY: 19, power: 2 },
   { id: "lighthouseNorth", name: "North Light", x: 270, y: 40, radiusX: 15, radiusY: 13, power: 2 },
-  { id: "farm", name: "Harvest Isle", x: 36, y: 130, radiusX: 27, radiusY: 23, power: 2 },
+  { id: "farm", name: "Harvest Isle", x: 36, y: 130, radiusX: 35, radiusY: 27, power: 2.6 },
   { id: "fisher", name: "Tidewatch", x: 272, y: 128, radiusX: 19, radiusY: 16, power: 2 },
   { id: "forest", name: "Whisperwood", x: 42, y: 212, radiusX: 21, radiusY: 17, power: 2 },
   { id: "lighthouseSouth", name: "South Light", x: 268, y: 212, radiusX: 16, radiusY: 14, power: 2 },
@@ -81,6 +81,8 @@ const BASE_ISLANDS: Island[] = [
   { id: "reef", name: "Coral Reef", x: 470, y: 210, radiusX: 19, radiusY: 15, power: 2 },
   { id: "lantern", name: "Lantern Isle", x: 620, y: 210, radiusX: 22, radiusY: 15, power: 2 },
   { id: "pebble", name: "Pebble Cove", x: 470, y: 288, radiusX: 20, radiusY: 15, power: 2 },
+  // The newest island, east of Lantern Isle (already where it belongs: it isn't moved or grown).
+  { id: "rainbow", name: "Rainbow Isle", x: 785, y: 310, radiusX: 42, radiusY: 32, power: 2 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -104,6 +106,8 @@ const ISLAND_SHIFT: Record<string, { x: number; y: number }> = {
 /** The far islands are grown this much bigger than first written, so the bridges between them are short. */
 const FAR_GROW: Record<string, number> = { frost: 2.3, whale: 2.3, sunstone: 2.3, marsh: 2.3, reef: 2.3, lantern: 2.3, pebble: 2.3, dragon: 1.8 };
 const FAR_IDS = new Set<string>(["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"]);
+/** The islands that get two extra houses with folk in front: the far islands and Rainbow Isle. */
+const HOUSE_IDS: string[] = [...FAR_IDS, "rainbow"];
 
 /** Moves something written at a far island's old spot along with its island. */
 function farMoved<T extends { x: number; y: number }>(thing: T): T {
@@ -204,6 +208,7 @@ function farBridges(): TileRect[] {
   across("sunstone", "marsh");
   across("reef", "lantern");
   across("pebble", "dragon");
+  across("lantern", "rainbow");
   // Starter Isle
   const pebble = isle("pebble");
   // Straight across from Starter Isle's east shore onto Pebble Cove
@@ -346,6 +351,7 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   { id: "reef-home", x: 465, y: 203, variant: "red" },
   { id: "lantern-home", x: 615, y: 203, variant: "wood" },
   { id: "pebble-home", x: 465, y: 281, variant: "stone" },
+  { id: "rainbow-home", x: 780, y: 300, variant: "red" }, // Rainbow Isle (already in place)
   // Starter Village
   { id: "starter-1", x: 298, y: 372, variant: "wood" },
   { id: "starter-2", x: 312, y: 372, variant: "red" },
@@ -361,7 +367,7 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
 function farHouses(): BuildingSpot[] {
   const variants: BuildingVariant[] = ["wood", "red", "stone"];
   const out: BuildingSpot[] = [];
-  [...FAR_IDS].forEach((id, i) => {
+  HOUSE_IDS.forEach((id, i) => {
     const isle = ISLANDS.find((x) => x.id === id)!;
     const y = Math.round(isle.y + isle.radiusY * 0.18);
     out.push({ id: `${id}-west`, x: Math.round(isle.x - isle.radiusX * 0.55) - 4, y, variant: variants[i % 3] });
@@ -616,7 +622,14 @@ export const DUNGEONS = ([
   { id: "crystal-cavern", name: "CRYSTAL CAVERN", x: 262, y: 396, level: 2 },
   { id: "shadow-mine", name: "SHADOW MINE", x: 398, y: 385, level: 3 },
   { id: "dragon-lair", name: "DRAGON'S LAIR", x: 632, y: 300, level: 4 },
-]).map(farMoved);
+]).map(farMoved).concat([
+  // More dungeons on the far islands (already where they belong)
+  { id: "ice-cave", name: "ICE CAVE", x: 520, y: 57, level: 2 },
+  { id: "spore-pit", name: "SPORE PIT", x: 675, y: 191, level: 3 },
+  { id: "sunken-grotto", name: "SUNKEN GROTTO", x: 516, y: 292, level: 2 },
+  { id: "ghost-hall", name: "GHOST HALL", x: 662, y: 297, level: 3 },
+  { id: "prism-vault", name: "PRISM VAULT", x: 762, y: 310, level: 4 },
+]);
 
 /** Warp stones: one on every island. Touch one to warp to any other island. */
 export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y: number }> = ([
@@ -638,6 +651,7 @@ export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y:
   { island: "reef", emoji: "🐠", x: 470.5, y: 213.5 },
   { island: "lantern", emoji: "🏮", x: 622.5, y: 213.5 },
   { island: "pebble", emoji: "🪨", x: 470.5, y: 291.5 },
+  { island: "rainbow", emoji: "🌈", x: 787.5, y: 310.5 },
 ] as Array<{ island: IslandId; emoji: string; x: number; y: number }>).map(farMoved);
 
 /** Training Isle's practice dummies: hit them all you like, they never fight back. */
@@ -773,17 +787,18 @@ export const NPCS: NpcDef[] = ([
 /** Someone in front of each new far-island house, with something to say. */
 function farFolk(): NpcDef[] {
   const folk: Record<string, Array<[Look, string, string[]]>> = {
-    frost: [["villagerB", "Skier Sven", ["I built every snowman on this island!", "Watch out for the slippery ice."]], ["girl", "Snowflake Nora", ["No two snowflakes are the same. I've checked!", "Cocoa tastes best on Frostpeak."]]],
+    frost: [["villagerB", "Skier Sven", ["I ski down every hill on this island!", "Watch out for the slippery ice."]], ["girl", "Snowflake Nora", ["No two snowflakes are the same. I've checked!", "Cocoa tastes best on Frostpeak."]]],
     whale: [["elder", "Old Sailor Finn", ["That big skeleton? A whale washed up here long ago.", "I've sailed past every island you can see."]], ["villagerA", "Net Mender Bo", ["I fix the fishing nets all day.", "The puffins steal my fish when I'm not looking."]]],
     sunstone: [["girl", "Sunflower Sunny", ["My sunflowers always turn to face the sun.", "It's always warm on Sunstone Isle."]], ["villagerB", "Palm Climber Raj", ["I can climb a palm tree in ten seconds!", "Coconuts? Not today, sorry."]]],
     marsh: [["wizard", "Mushroom Sage Moro", ["Never eat a mushroom you don't know.", "The glowing ones light up at night."]], ["girl", "Frog Catcher Lulu", ["I catch frogs and then let them go.", "Ribbit! That's frog for hello."]]],
     reef: [["villagerA", "Snorkel Sam", ["There are fish of every color down there!", "Coral is alive, so don't step on it."]], ["girl", "Beach Bella", ["My umbrella keeps the sun off.", "Want to build a sandcastle?"]]],
     lantern: [["elder", "Lamp Maker Ada", ["I made every lamp on this island.", "At night the whole island glows."]], ["villagerB", "Night Owl Ned", ["I stay up all night watching the lanterns.", "Shh, I'm sleepy in the daytime."]]],
     pebble: [["villagerA", "Rock Stacker Rudy", ["My tallest rock tower had nine stones!", "Balance is everything."]], ["girl", "Pebble Pia", ["I collect the smoothest pebbles.", "This one looks like a heart!"]]],
+    rainbow: [["girl", "Painter Iris", ["I paint with every color of the rainbow.", "Red, orange, yellow, green, blue, purple!"]], ["villagerA", "Kite Flyer Kip", ["The wind here is perfect for kites.", "Mine got stuck in a tree once. Twice, actually."]]],
     dragon: [["wizard", "Dragon Scholar Wyn", ["The statue shows the dragon that slept here.", "The glowing rocks are still warm from dragon fire."]], ["villagerB", "Brave Knight Tam", ["I'm not scared of dragons. Well, maybe a little.", "The Dragon's Lair is the hardest dungeon of all."]]],
   };
   const out: NpcDef[] = [];
-  for (const id of FAR_IDS) {
+  for (const id of HOUSE_IDS) {
     for (const [k, side] of (["west", "east"] as const).entries()) {
       const house = ISLAND_BUILDINGS.find((b) => b.id === `${id}-${side}`)!;
       const [look, name, lines] = folk[id][k];
@@ -826,7 +841,7 @@ export const SHOP_STALLS = NPCS.filter((n) => n.activity === "shopkeeper" && n.n
 }));
 
 // --- Island decorations ----------------------------------------------------------
-// Things that make each island look like itself: snowmen on Frostpeak, mushrooms
+// Things that make each island look like itself: ice crystals on Frostpeak, mushrooms
 // in the marsh, lamps on Lantern Isle... Placed once, the same every game.
 
 export type PropKind =
@@ -841,7 +856,7 @@ export interface Prop {
 }
 
 const PROP_PLAN: Record<string, Array<[PropKind, number]>> = {
-  frost: [["snowman", 6], ["iceCrystal", 10]],
+  frost: [["iceCrystal", 16]],
   whale: [["whaleBones", 1], ["anchor", 3], ["rockPile", 4]],
   sunstone: [["sundial", 1], ["sunflower", 14], ["palm", 6]],
   marsh: [["bigMushroom", 7], ["toadstool", 16]],
@@ -849,6 +864,7 @@ const PROP_PLAN: Record<string, Array<[PropKind, number]>> = {
   lantern: [["lampPost", 10], ["paperLantern", 6]],
   pebble: [["cairn", 8], ["rockPile", 8]],
   dragon: [["dragonStatue", 1], ["lavaRock", 12], ["rockPile", 4]],
+  rainbow: [["flowerBed", 14], ["paperLantern", 8], ["bench", 4], ["sunflower", 8]],
   starter: [["well", 1], ["flowerBed", 10], ["bench", 6], ["haystack", 6]],
 };
 
