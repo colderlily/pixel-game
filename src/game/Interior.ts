@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { Rng } from "../core/rng";
 import { Batcher, boxMesh, mat } from "../render/voxel";
-import type { BuildingVariant } from "../world/layout";
+import { SHOP_BUILDINGS, type BuildingVariant } from "../world/layout";
 import type { LightSource } from "../world/buildWorld";
 import { Collision } from "./collision";
 import { buildPerson } from "../render/models";
@@ -217,8 +217,9 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
       batch.box(0.3, 0.3, 0.3, 0xffd27a, lx, 2.9, 3.0, { emissive: 0xffa040, emissiveIntensity: 1.2, cast: false });
       lights.push({ x: lx, y: 2.6, z: 3.4, color: 0xffc070, intensity: 10, range: 10 });
     }
-    shopkeeper = { name: "Trader Tobias", x: cols / 2, z: 1.9 };
-    const tobias = buildPerson("villagerB");
+    const keeper = SHOP_BUILDINGS[houseId] ?? SHOP_BUILDINGS["grand-bazaar"];
+    shopkeeper = { name: keeper.keeper, x: cols / 2, z: 1.9 };
+    const tobias = buildPerson(keeper.look);
     tobias.root.position.set(shopkeeper.x, 0, shopkeeper.z);
     group.add(tobias.root);
   }

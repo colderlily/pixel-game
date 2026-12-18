@@ -408,7 +408,7 @@ export const ISLAND_BUILDINGS: BuildingSpot[] = ([
   // Sunset Village on Sunset Isle (already in place)
   { id: "sunset-1", x: -64, y: 277, variant: "wood" },
   { id: "sunset-2", x: -50, y: 277, variant: "red" },
-  { id: "sunset-3", x: -24, y: 277, variant: "stone" },
+  { id: "set-bazaar", x: -24, y: 277, variant: "shop" }, // the Set Bazaar: Outfitter Olivia works inside
   { id: "sunset-4", x: -10, y: 277, variant: "wood" },
   { id: "sunset-5", x: -64, y: 307, variant: "red" },
   { id: "sunset-6", x: -50, y: 307, variant: "wood" },
@@ -934,6 +934,15 @@ export function defaultNpcLines(look: Look): string[] {
   if (look === "girl") return ["Hello! I am gathering flowers for the village.", "You can come inside the houses through their doors."];
   return ["Welcome to Greenmeadow.", "The market stalls are open; stop by for a visit."];
 }
+
+/** Walk-in shop buildings: the sign over the door, and who works inside. */
+export const SHOP_BUILDINGS: Record<string, { sign: string; keeper: string; look: Look }> = {
+  "grand-bazaar": { sign: "GRAND BAZAAR", keeper: "Trader Tobias", look: "villagerB" },
+  "set-bazaar": { sign: "SET BAZAAR", keeper: "Outfitter Olivia", look: "girl" },
+};
+
+/** The Set Bazaar's door (Sunset Village), for the map. */
+export const SET_BAZAAR_DOOR = { x: -24 + BUILDING_DOOR_COL + 0.5, y: 277 + BUILDING_DEPTH };
 
 /** The Grand Bazaar's door, for the map. */
 export const BAZAAR_DOOR = { x: 338 + BUILDING_DOOR_COL + 0.5, y: 372 + BUILDING_DEPTH };

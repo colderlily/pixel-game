@@ -239,7 +239,23 @@ export const BASE_MAX_HP = 5;
 let bonusMaxHp = 0;
 
 export function getMaxHp(): number {
-  return BASE_MAX_HP + bonusMaxHp;
+  return BASE_MAX_HP + bonusMaxHp + (playerLevel() - 1);
+}
+
+// --- Levels: every few quests you finish, you level up -------------------------
+
+/** Finish this many quests (side quests and Elder Moss's) to go up a level. */
+export const QUESTS_PER_LEVEL = 5;
+export const MAX_LEVEL = 12;
+
+/** How many quests you've finished in all. */
+export function questsFinished(): number {
+  return SIDE_QUEST_IDS.filter((id) => sideQuests[id].completed).length + (elderQuest.completed ? 1 : 0);
+}
+
+/** Your level: starts at 1. Each level gives +1 heart, and the monsters get stronger too. */
+export function playerLevel(): number {
+  return Math.min(MAX_LEVEL, 1 + Math.floor(questsFinished() / QUESTS_PER_LEVEL));
 }
 
 export function addBonusMaxHp(amount: number): void {

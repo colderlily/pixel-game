@@ -61,6 +61,7 @@ export const WARP_STONES = shifted(D.WARP_STONES);
 export const TRAINING_DUMMIES = shifted(D.TRAINING_DUMMIES);
 export const NPCS: NpcDef[] = shifted(D.NPCS);
 export const BAZAAR_DOOR = shifted(D.BAZAAR_DOOR);
+export const SET_BAZAAR_DOOR = shifted(D.SET_BAZAAR_DOOR);
 export const SHOP_STALLS = shifted(D.SHOP_STALLS);
 export const PROPS = shifted(D.PROPS);
 

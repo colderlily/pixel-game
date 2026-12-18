@@ -31,6 +31,12 @@ for (const stats of Object.values(ENEMY_STATS)) {
   stats.reach ??= 0.8;
 }
 
+/** How tough monsters are: it goes up with your level (set by the game). */
+let monsterLevel = 1;
+export function setMonsterLevel(level: number) {
+  monsterLevel = Math.max(1, level);
+}
+
 /** Monsters that only roam once the Elder's quest is complete. */
 export const ELITE_KINDS: EnemyKind[] = ["orc", "wraith"];
 export const BASIC_KINDS: EnemyKind[] = ["goblin", "skeleton", "spider"];
@@ -79,10 +85,11 @@ export class Enemy {
   constructor(x: number, z: number, kind: EnemyKind) {
     this.kind = kind;
     const stats = ENEMY_STATS[kind];
-    this.hp = stats.maxHp;
+    // Every level you go up, monsters get a quarter more health, and every 4 levels they hit half a heart harder.
+    this.hp = Math.round(stats.maxHp * (1 + 0.25 * (monsterLevel - 1)));
     this.speed = stats.speed;
     this.chaseRange = stats.chaseRange;
-    this.damage = stats.damage;
+    this.damage = stats.damage + 0.5 * Math.floor((monsterLevel - 1) / 4);
     this.reach = stats.reach;
     this.elite = ELITE_KINDS.includes(kind);
     this.pos = { x, z };

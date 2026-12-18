@@ -7,6 +7,8 @@ export interface HudState {
   hp: number;
   maxHp: number;
   kills: number;
+  /** Your level (from finishing quests). */
+  level?: number;
   coins?: number;
   clock?: string;
   night?: boolean;
@@ -58,6 +60,7 @@ const HOW_TO_USE = [
   "   The PEBBLE MINE: a second mining cave on Pebble Cove (warp there with J). Walk into its dark mouth. It has its own boulders and chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
   "⛏ MATERIALS: Boulders give coal, copper, iron and rare crystals. Trees drop apples and feathers. Sea fishing brings up seashells. Skeletons drop bones, spiders drop silk. See them all on the ITEMS page, and sell them at the market.",
+  "⭐ LEVELS: Every 5 quests you finish, you level up! Each level gives you +1 heart, but the monsters get stronger too (more health, and every 4 levels they hit harder). Your level is in the top left.",
   "🐴 HORSE: Finish 11 side quests to earn a horse. Whistle with L to call it and hop on (R hops on or off). It runs a good bit faster than walking. You can whistle any time, even before you have a horse.",
   "🌙 Monsters only come out at night. In the daytime they hide away.",
   "🏅 QUEST REWARDS: Quests give coins and materials. Some teach you moves: Jump Slash (Smith Cinder), Double Jump (Ranger Ash). Bridge Sage gives a Wind Cape to run faster. See them on the GEAR tab.",
@@ -1154,7 +1157,7 @@ export function updateHud(state: HudState) {
   // the host fires resize notifications.
   syncLayout();
   setHearts(state.hp, state.maxHp);
-  setHudLine("kills", `Kills: ${state.kills}`, { x: 6, y: 18, fontSize: 10 });
+  setHudLine("kills", `${state.level ? `⭐ Level ${state.level} · ` : ""}Kills: ${state.kills}`, { x: 6, y: 18, fontSize: 10 });
   setHudLine("money", `Coins: ${state.coins ?? 0}`, {
     x: 794,
     y: 6,

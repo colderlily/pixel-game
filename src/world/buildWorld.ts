@@ -31,6 +31,7 @@ import {
   SHOP_STALLS,
   MINES,
   DUNGEONS,
+  SHOP_BUILDINGS,
   WARP_STONES,
   OCEAN,
   PEN,
@@ -497,7 +498,7 @@ function buildHouse(
 
   if (spot.variant === "shop") {
     // The Grand Bazaar: a big sign, striped awnings over the windows, and crates of goods out front
-    const sign = textSign("GRAND BAZAAR", 5.6, 0.9, "#3a1a6a", "#ffe08a");
+    const sign = textSign(SHOP_BUILDINGS[spot.id]?.sign ?? "GRAND BAZAAR", 5.6, 0.9, "#3a1a6a", "#ffe08a");
     sign.position.set(cx, h + 0.55, z1 + 0.75);
     sign.rotation.x = -0.35;
     group.add(sign);

@@ -1,6 +1,7 @@
 import {
   ALL_BUILDINGS,
   BAZAAR_DOOR,
+  SET_BAZAAR_DOOR,
   BARN,
   BUILDING_DEPTH,
   BUILDING_WIDTH,
@@ -32,6 +33,7 @@ const SHOPKEEPERS: Array<{ x: number; y: number; name?: string }> = [
   ...NPCS.filter((n) => n.activity === "shopkeeper" && n.name !== "Market Keeper"),
   // The Grand Bazaar is a building: its coin sits on the shop itself.
   { x: BAZAAR_DOOR.x, y: BAZAAR_DOOR.y - 3, name: "Trader Tobias" },
+  { x: SET_BAZAAR_DOOR.x, y: SET_BAZAAR_DOOR.y - 3, name: "Outfitter Olivia" },
 ];
 
 
@@ -107,7 +109,7 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
   // Shops: a gold coin with a dark ring where each shopkeeper stands
   // (big, so you can see them even on the small map; the Grand Bazaar biggest of all)
   for (const n of SHOPKEEPERS) {
-    const r = n.name === "Trader Tobias" ? 6 : 4;
+    const r = n.name === "Trader Tobias" || n.name === "Outfitter Olivia" ? 6 : 4;
     ctx.fillStyle = "#3a2a0a";
     ctx.beginPath();
     ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
@@ -184,8 +186,8 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
     ctx.fillStyle = "#ffd84a";
     for (const n of SHOPKEEPERS) {
       // The Grand Bazaar gets a big name above it; the other shops a small one below.
-      const big = n.name === "Trader Tobias";
-      const text = `🪙 ${big ? "GRAND BAZAAR" : SHOP_NAMES[n.name ?? ""] ?? "Shop"}`;
+      const big = n.name === "Trader Tobias" || n.name === "Outfitter Olivia";
+      const text = `🪙 ${n.name === "Trader Tobias" ? "GRAND BAZAAR" : n.name === "Outfitter Olivia" ? "SET BAZAAR" : SHOP_NAMES[n.name ?? ""] ?? "Shop"}`;
       const y = big ? n.y - 8 : n.y + 8;
       ctx.font = big ? "bold 7px monospace" : "5px monospace";
       ctx.strokeText(text, n.x, y);

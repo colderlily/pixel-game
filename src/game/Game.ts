@@ -121,20 +121,20 @@ import {
 } from "../world/layout";
 import { drawMinimap } from "./minimap";
 import { Collision } from "./collision";
-import { BASIC_KINDS, ELITE_KINDS, Enemy, type EnemyKind } from "./Enemy";
+import { BASIC_KINDS, ELITE_KINDS, Enemy, setMonsterLevel, type EnemyKind } from "./Enemy";
 import { BIRD_EXPERT_HEARTS, BIRDS, buildBird, FEED_REWARD, JOURNAL_REWARD, type BirdInfo, type BirdModel } from "./birds";
 import { hideBirdCard, MIN_NOTE_LENGTH, preloadBirdPhotos, setBinocularView, showBirdCard } from "./birdUi";
 import { buildInterior, type InteriorRoom } from "./Interior";
 import { Npc } from "./Npc";
 import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
-import { addPlayerHouse, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
+import { addPlayerHouse, playerLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
 import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
 import { hideShop, showShop, type ShopPopup, type ShopSection, type ShopSlot, type ShopView } from "./shopUi";
 import { hideChest, showChest, type ChestView } from "./chestUi";
-import { activeSet, addSuit, SET_BONUS_BLOCK, setFor, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
+import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
-type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR";
+type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
 import { isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
 import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
@@ -299,6 +299,12 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
       { id: "goldenApple", price: 40, count: 1 }, { id: "healPotion", price: 20, count: 1 }, { id: "wood", price: 15, count: 10 },
       { id: "fishingRod", price: 14, count: 1 }, { id: "axe", price: 18, count: 1 }, { id: "pickaxe", price: 18, count: 1 },
     ],
+  },
+  "Outfitter Olivia": {
+    title: "🎽 THE SET BAZAAR · SUNSET VILLAGE",
+    greeting: "Outfitter Olivia: Welcome to the Set Bazaar! Matching armor and hats, and every upgrade there is.",
+    pages: ["SETS", "ARMOR", "HATS", "UPGRADES", "SELL"],
+    stock: [],
   },
   "Dragon Trader Drake": {
     title: "🐉 DRAKE'S DRAGON SHOP · DRAGON VILLAGE",
@@ -831,6 +837,8 @@ export class Game {
   private kills = 0;
   private selectedItemIndex = 1;
   private inventoryOpen = false;
+  /** Show finished quests on the quest page too (press M there). */
+  private showDoneQuests = false;
   private inventoryPage: InventoryModalPage = "equipment";
   private saveStatus = "No saved game yet.";
   private nextAutosaveAt = AUTOSAVE_MS;
@@ -930,6 +938,9 @@ export class Game {
       const tz = Math.floor(z);
       return isWaterTile(tx, tz) || isPondWater(tx, tz);
     });
+    // Your level (from quests you've finished) decides how tough the monsters are.
+    this.shownLevel = playerLevel();
+    setMonsterLevel(this.shownLevel);
     this.buildOverworld();
 
     this.player = new Player(getMaxHp(), saved.player && saved.player.hp > 0 ? saved.player.hp : undefined);
@@ -1670,7 +1681,11 @@ export class Game {
     const input = this.input;
 
     if (input.wheel) this.zoom = clamp(this.zoom + input.wheel * 0.1, 0.45, 2.2);
-    if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
+    // M on the quest page shows (or hides) the quests you've finished; anywhere else it's the map.
+    if (input.justPressed("KeyM") && this.inventoryOpen && this.inventoryPage === "quests") {
+      this.showDoneQuests = !this.showDoneQuests;
+      this.refreshInventoryModal(true);
+    } else if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
     input.mouseLook = settings.camera === "mouse" && this.area === "world";
     if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen()) this.update(dt);
@@ -1742,7 +1757,7 @@ export class Game {
     }
 
     const night = getNightAmount();
-    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
+    updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, level: playerLevel(), coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
     updateInventoryBar(this.selectedItemIndex, this.inventory);
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
     setHudLine(
@@ -2015,17 +2030,20 @@ export class Game {
       ["skeleton", "skeleton", "skeleton", "wraith", "orc"],
       ["skeleton", "skeleton", "skeleton", "orc", "wraith", "orc"],
     ];
-    const count = Math.min(room.monsterSpots.length - 1, 3 + level * 2);
+    // Dungeons are tough: more monsters than before, and each has half again as much health.
+    const count = Math.min(room.monsterSpots.length - 1, 5 + level * 2);
     const spots = [...room.monsterSpots];
     for (let i = 0; i < count; i++) {
       const at = spots.splice(rng.between(0, spots.length - 1), 1)[0];
       const enemy = new Enemy(at.x, at.z, rng.pick(kinds[level]));
+      enemy.hp = Math.ceil(enemy.hp * 1.5);
       this.dungeonEnemies.push(enemy);
       room.group.add(enemy.root);
     }
     // The boss guards the treasure: a big orc that takes a lot of hits.
     const boss = new Enemy(room.cols / 2, 3.2, "orc");
-    boss.makeBoss(4 + level * 4);
+    // The boss: much tougher than before, and tougher still as you level up.
+    boss.makeBoss(Math.round((8 + level * 6) * (1 + 0.2 * (playerLevel() - 1))));
     this.dungeonEnemies.push(boss);
     room.group.add(boss.root);
   }
@@ -2052,7 +2070,7 @@ export class Game {
 
   /** Sword damage multiplier: the Sword Sharpener, and a Strength Potion (or Golden Apple) while it lasts. */
   private swordBoost(): number {
-    return (upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
+    return (upgradeActive("legendBlade") ? 5 : upgradeActive("dragonBlade") ? 3 : upgradeActive("sharpSword") ? 2 : 1) * (this.now < this.strengthUntil ? 2 : 1);
   }
 
   /** Drink a potion (or eat a Golden Apple). */
@@ -2119,6 +2137,23 @@ export class Game {
   // --- The horse -----------------------------------------------------------------
 
   /** Enough quests done: you earn a horse. */
+  /** Your level when we last looked: finishing quests can push it up. */
+  private shownLevel = 1;
+
+  /** After a quest: level up if you've finished enough (+1 heart, and stronger monsters). */
+  private checkLevelUp() {
+    const level = playerLevel();
+    setMonsterLevel(level);
+    if (level <= this.shownLevel) return;
+    const gained = level - this.shownLevel;
+    this.shownLevel = level;
+    this.player.maxHp = getMaxHp();
+    this.player.heal(this.player.maxHp);
+    // The monsters out there come back stronger too.
+    this.spawnEnemies();
+    this.toast(`⭐ LEVEL UP! You're level ${level}: +${gained} heart${gained > 1 ? "s" : ""}! But beware, the monsters are stronger now.`, 5000);
+  }
+
   private questsDone(): number {
     return SIDE_QUEST_IDS.filter((id) => getSideQuest(id).completed).length;
   }
@@ -2979,7 +3014,8 @@ export class Game {
     const bazaarShop = this.shopkeeper() === "Trader Tobias";
     const dragonShop = this.shopkeeper() === "Dragon Trader Drake";
     const classic = UPGRADES.filter((u) => !u.bazaar && !u.dragon);
-    const upgradeList = bazaarShop ? [...UPGRADES.filter((u) => u.bazaar), ...classic] : dragonShop ? [...UPGRADES.filter((u) => u.dragon), ...classic] : classic;
+    const outfitter = this.shopkeeper() === "Outfitter Olivia";
+    const upgradeList = outfitter ? [...UPGRADES.filter((u) => u.dragon), ...UPGRADES.filter((u) => u.bazaar), ...classic] : bazaarShop ? [...UPGRADES.filter((u) => u.bazaar), ...classic] : dragonShop ? [...UPGRADES.filter((u) => u.dragon), ...classic] : classic;
     const upgrades: ShopSlot[] = upgradeList.map((u) => {
       const have = upgradeCount(u.id);
       const full = have >= u.max;
@@ -2997,7 +3033,7 @@ export class Game {
     const bazaar = this.shopkeeper() === "Trader Tobias";
     const dragonStore = this.shopkeeper() === "Dragon Trader Drake";
     // The Dragon Village shop has its new armor first, then the rest; the Grand Bazaar has the classic armor.
-    const suitList = dragonStore ? [...SUITS.filter((x) => x.dragon), ...SUITS.filter((x) => !x.dragon)] : SUITS.filter((x) => !x.dragon);
+    const suitList = this.shopkeeper() === "Outfitter Olivia" ? SUITS : dragonStore ? [...SUITS.filter((x) => x.dragon), ...SUITS.filter((x) => !x.dragon)] : SUITS.filter((x) => !x.dragon);
     const setNote = (id: SuitId | HatId) => {
       const set = setFor(id);
       if (!set) return "";
@@ -3019,7 +3055,7 @@ export class Game {
       };
     });
     // The Grand Bazaar has every hat; the other shops have the classic ones.
-    const hatList = dragonStore ? [...HATS.filter((h) => h.dragon), ...HATS.filter((h) => !h.dragon)] : HATS.filter((h) => !h.dragon && (bazaar || !h.bazaar));
+    const hatList = this.shopkeeper() === "Outfitter Olivia" ? HATS : dragonStore ? [...HATS.filter((h) => h.dragon), ...HATS.filter((h) => !h.dragon)] : HATS.filter((h) => !h.dragon && (bazaar || !h.bazaar));
     const hats: ShopSlot[] = hatList.map((h) => {
       const own = ownsHat(h.id);
       const on = wornHat() === h.id;
@@ -3032,6 +3068,23 @@ export class Game {
         disabled: !own && coins < h.price,
         active: on,
         onPick: () => this.buyOrWearHat(h),
+      };
+    });
+    // Matching sets: the armor and its hat together, 15% off when you buy both at once.
+    const sets: ShopSlot[] = ARMOR_SETS.map((set) => {
+      const suit = SUITS.find((x) => x.id === set.suit)!;
+      const hat = HATS.find((h) => h.id === set.hat)!;
+      const cost = this.setPrice(set);
+      const on = activeSet() === set;
+      return {
+        key: "",
+        label: set.name,
+        emoji: `${suit.emoji}${hat.emoji}`,
+        price: on ? "Wearing ✓" : cost === 0 ? "Tap to wear" : `${cost} coins`,
+        note: `${suit.label} + ${hat.label} · stops ${Math.round(Math.min(0.9, suit.block + SET_BONUS_BLOCK) * 100)} of 100 hits`,
+        disabled: !on && coins < cost,
+        active: on,
+        onPick: () => this.buyOrWearSet(set),
       };
     });
     const sell: ShopSlot[] = SHOP_BUYS.map((g, i) => ({
@@ -3049,6 +3102,7 @@ export class Game {
       UPGRADES: { title: "UPGRADES", slots: upgrades },
       HATS: { title: "HATS", slots: hats },
       ARMOR: { title: "ARMOR (wear one set at a time; it can stop monster hits)", slots: suits },
+      SETS: { title: "MATCHING SETS (armor + hat: shrug off 15% more hits!)", slots: sets, color: "#ffd6f0" },
     };
     const page = this.shop?.page ?? 0;
     const store = STORES[this.shop?.store ?? ""];
@@ -3065,7 +3119,7 @@ export class Game {
         },
       },
       popup: this.sellPopup(),
-      note: page === 1 ? "The tool in your hand and armor you're wearing aren't counted for selling. Switch to another item first if you want to sell it." : undefined,
+      note: this.shopPages()[page] === "SELL" ? "The tool in your hand and armor you're wearing aren't counted for selling. Switch to another item first if you want to sell it." : undefined,
       footer: "→ next box · ← back · tap a slot (or press its key) · B or Esc to leave the shop",
     };
   }
@@ -3141,6 +3195,37 @@ export class Game {
     this.player.setHat(h.id);
     playChestOpen();
     this.shop!.message = `${this.shopkeeper()}: A ${h.label}! You're wearing it now.` + this.setCheer();
+  }
+
+  /** What a set costs you: the pieces you don't own yet, 15% off if you need both. */
+  private setPrice(set: ArmorSet): number {
+    const suit = SUITS.find((x) => x.id === set.suit)!;
+    const hat = HATS.find((h) => h.id === set.hat)!;
+    const needSuit = !ownsSuit(set.suit);
+    const needHat = !ownsHat(set.hat);
+    const total = (needSuit ? suit.price : 0) + (needHat ? hat.price : 0);
+    return needSuit && needHat ? Math.round(total * 0.85) : total;
+  }
+
+  /** Buy whatever's missing from a set, then put the whole set on. */
+  private buyOrWearSet(set: ArmorSet) {
+    const who = this.shopkeeper();
+    const cost = this.setPrice(set);
+    const coins = getCoins(this.registry.get("coins"));
+    if (cost > coins) {
+      this.shop!.message = `${who}: The ${set.name} costs ${cost} coins.`;
+      return;
+    }
+    if (cost > 0) {
+      this.registry.set("coins", changeCoins(coins, -cost));
+      if (!ownsSuit(set.suit)) addSuit(set.suit);
+      if (!ownsHat(set.hat)) addHat(set.hat);
+      playQuestComplete();
+    }
+    this.wearArmorSuit(set.suit);
+    wearHat(set.hat);
+    this.player.setHat(set.hat);
+    this.shop!.message = `${who}: ${cost > 0 ? `The ${set.name} is yours!` : `Looking sharp in the ${set.name}!`}` + this.setCheer();
   }
 
   /** " ✨ FULL SET!" when the hat and armor you're wearing match. */
@@ -3577,6 +3662,7 @@ export class Game {
       addBonusMaxHp(1);
       this.player.maxHp += 1;
       this.player.heal(1);
+      this.checkLevelUp();
       playQuestComplete();
       this.spawnEliteEnemies();
       return "Wonderful, you've done it! Take this (+1 max HP). But beware: orc brutes and wraiths have come out of hiding. Charge your sword (hold SPACE) to fight them.";
@@ -3599,6 +3685,7 @@ export class Game {
     this.registry.set("coins", changeCoins(this.registry.get("coins"), q.reward));
     markSideQuestCompleted(id);
     playQuestComplete();
+    this.checkLevelUp();
     const extras: string[] = [];
     for (const [item, n] of Object.entries(q.bonus?.items ?? {}) as Array<[InventoryItemId, number]>) {
       this.inventory = { ...this.inventory, [item]: this.inventory[item] + n };
@@ -3940,34 +4027,74 @@ export class Game {
 
   /** Quest log for the inventory screen. */
   private questLines(): string[] {
-    // Only quests you've been given (done ones too); nothing hints at the rest.
+    // Only quests you're still working on; finished ones just add to the count at the bottom
+    // (press M on this page to see them listed too).
     const lines: string[] = [];
+    const done: string[] = [];
+    let finished = 0;
     const elder = getElderQuest();
     const kills = Math.min(this.kills, QUEST_KILL_TARGET);
-    if (elder.completed) lines.push("★ MAIN: Clear the pests (Elder Moss) ✓ DONE\n   Orc brutes and wraiths now roam the islands. Charge your sword to beat them!");
+    if (elder.completed) {
+      finished++;
+      done.push("   ✓ Elder Moss (Greenmeadow): clear the pests");
+    }
     else if (elder.given) lines.push(`★ MAIN: Defeat ${QUEST_KILL_TARGET} monsters (${kills}/${QUEST_KILL_TARGET}), then return to Elder Moss.\n   📍 ${this.whereIs("Elder Moss")}\n   Finish it to unlock tougher monsters.`);
     const givers = Object.fromEntries(this.npcs.filter((n) => n.questId).map((n) => [n.questId!, n.name])) as Record<SideQuestId, string>;
+    // Which island each quest is on (where the person who gives it lives).
+    const islandOf = (name: string) => {
+      const npc = this.npcs.find((n) => n.name === name);
+      return (npc && islandAt(npc.pos.x, npc.pos.z)?.name) ?? "Out by the water";
+    };
+    const progress = new Map<string, { done: number; total: number }>();
+    const count = (name: string, isDone: boolean) => {
+      const island = islandOf(name);
+      const row = progress.get(island) ?? { done: 0, total: 0 };
+      row.total++;
+      if (isDone) row.done++;
+      progress.set(island, row);
+    };
+    count("Elder Moss", elder.completed);
     for (const id of Object.keys(SIDE_QUESTS) as SideQuestId[]) {
       const q = SIDE_QUESTS[id];
       const state = getSideQuest(id);
+      if (givers[id]) count(givers[id], state.completed);
       if (!state.given) continue;
+      if (state.completed) {
+        finished++;
+        done.push(`   ✓ ${givers[id]} (${islandOf(givers[id])}): ${q.needed} ${this.itemLabel(q.item).toLowerCase()}`);
+        continue;
+      }
       const who = givers[id];
       const item = this.itemLabel(q.item).toLowerCase();
       lines.push(
-        state.completed
-          ? `• ${who}: ${q.needed} ${item} ✓ DONE`
-          : `• ${who}: bring ${q.needed} ${item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.\n   📍 ${this.whereIs(who)}`,
+        `• 🏝 ${islandOf(who).toUpperCase()} · ${who}: bring ${q.needed} ${item} (${Math.min(this.inventory[q.item], q.needed)}/${q.needed}) for ${q.reward} coins.\n   📍 ${this.whereIs(who)}`,
       );
     }
-    if (!lines.length) lines.push("You don't have any quests yet.");
+    if (!lines.length) lines.push(finished ? "No quests right now. Find someone with a yellow ! for a new one." : "You don't have any quests yet.");
     // People with a quest you haven't picked up yet (the ones with a yellow ! over them).
     const waiting: string[] = [];
     if (!elder.given) waiting.push(`   • Elder Moss: ${this.whereIs("Elder Moss")}`);
     for (const id of Object.keys(SIDE_QUESTS) as SideQuestId[]) {
       const state = getSideQuest(id);
-      if (!state.given && !SIDE_QUESTS[id].secret) waiting.push(`   • ${givers[id]}: ${this.whereIs(givers[id])}`);
+      if (!state.given && !SIDE_QUESTS[id].secret) waiting.push(`   • 🏝 ${islandOf(givers[id])} · ${givers[id]}: ${this.whereIs(givers[id])}`);
     }
     if (waiting.length) lines.push(`❗ PEOPLE WITH A QUEST FOR YOU (look for the yellow !)\n${waiting.join("\n")}`);
+    if (finished) {
+      lines.push(
+        this.showDoneQuests
+          ? `✓ FINISHED QUESTS (${finished}) · press M to hide them\n${done.join("\n")}`
+          : `✓ You've finished ${finished} quest${finished === 1 ? "" : "s"}. Great job! Press M to see them.`,
+      );
+    }
+    // How far along you are on every island, in map order.
+    const rows: string[] = [];
+    for (const island of ISLANDS) {
+      const row = progress.get(island.name);
+      if (!row) continue;
+      const bar = "🟩".repeat(row.done) + "⬜".repeat(row.total - row.done);
+      rows.push(`   ${row.done === row.total ? "⭐" : "  "} ${island.name}: ${row.done}/${row.total} ${bar}`);
+    }
+    if (rows.length) lines.push(`🗺 QUESTS DONE ON EACH ISLAND\n${rows.join("\n")}`);
     return lines;
   }
 
@@ -4115,7 +4242,9 @@ export class Game {
     }
     // The middle village (Greenmeadow's village): land on the path in front of the market.
     const middleVillage = { island: "main" as const, emoji: "🏡", x: HOME_SPAWN.x, y: HOME_SPAWN.y - 1.8, village: true };
-    const destinations: WarpSpot[] = [middleVillage, ...WARP_STONES.filter((w) => w !== from)];
+    // Every island is always on the list, even the one you're on or right next to (it takes you to its warp stone).
+    const destinations: WarpSpot[] = [middleVillage, ...WARP_STONES];
+    const hereId = islandAt(this.player.pos.x, this.player.pos.z)?.id;
     // Dragonvale: the far islands out east (Dragon's Rest and friends, and Rainbow Isle).
     const far = new Set(["whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble", "rainbow"]);
     // The Sunset Isles: the far, far, FAR away west islands.
@@ -4133,7 +4262,7 @@ export class Game {
       label: w.village ? "Middle Village" : w.island === "starter" ? "Starter Village" : w.island === "sunset" ? "Sunset Village" : w.island === "dragon" ? "Dragon Village" : ISLANDS.find((isl) => isl.id === w.island)!.name,
       emoji: w.emoji,
       price: "Warp! 🌀",
-      note: w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island),
+      note: (!w.village && w.island === hereId ? "📍 You're here · " : "") + (w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island)),
       disabled: false,
       onPick: () => this.warpTo(w),
     });
@@ -4149,11 +4278,11 @@ export class Game {
       if (i < 9 && input.justPressed(`Digit${i + 1}`)) this.warpTo(w);
     });
     if (!this.warpFrom) return true;
-    const here = ISLANDS.find((isl) => isl.id === from.island)!.name;
+    const here = ISLANDS.find((isl) => isl.id === hereId)?.name;
     showShop({
       title: "🌀 WARP STONE",
       coins: getCoins(this.registry.get("coins")),
-      message: `You're on ${here}. Where do you want to go?`,
+      message: `${here ? `You're on ${here}.` : "You're out by the water."} Where do you want to go? Every island is on the list.`,
       sections: [
         { title: "🏡 MIDDLE VILLAGE", slots: middle.map((w) => slot(w, all.indexOf(w))), color: "#9fe8a0" },
         ...(starter.length ? [{ title: "🏘 VILLAGES", slots: starter.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" }] : []),

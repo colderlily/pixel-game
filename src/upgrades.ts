@@ -21,6 +21,7 @@ export type UpgradeId =
   | "coalBracelet"
   // Sold only at the Dragon Village shop
   | "dragonBlade"
+  | "legendBlade"
   | "dragonScale"
   | "vampireFang"
   | "potionBelt"
@@ -61,6 +62,7 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "coalBracelet", label: "Coal Bracelet", emoji: "📿", price: 120, max: 1, what: "Almost every boulder you mine gives 2-3 coal" },
   { id: "treasureCompass", label: "Treasure Compass", emoji: "🧭", price: 130, max: 1, what: "Dungeon treasure has 2 more piles of loot", bazaar: true },
   // New at the Dragon Village shop
+  { id: "legendBlade", label: "Legendary Blade", emoji: "🗡️", price: 500, max: 1, what: "Sword hits do 5 times the damage!", dragon: true },
   { id: "dragonBlade", label: "Dragonfire Blade", emoji: "🔥", price: 220, max: 1, what: "Sword hits do triple damage", dragon: true },
   { id: "dragonScale", label: "Dragon Scale Charm", emoji: "🐲", price: 180, max: 1, what: "15% more chance to shrug off a hit", dragon: true },
   { id: "vampireFang", label: "Vampire Fang", emoji: "🦷", price: 160, max: 1, what: "Defeating a monster sometimes heals 1 heart", dragon: true },
