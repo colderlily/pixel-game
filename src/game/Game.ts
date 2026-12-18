@@ -106,6 +106,9 @@ import {
   WARP_STONES,
   isBridgeTile,
   MAP_VERSION,
+  WEST_IDS,
+  fromMapVersion3,
+  WORLD_SHIFT,
   isPondWater,
   isWaterTile,
   NPCS,
@@ -210,7 +213,7 @@ interface MapRegion {
   h: number;
 }
 const AWAY_ISLANDS = new Set<string>(["starter", "whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble", "rainbow"]);
-const HOME_REGION: MapRegion = { key: "home", x: 30, y: 0, w: 245, h: 262 };
+const HOME_REGION: MapRegion = { key: "home", x: 30 + WORLD_SHIFT.x, y: 0 + WORLD_SHIFT.y, w: 245, h: 262 };
 /** The second islands: Starter Isle and the eight far islands, all on one map. */
 const AWAY_REGION: MapRegion = (() => {
   // Just big enough to hold every piece of land out there (and their names), with a little sea around.
@@ -222,8 +225,19 @@ const AWAY_REGION: MapRegion = (() => {
   const y1 = Math.max(...away.map((i) => i.y + i.radiusY)) + pad + 8; // room for the bottom names
   return { key: "away", x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 })();
+/** Westvania, the far, far, FAR away west islands: their own map. */
+const WEST_SET = new Set<string>(WEST_IDS);
+const WEST_REGION: MapRegion = (() => {
+  const west = ISLANDS.filter((i) => WEST_SET.has(i.id));
+  const pad = 6;
+  const x0 = Math.min(...west.map((i) => i.x - i.radiusX)) - pad;
+  const x1 = Math.max(...west.map((i) => i.x + i.radiusX)) + pad;
+  const y0 = Math.min(...west.map((i) => i.y - i.radiusY)) - pad;
+  const y1 = Math.max(...west.map((i) => i.y + i.radiusY)) + pad + 8;
+  return { key: "west", x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+})();
 /** On the second islands' map, sea is painted over this corner so none of the home islands show. */
-const AWAY_HIDE = { x: 0, y: 0, w: 262, h: 336 };
+const AWAY_HIDE = { x: 0, y: 0, w: 262 + WORLD_SHIFT.x, h: 336 + WORLD_SHIFT.y };
 
 /** The island shops: who runs them, and what each sells (the Market Keeper sells SHOP_STOCK and has every page). */
 const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage[]; stock: Array<{ id: InventoryItemId; price: number; count: number }> }> = {
@@ -574,6 +588,102 @@ const SIDE_QUESTS: Record<SideQuestId, { item: InventoryItemId; needed: number; 
     given: "Prove you're brave! Bring me 8 bones from skeletons and I'll pay you 38 coins.",
     waiting: (n) => `I still need bones. You have ${n} of 8.`,
   },
+  nimbusFeather: {
+    item: "feather", needed: 10, reward: 45, bonus: { items: { speedPotion: 1, food: 3 } },
+    completed: "My airship sails are full of feathers now. Up, up and away!",
+    given: "My airship's sails are torn! Bring me 10 feathers and I'll pay you 45 coins.",
+    waiting: (n) => `I still need feathers. You have ${n} of 10.`,
+  },
+  breezeSilk: {
+    item: "silk", needed: 6, reward: 42, bonus: { items: { feather: 4, food: 2 } },
+    completed: "What a strong kite string! Watch it fly!",
+    given: "My kite strings keep snapping. Bring me 6 silk from spiders and I'll pay you 42 coins.",
+    waiting: (n) => `I still need silk. You have ${n} of 6.`,
+  },
+  cocoApple: {
+    item: "apple", needed: 12, reward: 40, bonus: { items: { goldenApple: 1 } },
+    completed: "Candy apples for everyone! Here's a golden one, just for you.",
+    given: "I'm making candy apples! Bring me 12 apples from trees and I'll pay you 40 coins.",
+    waiting: (n) => `I still need apples. You have ${n} of 12.`,
+  },
+  gusFood: {
+    item: "food", needed: 10, reward: 36, bonus: { items: { healPotion: 1 } },
+    completed: "Mmm, real food! I can't live on gumdrops alone.",
+    given: "I've only eaten candy for a week! Bring me 10 food and I'll pay you 36 coins.",
+    waiting: (n) => `I still need food. You have ${n} of 10.`,
+  },
+  indyWood: {
+    item: "wood", needed: 25, reward: 46, bonus: { items: { strengthPotion: 1 } },
+    completed: "Now I can build a rope bridge into the jungle. Thanks, explorer!",
+    given: "I need to build a bridge over a jungle river. Bring me 25 wood and I'll pay you 46 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 25.`,
+  },
+  pollyFeather: {
+    item: "feather", needed: 8, reward: 38, bonus: { items: { apple: 4, food: 2 } },
+    completed: "Squawk! My parrots love their new nests!",
+    given: "My parrots need soft nests. Bring me 8 feathers and I'll pay you 38 coins.",
+    waiting: (n) => `I still need feathers. You have ${n} of 8.`,
+  },
+  blazeCoal: {
+    item: "coal", needed: 12, reward: 52, bonus: { items: { iron: 2, healPotion: 1 } },
+    completed: "The fire is roaring again! The volcano spirits are happy.",
+    given: "The volcano fire is going out! Bring me 12 coal and I'll pay you 52 coins.",
+    waiting: (n) => `I still need coal. You have ${n} of 12.`,
+  },
+  magnusIron: {
+    item: "iron", needed: 8, reward: 62, bonus: { items: { strengthPotion: 2 } },
+    completed: "A lava-forged sword! Here, take these potions, brave one.",
+    given: "I need iron to forge a lava sword. Bring me 8 iron and I'll pay you 62 coins.",
+    waiting: (n) => `I still need iron. You have ${n} of 8.`,
+  },
+  zedFish: {
+    item: "fish", needed: 10, reward: 42, bonus: { items: { food: 4, speedPotion: 1 } },
+    completed: "Fish in the desert! My camel and I thank you.",
+    given: "It's so dry here, I dream about fish! Bring me 10 fish and I'll pay you 42 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 10.`,
+  },
+  tutBone: {
+    item: "bone", needed: 12, reward: 56, bonus: { items: { gold: 2, healPotion: 1 } },
+    completed: "These bones will fill the old tomb museum. Well done!",
+    given: "I'm building a tomb museum! Bring me 12 bones from skeletons and I'll pay you 56 coins.",
+    waiting: (n) => `I still need bones. You have ${n} of 12.`,
+  },
+  gemmaCrystal: {
+    item: "crystal", needed: 4, reward: 72, bonus: { items: { emerald: 1, gold: 1 } },
+    completed: "Look at them sparkle! Here's a gem for your trouble.",
+    given: "I need rare crystals to cut. Bring me 4 crystals from boulders and I'll pay you 72 coins.",
+    waiting: (n) => `I still need crystals. You have ${n} of 4.`,
+  },
+  rubyGold: {
+    item: "gold", needed: 6, reward: 66, bonus: { items: { crystal: 1, healPotion: 1 } },
+    completed: "A golden crown fit for a king! Thank you!",
+    given: "I'm making a crown for a king! Bring me 6 gold and I'll pay you 66 coins.",
+    waiting: (n) => `I still need gold. You have ${n} of 6.`,
+  },
+  redbeardGold: {
+    item: "gold", needed: 8, reward: 75, bonus: { items: { goldenApple: 1, emerald: 1 } },
+    completed: "Arr, me treasure chest be full again! Ye be a true pirate!",
+    given: "Arr! Fill me treasure chest, matey! Bring me 8 gold and I'll pay ye 75 coins.",
+    waiting: (n) => `I still need gold. You have ${n} of 8.`,
+  },
+  sallyWood: {
+    item: "wood", needed: 30, reward: 50, bonus: { items: { fish: 5, rock: 6 } },
+    completed: "The fastest pirate ship ever built! Thanks, sailor!",
+    given: "I'm building a brand-new pirate ship! Bring me 30 wood and I'll pay you 50 coins.",
+    waiting: (n) => `I still need wood. You have ${n} of 30.`,
+  },
+  lunaEmerald: {
+    item: "emerald", needed: 3, reward: 80, bonus: { items: { goldenApple: 1, strengthPotion: 1 } },
+    completed: "They glow like little green moons! Thank you, star friend.",
+    given: "Emeralds glow under the moon. Bring me 3 emeralds and I'll pay you 80 coins.",
+    waiting: (n) => `I still need emeralds. You have ${n} of 3.`,
+  },
+  orionFish: {
+    item: "fish", needed: 15, reward: 55, bonus: { items: { healPotion: 2 } },
+    completed: "What a night of fishing! You're a natural.",
+    given: "Help me catch the night fish! Bring me 15 fish and I'll pay you 55 coins.",
+    waiting: (n) => `I still need fish. You have ${n} of 15.`,
+  },
 };
 
 interface Pickup {
@@ -808,9 +918,11 @@ export class Game {
     // A brand-new game, or a save from before the islands moved, starts in the Starter Village.
     let spawnX = DEFAULT_SPAWN.x;
     let spawnZ = DEFAULT_SPAWN.y;
-    if (saved.player && saved.mapVersion === MAP_VERSION) {
-      const x = saved.player.x / SAVE_SCALE;
-      const z = saved.player.y / SAVE_SCALE;
+    if (saved.player && (saved.mapVersion === MAP_VERSION || saved.mapVersion === 3)) {
+      // Map version 3 saves are from before the world grew: slide the spot over.
+      const old = saved.mapVersion === 3 ? fromMapVersion3(saved.player.x / SAVE_SCALE, saved.player.y / SAVE_SCALE) : undefined;
+      const x = old ? old.x : saved.player.x / SAVE_SCALE;
+      const z = old ? old.y : saved.player.y / SAVE_SCALE;
       const tx = Math.floor(x);
       const tz = Math.floor(z);
       const ground = isBridgeTile(tx, tz) || (isIslandTile(tx, tz) && !isWaterTile(tx, tz));
@@ -953,7 +1065,7 @@ export class Game {
   private regionAt(x: number, z: number): MapRegion | undefined {
     const island = islandAt(x, z);
     if (!island) return undefined;
-    return AWAY_ISLANDS.has(island.id) ? AWAY_REGION : HOME_REGION;
+    return WEST_SET.has(island.id) ? WEST_REGION : AWAY_ISLANDS.has(island.id) ? AWAY_REGION : HOME_REGION;
   }
 
 
@@ -3952,14 +4064,17 @@ export class Game {
       return true;
     }
     const destinations = WARP_STONES.filter((w) => w !== from);
+    // Eastvania: the far islands out east (Dragon's Rest and friends, and Rainbow Isle).
     const far = new Set(["whale", "frost", "sunstone", "marsh", "dragon", "reef", "lantern", "pebble", "rainbow"]);
+    // Westvania: the far, far, FAR away west islands.
+    const westvania = (id: string) => WEST_SET.has(id);
     // Tell the player which islands have a dungeon (and a mine) on them.
     const islandNote = (id: string): string => {
       const parts: string[] = [];
       for (const d of DUNGEONS) if (islandAt(d.x, d.y)?.id === id) parts.push(`💀 DUNGEON HERE: ${d.name} ${"★".repeat(d.level)}`);
       for (const m of MINES) if (islandAt(m.x, m.y)?.id === id) parts.push(`⛏ ${m.sign} here`);
       if (parts.length) return parts.join(" · ");
-      return id === "starter" ? "The big village" : far.has(id) ? "Far, far away" : "Nearby islands";
+      return id === "starter" ? "The big village" : westvania(id) ? "Westvania" : far.has(id) ? "Eastvania" : "Nearby islands";
     };
     const slot = (w: (typeof WARP_STONES)[number], i: number): ShopSlot => ({
       key: i < 9 ? String(i + 1) : "",
@@ -3972,9 +4087,10 @@ export class Game {
     });
     // The Starter Village always comes first.
     const starter = destinations.filter((w) => w.island === "starter");
-    const near = destinations.filter((w) => !far.has(w.island) && w.island !== "starter");
+    const near = destinations.filter((w) => !far.has(w.island) && !westvania(w.island) && w.island !== "starter");
     const away = destinations.filter((w) => far.has(w.island));
-    const all = [...starter, ...near, ...away];
+    const west = destinations.filter((w) => westvania(w.island));
+    const all = [...starter, ...near, ...away, ...west];
     all.forEach((w, i) => {
       if (i < 9 && input.justPressed(`Digit${i + 1}`)) this.warpTo(w);
     });
@@ -3987,7 +4103,8 @@ export class Game {
       sections: [
         ...(starter.length ? [{ title: "🏘 STARTER VILLAGE", slots: starter.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" }] : []),
         { title: "🏝 NEARBY ISLANDS", slots: near.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
-        { title: "🌊 FAR, FAR AWAY", slots: away.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
+        { title: "🌊 EASTVANIA", slots: away.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
+        { title: "🌌 WESTVANIA", slots: west.map((w) => slot(w, all.indexOf(w))), color: "#ffb0e0" },
       ],
       footer: "Tap an island (or press its number) to warp there · B or Esc to cancel",
     });

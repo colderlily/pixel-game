@@ -1,8 +1,8 @@
 import type { RegistryLike } from "./core/registry";
 import { getCoins } from "./economy";
-import { getGameProgressSnapshot, restoreGameProgress } from "./gameState";
+import { getGameProgressSnapshot, movePlayerHouses, restoreGameProgress } from "./gameState";
 import { INVENTORY_ITEMS, readInventory } from "./inventory";
-import { MAP_VERSION } from "./world/layout";
+import { MAP_VERSION, WORLD_SHIFT } from "./world/layout";
 
 const SAVE_KEY = "pixel-game-save-v1";
 
@@ -128,6 +128,8 @@ export function loadSavedGame(
     restoreGameProgress(parsed.progress);
 
     const mapVersion = typeof parsed.mapVersion === "number" ? parsed.mapVersion : 1;
+    // Saved before the world grew: slide built houses over with everything else.
+    if (mapVersion < MAP_VERSION) movePlayerHouses(WORLD_SHIFT.x, WORLD_SHIFT.y);
     return { player: parsed.player, status: "Saved game loaded.", mapVersion };
   } catch (error) {
     console.error("Could not load saved game progress.", error);

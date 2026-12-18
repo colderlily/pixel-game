@@ -64,6 +64,8 @@ const HOW_TO_USE = [
   "🏪 GRAND BAZAAR: A big purple shop building in the Starter Village (north of the square). Walk in the door: Trader Tobias, behind the counter, sells supplies, materials, armor sets, every hat, and 6 special upgrades you can only get there (Coin Pouch, Healing Ring, Lumberjack Gloves, Rock Hammer, Racing Saddle, Treasure Compass). It buys your stuff too.",
   "🛡 ARMOR: Armor can stop monster hits. Plain armor stops 20 of 100 hits; the Dragon Scale Armor stops 65! Wear it from the GEAR tab (P).",
   "🏘 STARTER VILLAGE: A big village on huge Starter Isle, far to the south. It's first on the warp menu (J). Baker Bea has a shop there, and Chief Oren and Guard Rex have quests.",
+  "🌊 EASTVANIA: The far islands out east, from Frostpeak down to Dragon's Rest, plus Rainbow Isle. Warp there with J (look under EASTVANIA).",
+  "🌌 WESTVANIA: Eight islands far, far, FAR away west of Greenmeadow (Cloud Peak, Candy Isle, Jungle Isle, Volcano Isle, Desert Dunes, Crystal Isle, Pirate Cove and Moonlight Isle). Warp there with J (look under WESTVANIA). They have 16 new quests and 6 dungeons!",
   "🗺 The map (M) shows just the place you're in: the home islands, Starter Isle, or the far island you warped to.",
   "🌀 WARP STONES: Every island has a glowing purple warp stone. Press J anywhere outside (or press E at a warp stone), then pick any island to warp there. The eight FAR islands (Frostpeak, Whale Rock, Sunstone Isle, Mushroom Marsh, Coral Reef, Lantern Isle, Pebble Cove and Dragon's Rest) are far, far away with no bridges: warping is the only way to get there!",
   "🛍 ISLAND SHOPS: Blacksmith Brann (Frostpeak), Fruit Seller Mango (Sunstone), Potion Brewer Hazel (Mushroom Marsh), Gem Trader Zara (Dragon's Rest) and Wick (Lantern Isle).",

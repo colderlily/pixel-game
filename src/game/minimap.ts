@@ -24,6 +24,7 @@ import {
   WINDMILL,
   WORLD_COLS,
   WORLD_ROWS,
+  WEST_IDS,
 } from "../world/layout";
 
 /** Everyone who runs a shop (the Market Keeper's stall is drawn on its own). */
@@ -155,6 +156,23 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
       ctx.strokeText(island.name, island.x, y);
       ctx.fillText(island.name, island.x, y);
     }
+    // Westvania's and Eastvania's names, big, in the open sea between their islands.
+    const EAST = ["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon"];
+    const groups: Array<[string, string[], string]> = [["✨ WESTVANIA ✨", [...WEST_IDS], "#ffd6f0"], ["🌊 EASTVANIA 🌊", EAST, "#bfe8ff"]];
+    for (const [title, ids, color] of groups) {
+      const group = ISLANDS.filter((i) => ids.includes(i.id));
+      if (!group.length) continue;
+      const gx = group.reduce((t, i) => t + i.x, 0) / group.length;
+      const top = group.filter((i) => i.y === Math.min(...group.map((w) => w.y)));
+      const gy = top[0].y + top[0].radiusY + 22;
+      ctx.font = "bold 11px monospace";
+      ctx.lineWidth = 3;
+      ctx.fillStyle = color;
+      ctx.strokeText(title, gx, gy);
+      ctx.fillText(title, gx, gy);
+    }
+    ctx.lineWidth = 2;
+    ctx.fillStyle = "#fff6d8";
     ctx.font = "5px monospace";
     const small: Array<[string, number, number]> = [
       ["Market", MARKET.x + 2.5, MARKET.y + 9],

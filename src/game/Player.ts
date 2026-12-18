@@ -24,6 +24,8 @@ export interface PlayerActions {
 /** Jump: launch speed and how hard it falls back (about 0.9 tiles high, 0.6 s in the air). */
 const JUMP_SPEED = 6;
 const GRAVITY = 20;
+/** Coming down (after a jump or double jump) is this much faster than going up. */
+const FALL_GRAVITY = GRAVITY * 2.2;
 
 export class Player {
   readonly rig: PersonRig = buildPerson("hero");
@@ -337,7 +339,7 @@ export class Player {
       this.airJumpUsed = true;
     }
     if (this.jumpY > 0) {
-      this.jumpVel -= GRAVITY * dt;
+      this.jumpVel -= (this.jumpVel < 0 ? FALL_GRAVITY : GRAVITY) * dt;
       this.jumpY = Math.max(0, this.jumpY + this.jumpVel * dt);
       if (this.jumpY === 0) {
         this.jumpVel = 0;

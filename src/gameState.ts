@@ -30,8 +30,8 @@ interface QuestState {
   completed: boolean;
 }
 
-export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold" | "marloFish" | "kitFeather" | "bjornCoal" | "yukiCrystal" | "solCopper" | "dotIron" | "fenSilk" | "pipFood" | "ignisIron" | "galenBone" | "coralShell" | "tessFish" | "lumiCoal" | "vitraRock" | "roccoRock" | "jadeGold" | "orenWood" | "rexBone";
-export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold", "marloFish", "kitFeather", "bjornCoal", "yukiCrystal", "solCopper", "dotIron", "fenSilk", "pipFood", "ignisIron", "galenBone", "coralShell", "tessFish", "lumiCoal", "vitraRock", "roccoRock", "jadeGold", "orenWood", "rexBone"];
+export type SideQuestId = "islandFish" | "lighthouseWood" | "meadowWood" | "fernBonfire" | "galeRocks" | "brookFood" | "farmFood" | "minerRocks" | "wrenWood" | "sageEmerald" | "potterRocks" | "tillyFish" | "ashWood" | "tamFood" | "pearlFish" | "samRocks" | "cinderWood" | "opalGold" | "marloFish" | "kitFeather" | "bjornCoal" | "yukiCrystal" | "solCopper" | "dotIron" | "fenSilk" | "pipFood" | "ignisIron" | "galenBone" | "coralShell" | "tessFish" | "lumiCoal" | "vitraRock" | "roccoRock" | "jadeGold" | "orenWood" | "rexBone" | "nimbusFeather" | "breezeSilk" | "cocoApple" | "gusFood" | "indyWood" | "pollyFeather" | "blazeCoal" | "magnusIron" | "zedFish" | "tutBone" | "gemmaCrystal" | "rubyGold" | "redbeardGold" | "sallyWood" | "lunaEmerald" | "orionFish";
+export const SIDE_QUEST_IDS: SideQuestId[] = ["islandFish", "lighthouseWood", "meadowWood", "fernBonfire", "galeRocks", "brookFood", "farmFood", "minerRocks", "wrenWood", "sageEmerald", "potterRocks", "tillyFish", "ashWood", "tamFood", "pearlFish", "samRocks", "cinderWood", "opalGold", "marloFish", "kitFeather", "bjornCoal", "yukiCrystal", "solCopper", "dotIron", "fenSilk", "pipFood", "ignisIron", "galenBone", "coralShell", "tessFish", "lumiCoal", "vitraRock", "roccoRock", "jadeGold", "orenWood", "rexBone", "nimbusFeather", "breezeSilk", "cocoApple", "gusFood", "indyWood", "pollyFeather", "blazeCoal", "magnusIron", "zedFish", "tutBone", "gemmaCrystal", "rubyGold", "redbeardGold", "sallyWood", "lunaEmerald", "orionFish"];
 export type IslandQuestId = SideQuestId;
 
 export interface GameProgressSnapshot {
@@ -103,6 +103,14 @@ export function getPlayerHouses(): ReadonlyArray<{ x: number; y: number; wood?: 
   return playerHouses;
 }
 
+/** Moves every built house (used once, when an old save is loaded into the bigger world). */
+export function movePlayerHouses(dx: number, dy: number): void {
+  for (const h of playerHouses) {
+    h.x += dx;
+    h.y += dy;
+  }
+}
+
 export function addPlayerHouse(x: number, y: number, wood = false): void {
   playerHouses.push({ x, y, wood });
 }
@@ -146,6 +154,22 @@ const sideQuests: Record<SideQuestId, QuestState> = {
   jadeGold: { given: false, completed: false },
   orenWood: { given: false, completed: false },
   rexBone: { given: false, completed: false },
+  nimbusFeather: { given: false, completed: false },
+  breezeSilk: { given: false, completed: false },
+  cocoApple: { given: false, completed: false },
+  gusFood: { given: false, completed: false },
+  indyWood: { given: false, completed: false },
+  pollyFeather: { given: false, completed: false },
+  blazeCoal: { given: false, completed: false },
+  magnusIron: { given: false, completed: false },
+  zedFish: { given: false, completed: false },
+  tutBone: { given: false, completed: false },
+  gemmaCrystal: { given: false, completed: false },
+  rubyGold: { given: false, completed: false },
+  redbeardGold: { given: false, completed: false },
+  sallyWood: { given: false, completed: false },
+  lunaEmerald: { given: false, completed: false },
+  orionFish: { given: false, completed: false },
 };
 
 export function getElderQuest(): QuestState {
