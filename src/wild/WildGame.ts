@@ -301,6 +301,7 @@ export class WildGame {
   /** Climbing up a steep hill or cliff (the keys go by the cliff, not the camera). */
   private onCliff = false;
   private gentleTime = 0;
+  private cliffDir = { x: 0, z: -1 };
   private gliding = false;
   private hasGlider = false;
   private swimming = false;
@@ -658,13 +659,13 @@ export class WildGame {
     if (k.has("KeyS") || k.has("ArrowDown")) iz += 1;
     if (k.has("KeyA")) ix -= 1;
     if (k.has("KeyD")) ix += 1;
-    // Holding on to a wall: climb up and down instead.
+    // Holding on to a wall: climb up, down or sideways instead.
     if (this.hold) {
       this.climbWall(dt);
       return;
     }
     // On a steep cliff you walked up into, the keys go by the cliff, not the camera:
-    // up climbs up, down climbs down.
+    // up climbs up, down climbs down, left and right go sideways (one at a time).
     const e = 0.8;
     let ux = groundY(this.pos.x + e, this.pos.z) - groundY(this.pos.x - e, this.pos.z);
     let uz = groundY(this.pos.x, this.pos.z + e) - groundY(this.pos.x, this.pos.z - e);
@@ -682,8 +683,10 @@ export class WildGame {
     if (!cliffArrows) {
       if (k.has("ArrowLeft")) this.yaw += dt * 2.2;
       if (k.has("ArrowRight")) this.yaw -= dt * 2.2;
-    }
-    if (cliffArrows) ix = 0;
+    } else if (k.has("ArrowLeft")) ix = -1;
+    else if (k.has("ArrowRight")) ix = 1;
+    // On a cliff: one way at a time (sideways wins, no diagonals).
+    if (cliffArrows && ix !== 0) iz = 0;
     const len = Math.hypot(ix, iz);
     let dx = 0, dz = 0;
     if (len > 0) {
@@ -693,18 +696,22 @@ export class WildGame {
       dz = (-ix * sin + iz * cos) / len;
     }
     // Walking up into a steep slope starts cliff climbing.
-    if (!this.onCliff && onTerrain && steepness > 0.95 && len > 0 && dx * ux + dz * uz > 0.3) this.onCliff = true;
+    if (!this.onCliff && onTerrain && steepness > 0.95 && len > 0 && dx * ux + dz * uz > 0.3) {
+      // Start climbing: remember which way the cliff goes, so you don't turn while climbing.
+      this.onCliff = true;
+      this.cliffDir = { x: ux, z: uz };
+      this.facing = Math.atan2(ux, uz);
+    }
     const cliff = this.onCliff;
     if (cliff) {
-      // Face the cliff, and let the camera swing round behind.
-      this.facing = Math.atan2(ux, uz);
-      this.yaw += angleDiff(this.facing + Math.PI, this.yaw) * Math.min(1, dt * 4);
+      ux = this.cliffDir.x;
+      uz = this.cliffDir.z;
       dx = dz = 0;
       if (len > 0) {
-        // Only up and down the cliff.
-        const up = -iz / len;
-        dx = ux * up;
-        dz = uz * up;
+        // Up and down the cliff, or sideways along it (never both at once).
+        const up = -iz / len, side = ix / len;
+        dx = ux * up + -uz * side;
+        dz = uz * up + ux * side;
       }
     }
     const moving = len > 0;
@@ -770,7 +777,7 @@ export class WildGame {
         this.facing = Math.atan2(-ox, -oz);
         if (this.climbTipAt < this.now) {
           this.climbTipAt = this.now + 60;
-          this.toast("🧗 Climbing! ↑ up · ↓ down · SPACE leap up · SHIFT let go");
+          this.toast("🧗 Climbing! ↑ up · ↓ down · ← → sideways (one way at a time) · SPACE leap up · SHIFT let go");
         }
         return;
       }
@@ -976,7 +983,7 @@ export class WildGame {
   }
   private climbPhase = 0;
 
-  /** Holding on to a tree, tower or wall: up and down with the arrow keys (or W and S). */
+  /** Holding on to a tree, tower or wall: up, down or sideways (one way at a time). */
   private climbWall(dt: number) {
     const k = this.keys;
     const h = this.hold!;
@@ -985,11 +992,13 @@ export class WildGame {
     // Hug the wall: towers get thinner going up, so the distance changes with height.
     const t = clamp((this.pos.y - o.base) / Math.max(0.1, o.top), 0, 1);
     const R = o.r + ((o.rTop ?? o.r) - o.r) * t + 0.32;
-    let up = 0;
-    const side = 0;
+    let up = 0, side = 0;
     if (k.has("KeyW") || k.has("ArrowUp")) up += 1;
     if (k.has("KeyS") || k.has("ArrowDown")) up -= 1;
-    // Climbing only goes up and down (no sideways).
+    if (k.has("KeyA") || k.has("ArrowLeft")) side -= 1;
+    if (k.has("KeyD") || k.has("ArrowRight")) side += 1;
+    // One way at a time: going sideways stops you going up or down (no diagonals).
+    if (side !== 0) up = 0;
     const letGo = () => {
       this.hold = undefined;
       this.climbing = false;
@@ -1014,14 +1023,12 @@ export class WildGame {
       this.pos.y += 1.6;
     }
     this.pos.y += up * 2.4 * dt;
-    // (No sideways climbing: side is always 0.)
+    // Sideways: round the tree or tower. Facing the wall, "right" is clockwise seen from above.
     h.ang -= (side * 1.6 * dt) / Math.max(1.2, R);
     this.useStamina((this.climbMoving ? 0.04 : 0.008) * dt);
     this.pos.x = o.x + Math.cos(h.ang) * R;
     this.pos.z = o.z + Math.sin(h.ang) * R;
     this.facing = Math.atan2(-Math.cos(h.ang), -Math.sin(h.ang));
-    // Swing the camera round behind you, so left and right always match the screen.
-    this.yaw += angleDiff(this.facing + Math.PI, this.yaw) * Math.min(1, dt * 5);
     const floor = floorFor(this.pos.x, this.pos.z);
     if (this.pos.y < floor && up >= 0) {
       // Going round on a slope: stay on the wall, just above the ground.
@@ -1140,8 +1147,9 @@ export class WildGame {
     }
     h.sword.visible = !this.swimming && !this.bowMode && !this.climbing && !this.gliding;
     h.bow.visible = this.bowMode && !this.swimming && !this.climbing;
-    h.head.rotation.y = Math.sin(this.now * 0.5) * 0.15;
-    h.tufts.forEach((t, i) => (t.rotation.y = Math.sin(this.now * 5 + i) * 0.12));
+    // Head and hair stay still while climbing; otherwise a little look-around.
+    h.head.rotation.y = this.climbing || this.hold ? 0 : Math.sin(this.now * 0.5) * 0.15;
+    h.tufts.forEach((t, i) => (t.rotation.y = this.climbing || this.hold ? 0 : Math.sin(this.now * 5 + i) * 0.12));
     // Flash when hurt.
     h.root.visible = !(this.now < this.hurtUntil && Math.floor(this.now * 14) % 2 === 0);
   }
@@ -1704,7 +1712,7 @@ export class WildGame {
     const tips = [
       "Old Bram: Welcome to Kettleford, Wren! Cook at any campfire. Mix apples and Puffcaps for a hearty Meadow Stew.",
       "Old Bram: Climb any cliff, tree or tower by walking into it. Watch your stamina wheel!",
-      "Old Bram: Grab on to a tree, tower or wall by walking into it. Then ↑ and ↓ climb up and down!",
+      "Old Bram: Grab on to a tree, tower or wall by walking into it. Then ↑ ↓ climb up and down, and ← → go sideways!",
       "Old Bram: Wanda the Windkeeper waits by the Old Gate. Bring her 5 Wind Pearls and she'll give you her Wind Carrier!",
       "Old Bram: The Frostpeaks up north are freezing. An Ember Curry keeps you warm. Ember Peppers grow in the Ember Hills to the east.",
       "Old Bram: Climb the four Lookout Spires and your map fills in. Then you can fast travel to them.",
@@ -2094,7 +2102,7 @@ export class WildGame {
       row(`<b>Controls</b><br>
         WASD move · Mouse look (click the game first) · or ← → to turn<br>
         SHIFT sprint · SPACE jump (with the Wind Carrier: SPACE again in the air to glide)<br>
-        Climbing: walk into a tree, tower or wall to grab on · ↑ ↓ climb up and down · SPACE leap up · SHIFT let go<br>
+        Climbing: walk into a tree, tower or wall to grab on · ↑ ↓ climb up and down · ← → sideways (one way at a time) · SPACE leap up · SHIFT let go<br>
         Walk into cliffs, trees and towers to climb · SPACE while climbing to leap<br>
         Click / F / J attack (sword or bow) · HOLD it to charge a spin attack, let go when it flashes<br>
         Swing at grass to cut it and find hidden things · X switch sword ⇄ bow · Z change arrows<br>
