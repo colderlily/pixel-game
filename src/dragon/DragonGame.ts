@@ -80,6 +80,8 @@ interface Save {
   skin: number;
   kind: number;
   dlv: Partial<Record<DragonKind["key"], number>>;
+  upEggs: number;
+  eggAt: number;
   owned: number[];
   popped: number[];
   taken: number[];
@@ -87,7 +89,7 @@ interface Save {
   won: boolean;
   pos?: [number, number, number, number];
 }
-const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, owned: [0], popped: [], taken: [], boss: false, won: false });
+const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, upEggs: 0, eggAt: 0, owned: [0], popped: [], taken: [], boss: false, won: false });
 
 /** Cost to level up a dragon: level 1 → 2, 2 → 3, and so on up to level 5. */
 const DRAGON_LV_COSTS = [40, 90, 160, 250];
@@ -148,6 +150,11 @@ export class DragonGame {
   private lookYaw = 0;
   private lookPitch = 0;
   private camDist = 14;
+  private walking = false;
+  private walkT = 0;
+  private landCd = 0;
+  private landedOnce = false;
+  private nestEgg?: THREE.Group;
   private regenT = 0;
 
   // The world.
@@ -535,6 +542,7 @@ export class DragonGame {
     this.fly(dt);
     this.updateFire(dt);
     this.updateBuddies(dt, true);
+    this.updateNestEgg(dt);
     this.updateBalloons(dt);
     this.updateGliders(dt);
     this.updateBoss(dt);
@@ -550,6 +558,11 @@ export class DragonGame {
   // --- Flying ---------------------------------------------------------------------------------
 
   private fly(dt: number) {
+    if (this.walking) {
+      this.walk(dt);
+      this.lifeStuff(dt);
+      return;
+    }
     const k = this.keys;
     const turn = (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0) - (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0);
     const climb = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
@@ -580,6 +593,15 @@ export class DragonGame {
     if (this.pos.y > 430) {
       this.pos.y = 430;
       this.pitch = Math.min(this.pitch, 0);
+    }
+
+    // Land on flat ground (but not on steep slopes) when flying low and level.
+    this.landCd -= dt;
+    const ground = this.groundAt(this.pos.x, this.pos.z, this.pos.y);
+    if (ground && this.landCd <= 0 && !this.boosting && this.pitch < 0.08 && this.pitch > -0.5 && this.pos.y < ground.h + 2.4 && ground.slope < 0.32) {
+      this.land(ground.h);
+      this.lifeStuff(dt);
+      return;
     }
 
     // Ground and sea.
@@ -616,6 +638,12 @@ export class DragonGame {
       }
     }
 
+    this.lifeStuff(dt);
+    this.animateDragon(dt, this.turnSmooth, climb);
+  }
+
+  /** Healing and other things that happen whether you fly or walk. */
+  private lifeStuff(dt: number) {
     // Heal at home.
     if (Math.hypot(this.pos.x, this.pos.z) < 35 && this.pos.y < terrainH(0, 0) + 30) {
       this.healT += dt;
@@ -635,7 +663,97 @@ export class DragonGame {
       }
     }
     if (this.hurtT > 0) this.hurtT -= dt;
-    this.animateDragon(dt, this.turnSmooth, climb);
+  }
+
+  /** The ground under a spot: flat sky island tops count too. Nothing over water. */
+  private groundAt(x: number, z: number, y: number): { h: number; slope: number } | undefined {
+    for (const isle of this.isles) {
+      const top = isle.pos.y + 0.6;
+      if (Math.hypot(x - isle.pos.x, z - isle.pos.z) < isle.r - 0.5 && y >= top - 2) return { h: top, slope: 0 };
+    }
+    const h = terrainH(x, z);
+    if (h < 0.3) return undefined;
+    const slope = Math.hypot(terrainH(x + 2, z) - terrainH(x - 2, z), terrainH(x, z + 2) - terrainH(x, z - 2)) / 4;
+    return { h, slope };
+  }
+
+  private land(h: number) {
+    this.walking = true;
+    this.pos.y = h + 0.9;
+    this.pitch = 0;
+    this.speed = 0;
+    this.roll = 0;
+    this.burst(this.pos.clone().add(new THREE.Vector3(0, -0.8, 0)), 0xd8c8a0, 18, 6, 1.2);
+    this.beep(180, 120, 0.15, "triangle", 0.06);
+    if (!this.landedOnce) this.toast("🦶 You landed! <b>W/S</b> walk · <b>A/D</b> turn · <b>Shift</b> to fly again");
+    this.landedOnce = true;
+  }
+
+  private takeOff() {
+    this.walking = false;
+    this.landCd = 1.5;
+    this.pitch = 0.55;
+    this.speed = 22;
+    this.pos.y += 1.2;
+    this.beep(300, 700, 0.2, "sine", 0.06);
+  }
+
+  /** Walking around on the ground after you land. */
+  private walk(dt: number) {
+    const k = this.keys;
+    if (k.has("ShiftLeft") || k.has("ShiftRight")) {
+      this.takeOff();
+      return;
+    }
+    const turn = (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0) - (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0);
+    const mv = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
+    this.yaw += turn * 2.4 * dt;
+    this.pitch = 0;
+    this.speed = 0;
+    this.boosting = false;
+    this.stamina = Math.min(this.maxStamina(), this.stamina + 24 * dt);
+    const v = mv * 9, feet = this.pos.y - 0.9;
+    const nx = this.pos.x + Math.sin(this.yaw) * v * dt, nz = this.pos.z + Math.cos(this.yaw) * v * dt;
+    const g = this.groundAt(nx, nz, this.pos.y);
+    if (v !== 0 && g) {
+      if (g.h < feet - 3) {
+        // Walked off a cliff or the edge of a sky island: start flying.
+        this.pos.x = nx;
+        this.pos.z = nz;
+        this.walking = false;
+        this.landCd = 1.5;
+        this.pitch = -0.2;
+        this.speed = 18;
+      } else if (g.slope < 0.55 && g.h < feet + 1.2) {
+        this.pos.set(nx, g.h + 0.9, nz);
+      }
+    }
+    this.walkT += Math.abs(v) * dt * 1.3;
+    // Pick up the golden egg in your nest.
+    if (this.nestEgg && Math.hypot(this.pos.x - this.nestEgg.position.x, this.pos.z - this.nestEgg.position.z) < 3.2) {
+      this.scene.remove(this.nestEgg);
+      this.nestEgg = undefined;
+      this.save.upEggs++;
+      this.save.eggAt = Date.now() + 120000;
+      this.burst(this.pos, 0xffe070, 40, 12, 1.8);
+      this.fanfare();
+      this.toast("✨🥚 You got a <b>Golden Upgrade Egg</b>! Use it in the shop for a FREE upgrade.<br><small>A new one appears in your nest every 2 minutes.</small>", 5000);
+      this.writeSave();
+    }
+    this.animateDragon(dt, 0, 0);
+  }
+
+  private updateNestEgg(dt: number) {
+    if (!this.nestEgg && Date.now() >= (this.save.eggAt ?? 0)) {
+      this.nestEgg = buildEgg(0xffc830);
+      this.nestEgg.scale.setScalar(0.8);
+      this.nestEgg.position.set(this.nest.position.x, this.nest.position.y + 0.8, this.nest.position.z);
+      this.scene.add(this.nestEgg);
+    }
+    if (this.nestEgg) {
+      this.nestEgg.rotation.y += dt * 1.5;
+      this.nestEgg.getObjectByName("halo")!.scale.setScalar(1 + Math.sin(this.now * 4) * 0.15);
+    }
   }
 
   private mouseTurn = 0;
@@ -662,6 +780,13 @@ export class DragonGame {
       seg.rotation.x = this.pitch * 0.12;
     });
     r.head.rotation.y = turn * 0.2;
+    if (this.walking) {
+      const w2 = 0.35 + Math.sin(this.now * 2) * 0.03;
+      r.wingL.rotation.z = w2;
+      r.wingR.rotation.z = -w2;
+      r.body.position.y = Math.abs(Math.sin(this.walkT)) * 0.12;
+      r.body.rotation.z = Math.sin(this.walkT) * 0.06;
+    } else r.body.rotation.z = 0;
     this.jawT -= dt;
     r.jaw.rotation.x = this.jawT > 0 ? 0.55 : 0;
     // Blink while hurt.
@@ -722,6 +847,7 @@ export class DragonGame {
     this.hearts = this.maxHearts();
     this.stamina = this.maxStamina();
     this.hurtT = 2.5;
+    this.walking = false;
     if (this.race) this.endRace(false);
     for (const g of this.gliders) this.scene.remove(g.g);
     this.gliders = [];
@@ -1511,8 +1637,14 @@ export class DragonGame {
     const p = this.ui.pause;
     p.innerHTML = "";
     const box = this.el("div", { width: "min(760px, 94vw)", maxHeight: "90vh", overflowY: "auto", padding: "20px", borderRadius: "22px", background: "rgba(30,40,80,0.95)", display: "flex", flexDirection: "column", gap: "12px" }, "", p);
-    this.el("div", { fontSize: "34px", fontWeight: "900", textAlign: "center" }, `${fromTitle ? "🛒 Shop" : "⏸️ Paused"} · 🪙 ${this.save.gems} coins · 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}`, box);
+    this.el("div", { fontSize: "34px", fontWeight: "900", textAlign: "center" }, `${fromTitle ? "🛒 Shop" : "⏸️ Paused"} · 🪙 ${this.save.gems} · ✨🥚 ${this.save.upEggs ?? 0} golden · 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}`, box);
     const top = this.el("div", { display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }, "", box);
+    const saveBtn = this.button(top, "💾 Save", () => {
+      this.writeSave();
+      saveBtn.innerHTML = "✅ Saved!";
+      this.beep(600, 900, 0.15);
+      setTimeout(() => (saveBtn.innerHTML = "💾 Save"), 1500);
+    }, "#2a8a8a");
     if (fromTitle) {
       this.button(top, "⬅️ Back", () => {
         this.ui.pause.style.display = "none";
@@ -1558,19 +1690,31 @@ export class DragonGame {
         this.writeSave();
         this.renderPause();
       }, "#e8a020", this.save.gems < cost).style.fontSize = "15px";
+      if (cost !== undefined && (this.save.upEggs ?? 0) > 0) this.button(card, "✨🥚 Level up FREE (golden egg)", () => {
+        this.save.upEggs--;
+        this.save.dlv = { ...this.save.dlv, [k.key]: l + 1 };
+        this.fanfare();
+        this.writeSave();
+        this.renderPause();
+      }, "#d8a800").style.fontSize = "14px";
     });
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🛒 Upgrades", box);
     const ups = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "8px" }, "", box);
     for (const u of UPGRADES) {
       const lv = this.lv(u.id), max = lv >= u.costs.length, cost = u.costs[lv];
       const pips = "●".repeat(lv) + "○".repeat(u.costs.length - lv);
-      this.button(ups, `${u.emoji} ${u.name} <span style="opacity:0.8">${pips}</span><br><small>${u.what}</small><br>${max ? "✅ MAX" : `🪙 ${cost}`}`, () => {
-        this.save.gems -= cost;
+      const card = this.el("div", { display: "flex", flexDirection: "column", gap: "4px" }, "", ups);
+      const buy = (free: boolean) => {
+        if (free) this.save.upEggs--;
+        else this.save.gems -= cost;
         this.save.upg[u.id] = lv + 1;
         if (u.id === "hearts") this.hearts++;
         this.fanfare();
+        this.writeSave();
         this.renderPause();
-      }, "#c8783a", max || this.save.gems < cost).style.fontSize = "15px";
+      };
+      this.button(card, `${u.emoji} ${u.name} <span style="opacity:0.8">${pips}</span><br><small>${u.what}</small><br>${max ? "✅ MAX" : `🪙 ${cost}`}`, () => buy(false), "#c8783a", max || this.save.gems < cost).style.fontSize = "15px";
+      if (!max && (this.save.upEggs ?? 0) > 0) this.button(card, "✨🥚 FREE (golden egg)", () => buy(true), "#d8a800").style.fontSize = "13px";
     }
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🎨 Dragon colors <small style=\"font-size:15px\">(🌈 Natural = each dragon's own colors)</small>", box);
     const sk = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: "8px" }, "", box);
@@ -1590,7 +1734,7 @@ export class DragonGame {
       if (on) b.style.outline = "4px solid #ffe040";
     });
     this.el("div", { fontSize: "15px", opacity: "0.85", lineHeight: "1.6" },
-      "🐉 <b>Your dragon team:</b> the 4 dragons you are not fly next to you and shoot goblins by themselves!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. Your game saves by itself.", box);
+      "🐉 <b>Your dragon team:</b> the 4 dragons you are not fly next to you and shoot goblins by themselves!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest for a free upgrade!", box);
   }
 
   private showWin() {
@@ -1657,7 +1801,7 @@ export class DragonGame {
   private updateHud() {
     const max = this.maxHearts();
     const kd = this.kind();
-    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-5 to change)</small><br>❤️ ${Math.max(0, this.hearts)}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.45);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(Math.max(0, this.hearts) / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🪙 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG}`;
+    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-5 to change)</small><br>❤️ ${Math.max(0, this.hearts)}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.45);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(Math.max(0, this.hearts) / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🪙 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG} &nbsp; ✨🥚 ${this.save.upEggs ?? 0}${this.walking ? "<br><small>🦶 Walking · Shift to fly</small>" : ""}`;
     (this.ui.stam.firstChild as HTMLElement).style.width = `${(this.stamina / this.maxStamina()) * 100}%`;
     if (this.race) {
       const c = this.courses[this.race.c];
