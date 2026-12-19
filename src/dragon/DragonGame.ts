@@ -801,12 +801,11 @@ export class DragonGame {
     this.flipCd -= dt;
     if (this.flipT > 0) {
       this.flipT = Math.max(0, this.flipT - dt);
-      const spin = (1 - this.flipT / 0.6) * Math.PI * 2;
-      if (this.walking) {
-        // On the ground: hop up and do a front flip.
-        r.root.rotation.x = -spin;
-        r.root.position.y += Math.sin((1 - this.flipT / 0.6) * Math.PI) * 2.5;
-      } else r.root.rotation.z = this.roll + this.flipDir * spin;
+      // A real flip: head over tail! Q flips backward (like a loop), E flips forward.
+      const k = 1 - this.flipT / 0.7, spin = k * Math.PI * 2;
+      r.root.rotation.x = -this.pitch - this.flipDir * spin;
+      r.root.rotation.z = this.roll * (1 - Math.sin(k * Math.PI));
+      r.root.position.y += Math.sin(k * Math.PI) * (this.walking ? 2.5 : 3.5);
       if (Math.random() < 0.6) this.spark(this.pos, new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6), this.kind().shotColor, 1.3, 0.5);
     }
     const gliding = !this.boosting && this.pitch < -0.35;
@@ -864,7 +863,7 @@ export class DragonGame {
   /** Do a flip! While flipping, nothing can hurt you. */
   private flip(dir: number) {
     if (this.flipCd > 0) return;
-    this.flipT = 0.6;
+    this.flipT = 0.7;
     this.flipCd = 0.9;
     this.flipDir = dir;
     this.beep(400, 1200, 0.25, "sine", 0.06);
@@ -1925,7 +1924,7 @@ export class DragonGame {
       ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙 coins`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost · 🤸 <b>Q/E</b> flip (dodges attacks!)<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · 💬 <b>C</b> or <b>Enter</b> talk · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost · 🤸 <b>Q</b> backflip · <b>E</b> front flip (dodges attacks!)<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · 💬 <b>C</b> or <b>Enter</b> talk · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.gems ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Shop &amp; Upgrade Dragons", () => this.openShop(), "#c8783a").style.fontSize = "22px";
