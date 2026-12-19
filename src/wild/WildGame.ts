@@ -89,7 +89,7 @@ interface Save {
   x: number; z: number; hp: number; maxHp: number; maxStamina: number;
   inv: Partial<Record<ItemId, number>>; orbs: number; trials: string[]; spires: string[]; time: number;
   fire: { x: number; z: number };
-  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean; glider?: boolean;
+  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean; windCarrier?: boolean;
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -2329,7 +2329,7 @@ export class WildGame {
     const s: Save = {
       x: this.pos.x, z: this.pos.z, hp: Math.max(1, this.hp), maxHp: this.maxHp, maxStamina: this.maxStamina, inv: this.inv,
       orbs: this.orbs, trials: [...this.trialsDone], spires: [...this.spiresDone], time: this.time, fire: this.respawnFire,
-      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook, glider: this.hasGlider,
+      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook, windCarrier: this.hasGlider,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(s));
@@ -2361,7 +2361,8 @@ export class WildGame {
       this.arrowType = s.arrowType ?? this.arrowType;
       this.chestsOpened = new Set(s.chests ?? []);
       this.hasCookbook = !!s.cookbook;
-      this.hasGlider = !!s.glider;
+      // Only the Wind Carrier from Wanda counts (older saves got a glider for free, which is gone now).
+      this.hasGlider = !!s.windCarrier;
       for (const id of this.trialsDone) {
         const glow = this.world.trialGlows.get(id);
         if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);
