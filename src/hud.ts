@@ -1,5 +1,5 @@
 import { TREASURE } from "./inventory";
-import { settings, setCameraMode, type CameraMode } from "./settings";
+import { settings, setCameraMode, setGraphicsMode, type CameraMode, type GraphicsMode } from "./settings";
 import { BAR_ITEM_COUNT, POTIONS, INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
 import { renderItemIcons } from "./render/itemIcons";
 
@@ -83,6 +83,16 @@ const HOW_TO_USE = [
   "💎 DIAMOND SWORD: at the Star Forge. Sword hits do 8 times the damage! Costs 800 coins + 5 Diamonds + 6 Mithril.",
   "👑 BOSSES live in dungeons, each with 2 little helpers: the Goblin King (GOBLIN KING'S THRONE, Greenmeadow), Orc Warlord (DRAGON'S LAIR), Volcano Wraith (MAGMA DEPTHS) and Frost Giant (FROZEN TOMB, Glacier Gate). Beat one for 300 coins, Diamonds and an extra heart!",
   "🆕 NEW UPGRADES: Gold Finder (2× chest gold) and Heart Locket (+2 hearts) at the Grand Bazaar; Boss Slayer Medal (2× damage to bosses) at Dragon Village; Gem Sense (3× Diamonds when mining) at the Star Forge. Gold is rare: only some chests have any.",
+  "🎨 GRAPHICS: the new Painterly look (cel-shading, haze, swaying grass, round trees). Switch back to Classic in Options.",
+  "🧗 CLIMBING: keep walking into a house, wall or tree to climb it. 🪂 GLIDING: hold SHIFT while falling from up high to glide. Both use 💪 stamina (the green ring), which fills up again on the ground.",
+  "🍳 COOKING: stand by one of your bonfires and press E. Fish Skewer, Apple Pie, Hearty Stew, Fire Grill and Frost Soup! Eat meals from the ITEMS page.",
+  "🐾 PETS: buy one on the PETS page of a shop (Market, Grand Bazaar, Dragon Village, Star Forge). Your strongest pet follows you and fights monsters: Parrot, Wolf, Snow Fox and Baby Dragon!",
+  "⛵ ROWBOAT: buy it on the UPGRADES page of the Market, then just walk into the sea to sail!",
+  "🏹 BOW: hold it and attack to shoot arrows. The 🪄 Magic Wand upgrade turns them into magic bolts (3× damage).",
+  "🐟 RARE FISH: sometimes you catch a rare fish: Golden Trout, Dragon Koi, Sunset Snapper, Frost Pike, or the super rare Rainbow Fish! Sell them for lots of coins.",
+  "🗝 SECRET STASHES: some dungeons hide a cracked floor tile. Walk over it to find treasure!",
+  "🛋 DECOR: buy decorations on the DECOR page of the Market or Grand Bazaar. They show up inside the houses you build.",
+  "🏆 ACHIEVEMENTS: see your badges on the world map (press O).",
   "❄️ It's always snowing on Glacier Gate! Some other islands have things falling that match their names: snow on Frostpeak, stars on Starfall Isle, meteors at Meteor Crater, rain on Cloud Peak, sprinkles on Candy Isle, confetti on Rainbow Isle, and more.",
   "🗺 The map (M) shows just the place you're in: the home islands, Starter Isle, or the far island you warped to.",
   "🌀 WARP STONES: Every island has a glowing purple warp stone. Press J anywhere outside (or press E at a warp stone), then pick any island to warp there. The eight FAR islands (Frostpeak, Whale Rock, Sunstone Isle, Mushroom Marsh, Coral Reef, Lantern Isle, Pebble Cove and Dragon's Rest) are far, far away with no bridges: warping is the only way to get there!",
@@ -328,7 +338,7 @@ const tabButtons = new Map<InventoryModalPage, HTMLButtonElement>();
 /** Called when the player clicks one of the inventory's page tabs. */
 /** Options page: how the camera works, and the controls for jumping. */
 function drawOptionsPage(content: HTMLDivElement) {
-  const key = `options:${settings.camera}`;
+  const key = `options:${settings.camera}:${settings.graphics}`;
   if (content.dataset.page === key) return;
   content.dataset.page = key;
   content.replaceChildren();
@@ -379,6 +389,38 @@ function drawOptionsPage(content: HTMLDivElement) {
       ? "Just move the mouse left or right to turn the camera. No need to hold a button!\nRest the mouse at the left or right edge of the screen to keep turning.\nW always walks the way the camera is looking. Inside buildings the camera stays fixed."
       : "The camera always faces north, like before. W walks north.",
   );
+  heading("🎨 GRAPHICS");
+  const gRow = document.createElement("div");
+  Object.assign(gRow.style, { display: "flex", gap: "10px", flexWrap: "wrap" });
+  const looks: Array<[GraphicsMode, string]> = [
+    ["painterly", "Painterly (cel-shaded, hazy, swaying grass)"],
+    ["classic", "Classic (the original look)"],
+  ];
+  for (const [mode, label] of looks) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const on = settings.graphics === mode;
+    button.textContent = `${on ? "● " : "○ "}${label}`;
+    Object.assign(button.style, {
+      padding: "8px 14px",
+      border: "2px solid #ffe08a",
+      borderRadius: "4px",
+      background: on ? "#ffe08a" : "#2c3b34",
+      color: on ? "#1d2924" : "#fff2b3",
+      fontFamily: "monospace",
+      fontSize: "13px",
+      cursor: "pointer",
+    });
+    button.addEventListener("click", () => {
+      if (settings.graphics === mode) return;
+      setGraphicsMode(mode);
+      // The whole world is drawn again in the new look.
+      window.location.reload();
+    });
+    gRow.appendChild(button);
+  }
+  content.appendChild(gRow);
+  note("Changing the look reloads the game (your progress is saved first).");
   heading("🦘 JUMP");
   note("Press SHIFT to jump.");
 }

@@ -73,6 +73,15 @@ export class Collision {
     return false;
   }
 
+  /** Only walls, houses, trees and the like (not water): something you could climb. */
+  hitsSolid(x: number, z: number, radius: number): boolean {
+    for (const s of this.nearby(x, z, radius)) {
+      if (s.othersOnly) continue;
+      if (x + radius > s.minX && x - radius < s.maxX && z + radius > s.minZ && z - radius < s.maxZ) return true;
+    }
+    return false;
+  }
+
   /** The middle of the closest dry tile (up to 10 tiles away), or undefined. */
   private nearestOpen(x: number, z: number): { x: number; z: number } | undefined {
     const tx = Math.floor(x);

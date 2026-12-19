@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { settings } from "../settings";
 import type { InventoryItemId } from "../inventory";
 import type { Look } from "../world/layout";
 import { boxMesh, mat, unitBox } from "./voxel";
@@ -331,6 +332,40 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       for (const [w, h] of [[0.36, 0.12], [0.12, 0.36]] as const) add(w, h, 0.1, mat(0xffe84a, { emissive: 0xffc020, emissiveIntensity: 0.9 }), 0, 0, 0);
       add(0.2, 0.2, 0.11, mat(0xfff6b0, { emissive: 0xffe060, emissiveIntensity: 1 }), 0, 0, 0).rotation.z = 0.785;
       break;
+    case "fishSkewer":
+      add(0.04, 0.04, 0.6, 0x8a6446, 0, 0, 0).rotation.x = 0.3;
+      for (const z of [-0.15, 0.05, 0.22]) add(0.16, 0.12, 0.14, 0xd9a06a, 0, z * 0.3, z);
+      break;
+    case "applePie":
+      add(0.42, 0.12, 0.42, 0xd9a050, 0, -0.05, 0);
+      add(0.36, 0.06, 0.36, 0xc0392b, 0, 0.04, 0);
+      add(0.4, 0.04, 0.06, 0xe8c070, 0, 0.08, 0);
+      add(0.06, 0.04, 0.4, 0xe8c070, 0, 0.08, 0);
+      break;
+    case "heartyStew":
+    case "fireGrill":
+    case "frostSoup": {
+      const soup = id === "heartyStew" ? 0xb0703a : id === "fireGrill" ? 0xe8542a : 0x9fe6ff;
+      add(0.44, 0.18, 0.44, 0x8a6446, 0, -0.06, 0);
+      add(0.36, 0.04, 0.36, mat(soup, { emissive: id === "heartyStew" ? 0 : soup, emissiveIntensity: 0.3 }), 0, 0.05, 0);
+      add(0.08, 0.06, 0.08, 0x4fae4f, 0.08, 0.08, 0.05);
+      break;
+    }
+    case "goldTrout":
+    case "dragonKoi":
+    case "sunsetSnapper":
+    case "frostPike":
+    case "rainbowFish": {
+      // A fish shape: body, tail and an eye, in each rare fish's colors.
+      const [body, fin] =
+        id === "goldTrout" ? [0xffd84a, 0xd9a520] : id === "dragonKoi" ? [0xe8342b, 0xf4f1e8] : id === "sunsetSnapper" ? [0xff8a5a, 0xc04a8a] : id === "frostPike" ? [0xbfefff, 0x4a8ad9] : [0xff6ab0, 0x6ad0ff];
+      add(0.42, 0.22, 0.14, mat(body, { emissive: body, emissiveIntensity: 0.25 }), 0, 0, 0);
+      add(0.14, 0.24, 0.08, fin, -0.26, 0, 0);
+      add(0.12, 0.08, 0.06, fin, 0.02, 0.14, 0);
+      if (id === "rainbowFish") for (const [c, x] of [[0xffe84a, -0.08], [0x4ad96a, 0.04], [0xa06aff, 0.14]] as const) add(0.06, 0.23, 0.15, c, x, 0, 0);
+      add(0.04, 0.04, 0.16, 0x1d1d1d, 0.14, 0.03, 0);
+      break;
+    }
     case "silk":
       add(0.3, 0.3, 0.3, 0xf2f2f8, 0, 0, 0);
       add(0.34, 0.05, 0.34, 0xd8d8e8, 0, 0.06, 0);
@@ -723,9 +758,10 @@ export class TreeField {
 
   constructor(count: number) {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    this.meshes = Array.from({ length: 4 }, () => {
+    this.meshes = Array.from({ length: 4 }, (_, i) => {
       // Own geometry per mesh: each carries per-tree bounds for see-through trees.
-      const geometry = unitBox.clone();
+      // The Painterly look has round, soft treetops instead of boxes.
+      const geometry = i > 0 && settings.graphics === "painterly" ? new THREE.IcosahedronGeometry(0.62, 1) : unitBox.clone();
       geometry.setAttribute("occBoxMin", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
       geometry.setAttribute("occBoxMax", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
       const mesh = new THREE.InstancedMesh(geometry, material, count);

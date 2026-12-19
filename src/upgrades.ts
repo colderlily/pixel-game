@@ -37,7 +37,10 @@ export type UpgradeId =
   | "goldFinder"
   | "heartLocket"
   | "bossBane"
-  | "gemSense";
+  | "gemSense"
+  | "parrotPet" | "wolfPet" | "foxPet" | "dragonPet"
+  | "boat" | "magicWand"
+  | "decorRug" | "decorPlant" | "decorPainting" | "decorLamp" | "decorBookshelf" | "decorFishTank" | "decorTrophy";
 
 export interface UpgradeInfo {
   id: UpgradeId;
@@ -53,6 +56,10 @@ export interface UpgradeInfo {
   dragon?: boolean;
   /** Only sold at the Star Forge in Starfall Village. */
   star?: boolean;
+  /** A pet (on the PETS page). */
+  pet?: boolean;
+  /** A decoration for the houses you build (on the DECOR page). */
+  decor?: boolean;
   /** Materials it costs as well as coins. */
   mats?: Partial<Record<InventoryItemId, number>>;
 }
@@ -94,6 +101,22 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "heartLocket", label: "Heart Locket", emoji: "💖", price: 350, max: 1, what: "2 extra hearts, forever", bazaar: true },
   { id: "bossBane", label: "Boss Slayer Medal", emoji: "🏅", price: 300, max: 1, what: "Sword hits do double damage to bosses", dragon: true },
   { id: "gemSense", label: "Gem Sense", emoji: "🔮", price: 400, max: 1, what: "Find Diamonds 3 times as often when mining", star: true, mats: { iceGem: 3 } },
+  // Pets: the strongest one you own follows you and fights monsters with you
+  { id: "parrotPet", label: "Parrot", emoji: "🦜", price: 150, max: 1, what: "Flies with you and pecks monsters (1 damage, fast)", pet: true },
+  { id: "wolfPet", label: "Wolf", emoji: "🐺", price: 250, max: 1, what: "Runs with you and bites monsters (2 damage)", pet: true },
+  { id: "foxPet", label: "Snow Fox", emoji: "🦊", price: 450, max: 1, what: "Quick and fierce (3 damage)", pet: true, mats: { iceGem: 4 } },
+  { id: "dragonPet", label: "Baby Dragon", emoji: "🐉", price: 700, max: 1, what: "The strongest pet of all (5 damage)", pet: true, mats: { diamond: 2 } },
+  // Sail the sea, and shoot magic
+  { id: "boat", label: "Rowboat", emoji: "⛵", price: 200, max: 1, what: "Sail on the sea! Just walk into the water" },
+  { id: "magicWand", label: "Magic Wand", emoji: "🪄", price: 300, max: 1, what: "Your bow shoots magic bolts that do 3 times the damage" },
+  // Decorations for the houses you build
+  { id: "decorRug", label: "Fancy Rug", emoji: "🟥", price: 40, max: 1, what: "A colorful rug for your house", decor: true },
+  { id: "decorPlant", label: "Potted Plant", emoji: "🪴", price: 30, max: 1, what: "A leafy plant by the door", decor: true },
+  { id: "decorPainting", label: "Painting", emoji: "🖼️", price: 60, max: 1, what: "A painting of the islands for your wall", decor: true },
+  { id: "decorLamp", label: "Floor Lamp", emoji: "💡", price: 50, max: 1, what: "A cozy glowing lamp", decor: true },
+  { id: "decorBookshelf", label: "Bookshelf", emoji: "📚", price: 80, max: 1, what: "Shelves full of books", decor: true },
+  { id: "decorFishTank", label: "Fish Tank", emoji: "🐠", price: 120, max: 1, what: "A tank with little fish swimming", decor: true },
+  { id: "decorTrophy", label: "Golden Trophy", emoji: "🏆", price: 200, max: 1, what: "A shiny trophy for a true hero", decor: true },
   { id: "fishNet", label: "Fishing Net", emoji: "🥅", price: 80, max: 1, what: "Catch 1 extra fish every time", dragon: true },
 ];
 

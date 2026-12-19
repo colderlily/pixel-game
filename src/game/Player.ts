@@ -6,6 +6,8 @@ import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
 
 export const PLAYER_RADIUS = 0.28;
+/** How high you can climb (houses, walls and trees). */
+const MAX_CLIMB = 6;
 const SWING_MS = 260;
 const SLASH_MS = 100;
 const SPIN_MS = 180;
@@ -37,6 +39,12 @@ export class Player {
   /** Height of the current jump above the ground, and how fast it's rising. */
   jumpY = 0;
   private jumpVel = 0;
+  /** Stamina (0 to 1): climbing and gliding use it up; it fills again on the ground. */
+  stamina = 1;
+  climbing = false;
+  gliding = false;
+  private climbPush = 0;
+  private glider?: THREE.Group;
   /** Spring Shoes make jumps higher. */
   jumpBoost = 1;
   /** Quest moves: a second jump in the air, and the Jump Slash slam. */
@@ -370,6 +378,36 @@ export class Player {
     return landed;
   }
 
+  /** The glider: a cloth wing over your head while you glide. */
+  private showGlider() {
+    if (!this.glider) {
+      const g = new THREE.Group();
+      const cloth = new THREE.MeshStandardMaterial({ color: 0x2e8a7a, flatShading: true, side: THREE.DoubleSide });
+      const trim = new THREE.MeshStandardMaterial({ color: 0xf2e6c8, flatShading: true });
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.06, 1.0), cloth);
+      wing.position.y = 2.35;
+      g.add(wing);
+      for (const x of [-1.2, 0, 1.2]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 1.02), trim);
+        stripe.position.set(x, 2.36, 0);
+        g.add(stripe);
+      }
+      for (const x of [-0.35, 0.35]) {
+        const pole = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.9, 0.05), trim);
+        pole.position.set(x, 1.9, 0);
+        g.add(pole);
+      }
+      g.visible = false;
+      this.rig.root.add(g);
+      this.glider = g;
+    }
+    this.glider.visible = this.gliding;
+    if (this.gliding) {
+      this.rig.armL.rotation.x = Math.PI;
+      this.rig.armR.rotation.x = Math.PI;
+    }
+  }
+
   /** A side-to-side sword slash, from the player's left to their right. */
   slash(now: number) {
     this.slashStart = now;
@@ -481,13 +519,38 @@ export class Player {
       this.facing.x = mx;
       this.facing.z = mz;
     }
+    // Gliding: hold Shift while falling from up high to float down slowly (and fly along faster).
+    const shiftHeld = input.isDown("ShiftLeft", "ShiftRight");
+    this.gliding = shiftHeld && !this.climbing && this.jumpY > 0.9 && this.jumpVel < 0 && this.stamina > 0 && !this.slamming;
+    if (this.gliding) {
+      this.jumpVel = Math.max(this.jumpVel, -1.6);
+      this.stamina = Math.max(0, this.stamina - 0.1 * dt);
+    }
+    const glideBoost = this.gliding ? 1.6 : 1;
     const blocked = collision.move(
       this.pos,
-      (mx * this.speed * (charging ? 0.55 : 1) + this.knock.x) * dt,
-      (mz * this.speed * (charging ? 0.55 : 1) + this.knock.z) * dt,
+      (mx * this.speed * glideBoost * (charging ? 0.55 : 1) + this.knock.x) * dt,
+      (mz * this.speed * glideBoost * (charging ? 0.55 : 1) + this.knock.z) * dt,
       PLAYER_RADIUS,
       true,
     );
+    // Climbing: keep walking into a wall, house or tree and you climb up it (as long as you have stamina).
+    const wallAhead = moving && blocked && collision.hitsSolid(this.pos.x + mx * 0.4, this.pos.z + mz * 0.4, PLAYER_RADIUS);
+    if (wallAhead && this.stamina > 0 && !this.slamming) {
+      this.climbPush += dt;
+      this.climbing = this.climbPush > 0.25;
+    } else {
+      this.climbPush = 0;
+      this.climbing = false;
+    }
+    if (this.climbing) {
+      if (this.jumpY === 0) this.jumpY = 0.001;
+      this.jumpVel = 0;
+      this.jumpY = Math.min(MAX_CLIMB, this.jumpY + 2.6 * dt);
+      this.stamina = Math.max(0, this.stamina - 0.2 * dt);
+    }
+    if (this.jumpY === 0) this.stamina = Math.min(1, this.stamina + 0.45 * dt);
+    this.showGlider();
     if (blocked && this.moveTarget && !(input.isDown("KeyA", "KeyD", "KeyW", "KeyS"))) {
       // Clicked somewhere we can't walk straight to: stop rather than jitter.
       const dx = this.moveTarget.x - this.pos.x;
