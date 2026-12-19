@@ -84,6 +84,7 @@ interface Save {
   eggAt: number;
   eggUsed: string[];
   team: "split" | "together";
+  eggsFound?: number;
   owned: number[];
   popped: number[];
   taken: number[];
@@ -106,7 +107,7 @@ const EGG_NAMES: Record<string, string> = {
 interface Balloon { id: number; g: THREE.Group; anchor: THREE.Vector3; hp: number; cd: number; phase: number; color: number; flash: number }
 interface Glider { g: THREE.Group; vel: THREE.Vector3 }
 interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number }
-interface Buddy { kind: DragonKind; rig: DragonRig; cd: number; side: [number, number, number]; flap: number; vel: THREE.Vector3; wander: THREE.Vector3 }
+interface Buddy { kind: DragonKind; rig: DragonRig; cd: number; side: [number, number, number]; flap: number; vel: THREE.Vector3; wander: THREE.Vector3; bubble?: THREE.Sprite; bubbleT: number }
 interface Gem { id: number; m: THREE.Mesh; base: THREE.Vector3 }
 interface Loose { o: THREE.Object3D; vel: THREE.Vector3; life: number; heart: boolean }
 interface Course { rings: THREE.Mesh[]; pts: THREE.Vector3[]; time: number; egg: string; name: string }
@@ -734,18 +735,25 @@ export class DragonGame {
     if (this.nestEgg && Math.hypot(this.pos.x - this.nestEgg.position.x, this.pos.z - this.nestEgg.position.z) < 3.2) {
       this.scene.remove(this.nestEgg);
       this.nestEgg = undefined;
+      this.save.eggsFound = this.goldenFound() + 1;
       this.save.upEggs++;
       this.save.eggAt = Date.now() + 120000;
       this.burst(this.pos, 0xffe070, 40, 12, 1.8);
       this.fanfare();
-      this.toast("✨🥚 You got a <b>Golden Upgrade Egg</b>! Use it in the shop to level up a dragon for FREE (once per dragon).<br><small>A new one appears in your nest every 2 minutes.</small>", 5000);
+      const left = DRAGON_KINDS.length - this.goldenFound();
+      this.toast(`✨🥚 You got a <b>Golden Upgrade Egg</b>! Use it in the shop to level up a dragon for FREE (once per dragon).<br><small>${left ? `${left} more will appear in your nest, one every 2 minutes.` : "That was the LAST golden egg!"}</small>`, 5000);
       this.writeSave();
     }
     this.animateDragon(dt, 0, 0);
   }
 
+  /** How many golden eggs you have found so far (there are only 5, one per dragon). */
+  private goldenFound() {
+    return this.save.eggsFound ?? (this.save.upEggs ?? 0) + (this.save.eggUsed ?? []).length;
+  }
+
   private updateNestEgg(dt: number) {
-    if (!this.nestEgg && Date.now() >= (this.save.eggAt ?? 0)) {
+    if (!this.nestEgg && this.goldenFound() < DRAGON_KINDS.length && Date.now() >= (this.save.eggAt ?? 0)) {
       this.nestEgg = buildEgg(0xffc830);
       this.nestEgg.scale.setScalar(0.8);
       this.nestEgg.position.set(this.nest.position.x, this.nest.position.y + 0.8, this.nest.position.z);
@@ -964,7 +972,7 @@ export class DragonGame {
       rig.root.scale.setScalar(0.85);
       rig.root.position.copy(this.pos);
       this.scene.add(rig.root);
-      return { kind, rig, cd: 1 + i * 0.4, side: sides[i], flap: i * 2, vel: new THREE.Vector3(), wander: this.pos.clone() };
+      return { kind, rig, cd: 1 + i * 0.4, side: sides[i], flap: i * 2, vel: new THREE.Vector3(), wander: this.pos.clone(), bubbleT: 0 };
     });
   }
 
@@ -995,6 +1003,10 @@ export class DragonGame {
           headYaw = Math.atan2(want.x - r.root.position.x, want.z - r.root.position.z);
         } else r.root.position.lerp(want, Math.min(1, dt * 3));
         b.vel.set(0, 0, 0);
+      }
+      if (b.bubble) {
+        b.bubbleT -= dt;
+        b.bubble.visible = b.bubbleT > 0;
       }
       // Never let the camera end up inside a dragon.
       r.root.visible = r.root.position.distanceTo(this.camera.position) > 6;
@@ -1051,6 +1063,85 @@ export class DragonGame {
     return b.wander;
   }
 
+  private chatOpen = false;
+
+  /** Type a message to your dragons. */
+  private openChat() {
+    this.chatOpen = true;
+    this.keys.clear();
+    this.mouseFire = false;
+    this.ui.chat.style.display = "flex";
+    const input = this.ui.chat.querySelector("input")!;
+    input.value = "";
+    setTimeout(() => input.focus(), 0);
+  }
+
+  private closeChat() {
+    this.chatOpen = false;
+    this.ui.chat.style.display = "none";
+    (this.ui.chat.querySelector("input") as HTMLInputElement).blur();
+  }
+
+  /** Your dragons understand what you say and answer you! */
+  private talk(msg: string) {
+    const m = ` ${msg.toLowerCase().replace(/[^a-z0-9 ]/g, " ")} `;
+    // Whole words only, so "good" isn't "go" and "nice" isn't "ice". Words ending in * can have more letters after.
+    const has = (...w: string[]) => w.some((x) => (x.endsWith("*") ? new RegExp(` ${x.slice(0, -1)}`) : new RegExp(` ${x} `)).test(m));
+    const names: Record<string, string[]> = { fire: ["fire"], ice: ["ice", "icy"], storm: ["lightning", "storm", "electric*"], water: ["water"], grass: ["grass"] };
+    const named = this.buddies.filter((b) => has(...names[b.kind.key]));
+    const who = named.length ? named : this.buddies;
+    const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
+    if (has("come", "back", "here", "regather", "follow", "together", "return", "gather")) {
+      this.save.team = "together";
+      this.writeSave();
+      this.renderTeam();
+      who.forEach((b) => this.say(b, pick(["Coming! 🤝", "On my way!", "Right behind you!", "Wait for me!"])));
+      this.beep(500, 800, 0.3, "sine", 0.08);
+    } else if (has("split", "hunt", "go", "spread", "explore", "attack", "fight", "leave", "get")) {
+      this.save.team = "split";
+      this.writeSave();
+      this.renderTeam();
+      who.forEach((b) => this.say(b, pick(["Let's get those goblins! 🗺️", "I'll find a balloon!", "Off I go!", "Goblin hunting time!"])));
+      this.beep(700, 1000, 0.3, "sine", 0.08);
+    } else if (has("hi", "hello", "hey", "yo", "sup")) who.forEach((b) => this.say(b, pick(["Hi! 👋", "Hello friend!", "Hey hey!", "Rawr! Hi!"])));
+    else if (has("thank*", "good", "nice", "great", "awesome", "cool", "love*", "yay")) who.forEach((b) => this.say(b, pick(["Thank you! 😊", "We love you too! 💖", "Yay! 🎉", "You're the best!"])));
+    else if (has("how")) who.forEach((b) => this.say(b, pick(["I feel great!", "Flying is fun!", "Super! ✨", "Ready for goblins!"])));
+    else if (has("egg", "eggs")) who.forEach((b) => this.say(b, `${this.save.eggs.length} of ${EGGS_TOTAL} eggs saved!`));
+    else who.forEach((b) => this.say(b, pick(["Rawr! 🐉", "Huh? 🤔", "Say 'come back' or 'split up'!", "Let's fly!", `${b.kind.emoji} ${b.kind.emoji} ${b.kind.emoji}`])));
+  }
+
+  /** A speech bubble over a dragon's head. */
+  private say(b: Buddy, text: string) {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 128;
+    const g = c.getContext("2d")!;
+    g.font = "bold 44px 'Trebuchet MS', sans-serif";
+    const w = Math.min(500, g.measureText(text).width + 50);
+    g.fillStyle = "#fff";
+    g.strokeStyle = "#2a2f3a";
+    g.lineWidth = 6;
+    g.beginPath();
+    g.roundRect((512 - w) / 2, 8, w, 90, 30);
+    g.moveTo(240, 98);
+    g.lineTo(256, 122);
+    g.lineTo(272, 98);
+    g.fill();
+    g.stroke();
+    g.fillStyle = "#2a2f3a";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, 256, 55, 480);
+    if (b.bubble) b.rig.root.remove(b.bubble);
+    b.bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+    b.bubble.scale.set(9, 2.25, 1);
+    b.bubble.position.set(0, 4, 0);
+    b.bubble.renderOrder = 10;
+    b.rig.root.add(b.bubble);
+    b.bubbleT = 3.5;
+    this.toast(`${b.kind.emoji} <b>${b.kind.name}:</b> "${text}"`);
+  }
+
   private renderTeam() {
     const t = this.ui.team;
     t.innerHTML = "";
@@ -1058,7 +1149,8 @@ export class DragonGame {
     const together = this.save.team === "together";
     const a = this.button(t, "<b>R</b> 🤝 Come back to me", () => this.setTeam("together"), together ? "#ffb020" : "#5a6ad8");
     const b = this.button(t, "<b>T</b> 🗺️ Split up &amp; hunt", () => this.setTeam("split"), !together ? "#ffb020" : "#3a8a5a");
-    for (const x of [a, b]) {
+    const c = this.button(t, "<b>Enter</b> 💬 Talk to them", () => this.openChat(), "#c86ae8");
+    for (const x of [a, b, c]) {
       x.style.fontSize = "16px";
       x.style.padding = "8px 12px";
       x.style.textAlign = "left";
@@ -1070,6 +1162,7 @@ export class DragonGame {
     this.save.team = mode;
     this.writeSave();
     this.renderTeam();
+    for (const b of this.buddies) this.say(b, mode === "split" ? "Goblin hunting time! 🗺️" : "Coming! 🤝");
     const faces = this.buddies.map((b) => b.kind.emoji).join("");
     this.toast(mode === "split" ? `${faces} "OK! We'll go hunt goblins!" 🗺️` : `${faces} "Coming, we're on our way!" 🤝`);
     this.beep(mode === "split" ? 700 : 500, mode === "split" ? 1000 : 800, 0.3, "sine", 0.08);
@@ -1544,6 +1637,12 @@ export class DragonGame {
   private bindInput() {
     const cv = this.renderer.domElement;
     window.addEventListener("keydown", (e) => {
+      if (this.chatOpen) return;
+      if (e.code === "Enter" && this.playing && !this.paused) {
+        e.preventDefault();
+        this.openChat();
+        return;
+      }
       this.keys.add(e.code);
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
       const num = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].indexOf(e.code);
@@ -1596,6 +1695,7 @@ export class DragonGame {
   }
 
   private setPaused(p: boolean) {
+    if (this.chatOpen) this.closeChat();
     this.paused = p;
     this.ui.pause.style.display = p ? "flex" : "none";
     this.keys.clear();
@@ -1637,6 +1737,25 @@ export class DragonGame {
     this.ui.toast = this.el("div", { ...panel, top: "36%", left: "50%", transform: "translateX(-50%)", textAlign: "center", fontSize: "22px", maxWidth: "80vw", opacity: "0", transition: "opacity 0.3s", background: "rgba(20,30,60,0.75)" });
     this.ui.flash = this.el("div", { position: "fixed", inset: "0", background: "rgba(255,40,40,0.35)", opacity: "0", transition: "opacity 0.4s", pointerEvents: "none" });
     this.ui.aim = this.el("div", { position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", fontSize: "34px", opacity: "0.6", display: "none", pointerEvents: "none", textShadow: "0 0 4px #000" }, "⊹");
+    // The chat box for talking to your dragons.
+    this.ui.chat = this.el("div", { position: "fixed", left: "50%", bottom: "60px", transform: "translateX(-50%)", display: "none", gap: "8px", alignItems: "center", padding: "10px", borderRadius: "16px", background: "rgba(30,40,80,0.9)", border: "3px solid #fff", zIndex: "6" });
+    this.el("div", { fontWeight: "900", fontSize: "18px" }, "💬 Say:", this.ui.chat);
+    const input = document.createElement("input");
+    Object.assign(input.style, { width: "min(420px, 60vw)", fontSize: "20px", padding: "8px 12px", borderRadius: "10px", border: "none", outline: "none" });
+    input.placeholder = "try \"come back\", \"split up\", \"hi\" or \"ice come here\"";
+    input.maxLength = 60;
+    this.ui.chat.appendChild(input);
+    this.el("div", { fontSize: "14px", opacity: "0.8" }, "Enter to send · Esc to cancel", this.ui.chat);
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        const msg = input.value.trim();
+        this.closeChat();
+        if (msg) this.talk(msg);
+      } else if (e.key === "Escape") this.closeChat();
+    });
+    input.addEventListener("keyup", (e) => e.stopPropagation());
+
     // Always-on-screen buttons to talk to your dragon team.
     this.ui.team = this.el("div", { position: "fixed", left: "12px", bottom: "12px", display: "none", flexDirection: "column", gap: "6px", padding: "8px", borderRadius: "14px", background: "rgba(20,30,60,0.55)" });
     this.renderTeam();
@@ -1674,7 +1793,7 @@ export class DragonGame {
       ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙 coins`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · 💬 <b>Enter</b> talk · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.gems ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Shop &amp; Upgrade Dragons", () => this.openShop(), "#c8783a").style.fontSize = "22px";
