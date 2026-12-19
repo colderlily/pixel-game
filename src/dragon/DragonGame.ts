@@ -144,6 +144,10 @@ export class DragonGame {
   private mouseIdle = 9;
   private healT = 0;
   private boosting = false;
+  private freeLook = false;
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private camDist = 14;
   private regenT = 0;
 
   // The world.
@@ -665,13 +669,19 @@ export class DragonGame {
   }
 
   private placeCamera(dt: number) {
-    const cp = this.pitch * 0.45;
-    const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp));
-    const want = this.pos.clone().addScaledVector(dir, -14).add(new THREE.Vector3(0, 4.5, 0));
-    this.camera.position.lerp(want, 1 - Math.exp(-dt * 6));
+    // Hold the right mouse button to look around. Let go and the camera swings back behind you.
+    if (!this.freeLook) {
+      this.lookYaw *= Math.max(0, 1 - dt * 3);
+      this.lookPitch *= Math.max(0, 1 - dt * 3);
+    }
+    const cp = this.pitch * 0.45 - this.lookPitch, cy = this.yaw + this.lookYaw;
+    const dir = new THREE.Vector3(Math.sin(cy) * Math.cos(cp), Math.sin(cp), Math.cos(cy) * Math.cos(cp));
+    const want = this.pos.clone().addScaledVector(dir, -this.camDist).add(new THREE.Vector3(0, this.camDist * 0.32, 0));
+    this.camera.position.lerp(want, 1 - Math.exp(-dt * (this.freeLook ? 14 : 6)));
     const floor = Math.max(terrainH(this.camera.position.x, this.camera.position.z), 0) + 2;
     if (this.camera.position.y < floor) this.camera.position.y = floor;
-    this.camera.lookAt(this.pos.clone().addScaledVector(this.forward(), 7).add(new THREE.Vector3(0, 1.2, 0)));
+    const looking = Math.min(1, (Math.abs(this.lookYaw) + Math.abs(this.lookPitch)) * 3);
+    this.camera.lookAt(this.pos.clone().addScaledVector(this.forward(), 7 * (1 - looking)).add(new THREE.Vector3(0, 1.2, 0)));
     const fov = this.boosting ? 76 : 64;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
     this.camera.updateProjectionMatrix();
@@ -946,20 +956,21 @@ export class DragonGame {
 
   private updateGliders(dt: number) {
     const far = Math.hypot(this.pos.x, this.pos.z) > 140;
-    const max = Math.min(5, 1 + Math.floor(this.save.eggs.length / 2));
+    const max = Math.min(3, 1 + Math.floor(this.save.eggs.length / 3));
     this.gliderT -= dt;
     if (far && this.gliderT <= 0 && this.gliders.length < max) {
-      this.gliderT = Math.max(4, 10 - this.save.eggs.length);
+      this.gliderT = Math.max(10, 18 - this.save.eggs.length);
       this.spawnGlider();
     }
     for (let i = this.gliders.length - 1; i >= 0; i--) {
       const gl = this.gliders[i], p = gl.g.position;
-      const target = this.pos.clone().addScaledVector(this.forward(), this.speed * 0.35);
+      const target = this.pos.clone().addScaledVector(this.forward(), -2);
       const want = target.sub(p).normalize().multiplyScalar(this.boss && this.boss.hp <= BOSS_HP / 2 ? 40 : 35);
       gl.vel.lerp(want, Math.min(1, dt * 1.3));
       p.addScaledVector(gl.vel, dt);
       p.y = Math.max(p.y, Math.max(terrainH(p.x, p.z), 0) + 3);
       gl.g.lookAt(p.clone().add(gl.vel));
+      gl.g.visible = p.distanceTo(this.camera.position) > 6;
       const d = p.distanceTo(this.pos);
       if (d < 3) {
         this.hurt("🪁 A goblin glider rammed you!");
@@ -1037,9 +1048,8 @@ export class DragonGame {
     }
     if (angry) {
       b.spawnT -= dt;
-      if (b.spawnT <= 0 && this.gliders.length < 6) {
-        b.spawnT = 8;
-        this.spawnGlider();
+      if (b.spawnT <= 0 && this.gliders.length < 3) {
+        b.spawnT = 12;
         this.spawnGlider();
       }
     }
@@ -1347,15 +1357,31 @@ export class DragonGame {
     window.addEventListener("blur", () => {
       this.keys.clear();
       this.mouseFire = false;
+      this.freeLook = false;
     });
+    cv.addEventListener("contextmenu", (e) => e.preventDefault());
     cv.addEventListener("mousedown", (e) => {
       if (!this.playing || this.paused) return;
-      if (document.pointerLockElement !== cv) cv.requestPointerLock?.();
+      if (e.button === 2) this.freeLook = true;
+      else if (document.pointerLockElement !== cv) cv.requestPointerLock?.();
       else if (e.button === 0) this.mouseFire = true;
     });
-    window.addEventListener("mouseup", () => (this.mouseFire = false));
+    window.addEventListener("mouseup", (e) => {
+      if (e.button === 2) this.freeLook = false;
+      else this.mouseFire = false;
+    });
+    cv.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      this.camDist = clamp(this.camDist * Math.exp(clamp(e.deltaY, -100, 100) * 0.0015), 7, 40);
+    }, { passive: false });
     document.addEventListener("mousemove", (e) => {
-      if (document.pointerLockElement !== cv || this.paused) return;
+      if (this.paused || !this.playing) return;
+      if (this.freeLook) {
+        this.lookYaw -= e.movementX * 0.006;
+        this.lookPitch = clamp(this.lookPitch + e.movementY * 0.004, -0.7, 1.1);
+        return;
+      }
+      if (document.pointerLockElement !== cv) return;
       this.yaw -= e.movementX * 0.0022;
       this.pitch = clamp(this.pitch - e.movementY * 0.0018, -1.15, 1.15);
       this.mouseTurn = clamp(this.mouseTurn - e.movementX * 0.05, -1.5, 1.5);
@@ -1445,7 +1471,7 @@ export class DragonGame {
       ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙 coins`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.gems ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Shop &amp; Upgrade Dragons", () => this.openShop(), "#c8783a").style.fontSize = "22px";
