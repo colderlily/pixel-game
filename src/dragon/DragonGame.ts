@@ -83,6 +83,7 @@ interface Save {
   upEggs: number;
   eggAt: number;
   eggUsed: string[];
+  team: "split" | "together";
   owned: number[];
   popped: number[];
   taken: number[];
@@ -90,7 +91,7 @@ interface Save {
   won: boolean;
   pos?: [number, number, number, number];
 }
-const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, upEggs: 0, eggAt: 0, eggUsed: [], owned: [0], popped: [], taken: [], boss: false, won: false });
+const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, upEggs: 0, eggAt: 0, eggUsed: [], team: "split", owned: [0], popped: [], taken: [], boss: false, won: false });
 
 /** Cost to level up a dragon: it doubles every time (40, 80, 160, 320...) up to level 10. */
 const DRAGON_LV_COSTS = Array.from({ length: 9 }, (_, i) => 40 * 2 ** i);
@@ -105,7 +106,7 @@ const EGG_NAMES: Record<string, string> = {
 interface Balloon { id: number; g: THREE.Group; anchor: THREE.Vector3; hp: number; cd: number; phase: number; color: number; flash: number }
 interface Glider { g: THREE.Group; vel: THREE.Vector3 }
 interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number }
-interface Buddy { kind: DragonKind; rig: DragonRig; cd: number; side: [number, number, number]; flap: number }
+interface Buddy { kind: DragonKind; rig: DragonRig; cd: number; side: [number, number, number]; flap: number; vel: THREE.Vector3; wander: THREE.Vector3 }
 interface Gem { id: number; m: THREE.Mesh; base: THREE.Vector3 }
 interface Loose { o: THREE.Object3D; vel: THREE.Vector3; life: number; heart: boolean }
 interface Course { rings: THREE.Mesh[]; pts: THREE.Vector3[]; time: number; egg: string; name: string }
@@ -599,7 +600,7 @@ export class DragonGame {
     // Land on flat ground (but not on steep slopes) when flying low and level.
     this.landCd -= dt;
     const ground = this.groundAt(this.pos.x, this.pos.z, this.pos.y);
-    if (ground && this.landCd <= 0 && !this.boosting && this.pitch < 0.08 && this.pitch > -0.5 && this.pos.y < ground.h + 2.4 && ground.slope < 0.32) {
+    if (ground && this.landCd <= 0 && !this.boosting && this.pitch < 0.08 && this.pos.y < ground.h + 2.6 && ground.slope < 0.32) {
       this.land(ground.h);
       this.lifeStuff(dt);
       return;
@@ -617,7 +618,6 @@ export class DragonGame {
       this.burst(this.pos, 0x9adfff, 26, 14, 1.4);
       this.hurt("💦 Splash! Dragons don't like the sea!");
     } else if (this.pos.y < g + 1.8) {
-      if (this.pitch < -0.4 && this.speed > 26) this.hurt("💥 Crash! Pull up!");
       this.pos.y = g + 1.8;
       this.pitch = Math.max(this.pitch, 0.3);
     }
@@ -673,7 +673,7 @@ export class DragonGame {
       if (Math.hypot(x - isle.pos.x, z - isle.pos.z) < isle.r - 0.5 && y >= top - 2) return { h: top, slope: 0 };
     }
     const h = terrainH(x, z);
-    if (h < 0.3) return undefined;
+    if (h < 0.05) return undefined;
     const slope = Math.hypot(terrainH(x + 2, z) - terrainH(x - 2, z), terrainH(x, z + 2) - terrainH(x, z - 2)) / 4;
     return { h, slope };
   }
@@ -964,7 +964,7 @@ export class DragonGame {
       rig.root.scale.setScalar(0.85);
       rig.root.position.copy(this.pos);
       this.scene.add(rig.root);
-      return { kind, rig, cd: 1 + i * 0.4, side: sides[i], flap: i * 2 };
+      return { kind, rig, cd: 1 + i * 0.4, side: sides[i], flap: i * 2, vel: new THREE.Vector3(), wander: this.pos.clone() };
     });
   }
 
@@ -972,8 +972,30 @@ export class DragonGame {
     const fwd = this.forward(), right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
     this.buddies.forEach((b, i) => {
       const r = b.rig;
-      const want = this.pos.clone().addScaledVector(right, -b.side[0]).add(new THREE.Vector3(0, b.side[1] + Math.sin(this.now * 2 + i) * 0.6, 0)).addScaledVector(fwd, b.side[2]);
-      r.root.position.lerp(want, Math.min(1, dt * 3));
+      const split = fight && this.save.team === "split";
+      let headYaw = this.yaw, headPitch = this.pitch;
+      if (split) {
+        // On their own: each dragon hunts its own goblin balloon, or explores if there are none left.
+        const goal = this.buddyGoal(b, i);
+        const to = goal.clone().sub(r.root.position), d = to.length();
+        b.vel.lerp(to.normalize().multiplyScalar(Math.min(34, d * 1.5)), Math.min(1, dt * 1.5));
+        r.root.position.addScaledVector(b.vel, dt);
+        const p = r.root.position;
+        p.y = Math.max(p.y, Math.max(terrainH(p.x, p.z), 0) + 6);
+        if (b.vel.lengthSq() > 1) {
+          headYaw = Math.atan2(b.vel.x, b.vel.z);
+          headPitch = Math.atan2(b.vel.y, Math.hypot(b.vel.x, b.vel.z));
+        }
+      } else {
+        const want = this.pos.clone().addScaledVector(right, -b.side[0]).add(new THREE.Vector3(0, b.side[1] + Math.sin(this.now * 2 + i) * 0.6, 0)).addScaledVector(fwd, b.side[2]);
+        const far = r.root.position.distanceTo(want);
+        // Coming back from far away: fly fast to catch up.
+        if (far > 30) {
+          r.root.position.addScaledVector(want.clone().sub(r.root.position).normalize(), Math.min(far, (this.speed + 40) * dt));
+          headYaw = Math.atan2(want.x - r.root.position.x, want.z - r.root.position.z);
+        } else r.root.position.lerp(want, Math.min(1, dt * 3));
+        b.vel.set(0, 0, 0);
+      }
       // Never let the camera end up inside a dragon.
       r.root.visible = r.root.position.distanceTo(this.camera.position) > 6;
       b.flap += dt * (this.boosting ? 12 : 6);
@@ -985,7 +1007,7 @@ export class DragonGame {
       const head = r.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
       const t = fight ? this.nearestEnemy(head, sp.range + 6) : undefined;
       // Turn to face a goblin and spray it!
-      let yaw = this.yaw, pitch = this.pitch;
+      let yaw = headYaw, pitch = headPitch;
       if (t) {
         const to = t.at.clone().sub(head);
         yaw = Math.atan2(to.x, to.z);
@@ -993,7 +1015,7 @@ export class DragonGame {
       }
       r.root.rotation.y += angleDiff(yaw, r.root.rotation.y) * Math.min(1, dt * 8);
       r.root.rotation.x += (-pitch - r.root.rotation.x) * Math.min(1, dt * 8);
-      r.root.rotation.z = this.roll * 0.8;
+      r.root.rotation.z = split ? 0 : this.roll * 0.8;
       r.jaw.rotation.x = t ? 0.55 : 0;
       if (!t) return;
       const dir = new THREE.Vector3(Math.sin(r.root.rotation.y) * Math.cos(-r.root.rotation.x), Math.sin(-r.root.rotation.x), Math.cos(r.root.rotation.y) * Math.cos(-r.root.rotation.x));
@@ -1003,6 +1025,38 @@ export class DragonGame {
       b.cd = 0.3 * b.kind.rate;
       this.sprayHit(head, dir, sp, this.kindDmg(b.kind));
     });
+  }
+
+  /** Where a dragon on its own wants to go: circling its own goblin balloon, or exploring. */
+  private buddyGoal(b: Buddy, i: number) {
+    const mine = this.balloons.filter((_, k) => k % this.buddies.length === i);
+    const pool = mine.length ? mine : this.balloons;
+    let best: Balloon | undefined, bd = Infinity;
+    for (const bl of pool) {
+      const d = bl.g.position.distanceTo(b.rig.root.position);
+      if (d < bd) {
+        bd = d;
+        best = bl;
+      }
+    }
+    if (best) {
+      const a = this.now * 0.6 + i * 1.6;
+      return best.g.position.clone().add(new THREE.Vector3(Math.cos(a) * 18, 6, Math.sin(a) * 18));
+    }
+    if (b.wander.distanceTo(b.rig.root.position) < 15) {
+      const a = Math.random() * Math.PI * 2, d = 60 + Math.random() * 380;
+      b.wander.set(Math.cos(a) * d, 0, Math.sin(a) * d);
+      b.wander.y = Math.max(terrainH(b.wander.x, b.wander.z), 0) + 40;
+    }
+    return b.wander;
+  }
+
+  /** Talk to your dragon team. */
+  private setTeam(mode: "split" | "together") {
+    this.save.team = mode;
+    this.writeSave();
+    this.toast(mode === "split" ? "🗺️ Your dragons split up to hunt goblins on their own!" : "🤝 Your dragons are flying back to you!");
+    this.beep(mode === "split" ? 700 : 500, mode === "split" ? 1000 : 800, 0.3, "sine", 0.08);
   }
 
   private nearestEnemy(from: THREE.Vector3, range: number): { obj: THREE.Object3D; off: number; at: THREE.Vector3 } | undefined {
@@ -1478,6 +1532,7 @@ export class DragonGame {
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
       const num = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].indexOf(e.code);
       if (num >= 0 && this.playing && !this.paused) this.transform(num);
+      if (e.code === "KeyG" && this.playing && !this.paused) this.setTeam(this.save.team === "together" ? "split" : "together");
       if ((e.code === "KeyP" || e.code === "Escape") && this.playing && !this.ui.win.style.display.includes("flex")) this.setPaused(!this.paused);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
@@ -1671,6 +1726,19 @@ export class DragonGame {
       }, "#4a7ae8");
     }
 
+    if (!fromTitle) {
+      this.el("div", { fontSize: "24px", fontWeight: "900" }, "📣 Talk to your dragon team <small style=\"font-size:15px\">(or press G)</small>", box);
+      const talk = this.el("div", { display: "flex", gap: "10px", flexWrap: "wrap" }, "", box);
+      const sb = this.button(talk, "🗺️ Split up and hunt goblins!", () => {
+        this.setTeam("split");
+        this.renderPause();
+      }, "#3a8a5a");
+      const tb = this.button(talk, "🤝 Regather with me!", () => {
+        this.setTeam("together");
+        this.renderPause();
+      }, "#5a6ad8");
+      (this.save.team === "together" ? tb : sb).style.outline = "4px solid #ffe040";
+    }
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🐉 Your Dragons <small style=\"font-size:15px\">(all free! press 1-5 while flying · level up with coins, the price doubles each time)</small>", box);
     const kinds = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "10px" }, "", box);
     DRAGON_KINDS.forEach((k, i) => {
@@ -1736,7 +1804,7 @@ export class DragonGame {
       if (on) b.style.outline = "4px solid #ffe040";
     });
     this.el("div", { fontSize: "15px", opacity: "0.85", lineHeight: "1.6" },
-      "🐉 <b>Your dragon team:</b> the 4 dragons you are not fly next to you and shoot goblins by themselves!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
+      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Tell them which with the buttons above or the G key!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
   }
 
   private showWin() {
@@ -1851,6 +1919,7 @@ export class DragonGame {
     });
     for (const i of this.isles) dot(i.pos.x, i.pos.z, i.r * k + 1, i.eggObj ? "#ffe070" : "#9a8a7a");
     if (this.boss) dot(this.boss.rig.root.position.x, this.boss.rig.root.position.z, 6, "#a040ff");
+    for (const b of this.buddies) dot(b.rig.root.position.x, b.rig.root.position.z, 3.5, `#${b.kind.colors.body.toString(16).padStart(6, "0")}`);
     c.font = "14px sans-serif";
     c.textAlign = "center";
     c.textBaseline = "middle";
