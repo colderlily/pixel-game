@@ -1,13 +1,13 @@
 import "./style.css";
 
-// Pick a game: the island adventure, or the new open world of Wildwind.
+// Pick a game: the island adventure, or Sprout's Sky Garden.
 const app = document.getElementById("app")!;
 const mode = new URLSearchParams(location.search).get("game");
 
 if (mode === "islands") {
   import("./game/Game").then(({ Game }) => new Game(app));
-} else if (mode === "wild") {
-  import("./wild/WildGame").then(({ WildGame }) => new WildGame(app));
+} else if (mode === "sprout") {
+  import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app));
 } else {
   const box = document.createElement("div");
   Object.assign(box.style, {
@@ -34,6 +34,6 @@ if (mode === "islands") {
     row.appendChild(b);
   };
   button("🏝️", "Island Adventure", "The island game: quests, shops, bosses, pets and the Starfall Isles.", "islands", "#3a9a6a");
-  button("🌄", "Wildwind", "NEW! One huge open world. Climb anything, glide, cook and clear Trial Stones.", "wild", "#c4583a");
+  button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 5 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }
