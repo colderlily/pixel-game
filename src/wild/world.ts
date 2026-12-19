@@ -72,17 +72,17 @@ export const SPIRES: Spire[] = [
   { id: "spire-frost", name: "Frost Spire", x: -20, z: -260, height: 30 },
 ];
 
-export type TrialKind = "battle" | "rings" | "climb";
+export type TrialKind = "battle" | "tiles" | "climb" | "switches";
 export interface TrialStone { id: string; name: string; x: number; z: number; kind: TrialKind }
 export const TRIALS: TrialStone[] = [
-  { id: "trial-gate", name: "Gatekeeper Trial", x: -60, z: 200, kind: "battle" },
-  { id: "trial-lake", name: "Lakewind Trial", x: 140, z: 90, kind: "rings" },
+  { id: "trial-gate", name: "Gatekeeper Trial", x: -60, z: 200, kind: "switches" },
+  { id: "trial-lake", name: "Lakewind Trial", x: 140, z: 90, kind: "tiles" },
   { id: "trial-kettle", name: "Kettle Hill Trial", x: -170, z: 150, kind: "climb" },
   { id: "trial-whisper", name: "Whisper Trial", x: -360, z: -110, kind: "battle" },
   { id: "trial-ember", name: "Cinder Trial", x: 380, z: 120, kind: "climb" },
-  { id: "trial-ash", name: "Ashwind Trial", x: 250, z: -160, kind: "rings" },
+  { id: "trial-ash", name: "Ashwind Trial", x: 250, z: -160, kind: "tiles" },
   { id: "trial-frost", name: "Icebound Trial", x: 140, z: -330, kind: "battle" },
-  { id: "trial-shore", name: "Tidepool Trial", x: -90, z: 380, kind: "rings" },
+  { id: "trial-shore", name: "Tidepool Trial", x: -90, z: 380, kind: "switches" },
 ];
 
 export interface Camp { x: number; z: number; kind: "thornling" | "rockmite"; count: number }

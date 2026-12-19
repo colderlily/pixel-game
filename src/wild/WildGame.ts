@@ -2,10 +2,10 @@
 // campfires, clear Trial Stones and climb the Lookout Spires to fill in your map.
 
 import * as THREE from "three";
-import { buildHero, buildMonster, buildOrb, buildRing, type HeroRig, type MonsterKind, type MonsterRig } from "./models";
+import { buildHero, buildMonster, buildOrb, type HeroRig, type MonsterKind, type MonsterRig } from "./models";
 import {
   addObstacle, buildWorld, CAMPFIRES, CAMPS, fbm, groundY, HALF, inked, obstaclesNear, OLD_GATE, REGION_NAMES, regionAt,
-  slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, VILLAGE, WATER_Y, type BuiltWorld, type Region, type TrialStone,
+  slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, VILLAGE, WATER_Y, type BuiltWorld, type Region, type TrialKind, type TrialStone,
 } from "./world";
 import { ARMORS, ARROWS, BOWS, CHESTS, WEAPONS, WIND_WALL, type ArmorId, type ArrowId, type BowId, type GearId, type WeaponId } from "./gear";
 
@@ -89,7 +89,7 @@ interface Save {
   x: number; z: number; hp: number; maxHp: number; maxStamina: number;
   inv: Partial<Record<ItemId, number>>; orbs: number; trials: string[]; spires: string[]; time: number;
   fire: { x: number; z: number };
-  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean;
+  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean; glider?: boolean;
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -99,6 +99,27 @@ const angleDiff = (a: number, b: number) => {
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
 };
+
+// --- Sky temples (where trials happen) ----------------------------------------------------------
+
+/** The sky temples float high up, far outside the land. */
+const ARENA_Y = 300;
+const ARENA_R = 20;
+const ARENA_X: Record<TrialKind, number> = { switches: 2000, tiles: 2100, climb: 2200, battle: 2300 };
+const ARENA_Z = 0;
+interface Arena {
+  cx: number;
+  cz: number;
+  switches: THREE.Mesh[];
+  tiles: Array<{ mesh: THREE.Mesh; x: number; z: number; top: number }>;
+  orb: THREE.Mesh;
+  goal: THREE.Vector3;
+}
+
+/** Height of the floor here: the land, or a sky temple's floor. */
+function floorFor(x: number, z: number) {
+  return x > 1500 ? ARENA_Y : groundY(x, z);
+}
 
 // --- Swaying grass round the player ---------------------------------------------------------
 
@@ -139,12 +160,45 @@ class WildGrass {
     this.group.add(this.blades, this.flowers);
   }
 
-  update(dt: number, x: number, z: number, light: number) {
+  /** Cut patches of grass (they grow back later), and where each patch's blades are. */
+  private cutUntil = new Map<number, number>();
+  private ranges = new Map<number, [number, number]>();
+  private now = 0;
+  private static key(gx: number, gz: number) {
+    return gx * 100003 + gz;
+  }
+
+  /** Cut the grass in a circle (or just in front, if `facing` is given). Returns the patches that were cut. */
+  cut(x: number, z: number, radius: number, now: number, facing?: number): Array<{ x: number; z: number }> {
+    const out: Array<{ x: number; z: number }> = [];
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const fx = facing === undefined ? 0 : Math.sin(facing), fz = facing === undefined ? 0 : Math.cos(facing);
+    for (let gz = Math.floor(z - radius); gz <= z + radius; gz++) {
+      for (let gx = Math.floor(x - radius); gx <= x + radius; gx++) {
+        const cx = gx + 0.5 - x, cz = gz + 0.5 - z;
+        const d = Math.hypot(cx, cz);
+        if (d > radius) continue;
+        if (facing !== undefined && d > 0.7 && (cx * fx + cz * fz) / d < -0.1) continue;
+        const k = WildGrass.key(gx, gz);
+        const r = this.ranges.get(k);
+        if (!r || (this.cutUntil.get(k) ?? 0) > now) continue;
+        for (let i = r[0]; i < r[0] + r[1]; i++) this.blades.setMatrixAt(i, zero);
+        this.cutUntil.set(k, now + 120);
+        out.push({ x: gx + 0.5, z: gz + 0.5 });
+      }
+    }
+    if (out.length) this.blades.instanceMatrix.needsUpdate = true;
+    return out;
+  }
+
+  update(dt: number, x: number, z: number, light: number, now = 0) {
+    this.now = now;
     this.time.value += dt;
     this.light.value = light;
     (this.flowers.material as THREE.MeshBasicMaterial).color.setScalar(light);
     if (Math.hypot(x - this.center.x, z - this.center.z) < 5) return;
     this.center = { x, z };
+    this.ranges.clear();
     const R = 26;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
@@ -162,7 +216,14 @@ class WildGrass {
         if (y < 1.8 || y > SNOW_Y - 6 || (regionAt(gx, gz) === "frost" && y > 18)) continue;
         if (slopeAt(gx + 0.5, gz + 0.5) > 0.75) continue;
         if (Math.hypot(gx - VILLAGE.x, gz - VILLAGE.z) < 9) continue;
+        const key = WildGrass.key(gx, gz);
+        const cutTill = this.cutUntil.get(key);
+        if (cutTill !== undefined) {
+          if (cutTill > this.now) continue;
+          this.cutUntil.delete(key);
+        }
         seed = (Math.abs(gx * 73856093) ^ Math.abs(gz * 19349663)) % 2147483646 || 1;
+        const first = n;
         const thick = fbm(gx * 0.08 + 5, gz * 0.08, 2);
         const reg = regionAt(gx, gz);
         const pal = reg === "ember" ? golds : reg === "woods" ? woods : greens;
@@ -178,6 +239,7 @@ class WildGrass {
           this.blades.setColorAt(n, c.setHex(pal[Math.floor(rand() * 4)]));
           n++;
         }
+        this.ranges.set(key, [first, n - first]);
         if (f < 1200 && reg !== "ember" && rand() < 0.08) {
           const bx = gx + rand(), bz = gz + rand();
           m.compose(p.set(bx, groundY(bx, bz) + 0.6 + rand() * 0.3, bz), q.identity(), s.set(1, 1, 1));
@@ -216,6 +278,7 @@ export class WildGame {
   private world: BuiltWorld;
   private grass = new WildGrass();
   private hero: HeroRig;
+  private slash!: THREE.Mesh;
 
   // Player
   private pos = new THREE.Vector3(START.x, 0, START.z);
@@ -244,8 +307,14 @@ export class WildGame {
   private quickUntil = 0;
   private coldTick = 0;
   // Gear
-  private gear: Partial<Record<GearId, number>> = { woodSword: 1, tunic: 1 };
-  private weapon: WeaponId = "woodSword";
+  private gear: Partial<Record<GearId, number>> = { branch: 1, tunic: 1 };
+  private weapon: WeaponId = "branch";
+  // Charging the spin attack: hold the attack button.
+  private attackHeld = false;
+  private holdStart = -1;
+  private charge = 0;
+  private spinAt = -10;
+  private spinRing!: THREE.Mesh;
   private bowId?: BowId;
   private armor: ArmorId = "tunic";
   private arrowType: ArrowId = "arrow";
@@ -270,6 +339,7 @@ export class WildGame {
   private mouseDY = 0;
   private clicked = false;
   private dragging = false;
+  private mouseHeld = false;
 
   // World state
   private inv: Partial<Record<ItemId, number>> = { apple: 3 };
@@ -280,9 +350,10 @@ export class WildGame {
   private now = 0;
   private monsters: Monster[] = [];
   private region: Region | "" = "";
-  private trial?: { stone: TrialStone; until: number; rings?: THREE.Mesh[]; next?: number; orb?: THREE.Mesh };
-  private trialOrbs: Array<{ mesh: THREE.Mesh; stone: TrialStone }> = [];
-  private pillars = new Map<string, { x: number; z: number; top: number }>();
+  /** The trial you're doing right now (in a floating sky temple far away). */
+  private room?: { stone: TrialStone; ret: { x: number; z: number }; hits: number; lit: number; ready: boolean };
+  private arenas = new Map<TrialKind, Arena>();
+  private hasGlider = false;
   private menu: "" | "cook" | "items" | "map" | "pause" | "orbs" = "";
   private bramTip = 0;
   private toastUntil = 0;
@@ -328,11 +399,27 @@ export class WildGame {
     this.world = buildWorld(this.scene);
     this.scene.add(this.grass.group);
     this.buildClouds();
-    this.buildTrialPillars();
+    this.buildArenas();
     this.buildBram();
 
     this.hero = buildHero();
     this.scene.add(this.hero.root);
+    // The white slash trail that follows the sword.
+    const len = 1.5;
+    this.slash = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 2.3, 24, 1, -Math.PI / 2, len),
+      new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.slash.geometry.rotateX(-Math.PI / 2);
+    this.slash.visible = false;
+    this.scene.add(this.slash);
+    this.spinRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 3.0, 40),
+      new THREE.MeshBasicMaterial({ color: 0xfff6c0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.spinRing.geometry.rotateX(-Math.PI / 2);
+    this.spinRing.visible = false;
+    this.scene.add(this.spinRing);
 
     this.load();
     this.rebuildHero();
@@ -374,24 +461,6 @@ export class WildGame {
     }
   }
 
-  /** Tall stone pillars next to the ring and climbing trials. */
-  private buildTrialPillars() {
-    for (const t of TRIALS) {
-      if (t.kind === "battle") continue;
-      const px = t.x + 7, pz = t.z;
-      const base = groundY(px, pz);
-      const h = t.kind === "climb" ? 24 : 16;
-      const pillar = inked(new THREE.CylinderGeometry(1.6, 2.2, h, 9), toon(0x7a8490), 1.03);
-      pillar.position.set(px, base + h / 2, pz);
-      this.scene.add(pillar);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(2, 1.6, 0.5, 10), toon(0x6ff0e0, { emissive: 0x1a6a60 }));
-      cap.position.set(px, base + h + 0.25, pz);
-      this.scene.add(cap);
-      addObstacle({ x: px, z: pz, r: 2.0, top: h + 0.5, base });
-      this.pillars.set(t.id, { x: px, z: pz, top: base + h + 0.5 });
-    }
-  }
-
   /** Old Bram, the cook of Kettleford, who gives you tips. */
   private buildBram() {
     const g = new THREE.Group();
@@ -416,7 +485,7 @@ export class WildGame {
     if (kind === "ironhorn") rig.root.scale.setScalar(1.4);
     this.scene.add(rig.root);
     const m: Monster = {
-      kind, rig, x, z, y: groundY(x, z), hp: MONSTER_INFO[kind].hp, home: { x, z }, facing: Math.random() * 6, alive: true,
+      kind, rig, x, z, y: floorFor(x, z), hp: MONSTER_INFO[kind].hp, home: { x, z }, facing: Math.random() * 6, alive: true,
       respawnAt: 0, windup: 0, cooldown: 0, hurtUntil: 0, knock: { x: 0, z: 0 }, wander: { x, z, until: 0 }, walk: 0, dying: 0, frozenUntil: 0, ...extra,
     };
     this.monsters.push(m);
@@ -443,9 +512,11 @@ export class WildGame {
       if (e.button !== 0 || this.menu) return;
       if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
       this.clicked = true;
+      this.mouseHeld = true;
     });
     window.addEventListener("mouseup", (e) => {
       if (e.button === 2) this.dragging = false;
+      if (e.button === 0) this.mouseHeld = false;
     });
     window.addEventListener("mousemove", (e) => {
       if (document.pointerLockElement === canvas || this.dragging) {
@@ -510,14 +581,14 @@ export class WildGame {
     this.updateWindWall();
     this.updateInteract();
     this.updateWorldBits(dt);
-    this.grass.update(dt, this.pos.x, this.pos.z, 1 - this.nightAmount() * 0.7);
+    if (!this.room) this.grass.update(dt, this.pos.x, this.pos.z, 1 - this.nightAmount() * 0.7, this.now);
   }
 
   // --- Player --------------------------------------------------------------------------
 
   /** The ground (or the top of a tree, tower or house) under you. */
   private surfaceAt(x: number, z: number, y: number): number {
-    let s = groundY(x, z);
+    let s = x > 1500 ? (Math.hypot(x - ARENA_X[this.room?.stone.kind ?? "battle"], z - ARENA_Z) < ARENA_R ? ARENA_Y : -9999) : groundY(x, z);
     for (const o of obstaclesNear(x, z)) {
       if (Math.hypot(x - o.x, z - o.z) > o.r) continue;
       const top = o.base + o.top;
@@ -566,12 +637,12 @@ export class WildGame {
         this.useStamina(0.12);
         this.vy = 6;
         this.onGround = false;
-      } else if (!this.onGround && !inWater) {
+      } else if (!this.onGround && !inWater && this.hasGlider) {
         this.gliding = !this.gliding && this.stamina > 0;
       }
     }
 
-    let speed = this.exhausted ? 3 : sprint ? 9 : 5.4;
+    let speed = this.exhausted ? 3 : this.charge > 0 ? 2.6 : sprint ? 9 : 5.4;
     if (this.gliding) speed = 8.5;
     if (inWater) speed = this.exhausted ? 1.4 : 3.2;
     this.swimming = inWater;
@@ -612,8 +683,8 @@ export class WildGame {
     }
 
     // Steep ground: climb it slowly using stamina.
-    const here = groundY(this.pos.x, this.pos.z);
-    const there = groundY(nx, nz);
+    const here = floorFor(this.pos.x, this.pos.z);
+    const there = floorFor(nx, nz);
     const step = Math.hypot(nx - this.pos.x, nz - this.pos.z);
     if (!this.climbing && moving && step > 0 && this.pos.y <= here + 0.4) {
       const rise = there - here;
@@ -633,7 +704,7 @@ export class WildGame {
       }
     }
     // Hanging on a cliff without moving still uses a little stamina; with none left, you slide down.
-    if (!moving && this.onGround && slopeAt(this.pos.x, this.pos.z) > 1.1 && !inWater) {
+    if (!moving && this.onGround && !this.room && slopeAt(this.pos.x, this.pos.z) > 1.1 && !inWater) {
       if (this.exhausted) {
         const e = 1;
         const gx = groundY(this.pos.x + e, this.pos.z) - groundY(this.pos.x - e, this.pos.z);
@@ -697,7 +768,7 @@ export class WildGame {
           if (!this.gliding && fell > 11) {
             const hurt = Math.min(this.maxHp, Math.ceil((fell - 11) / 3) + 1);
             this.damage(hurt, 0, 0, false);
-            this.toast("💥 Ouch! That was a long fall. Open your windcloak with SPACE in the air!");
+            this.toast(this.hasGlider ? "💥 Ouch! That was a long fall. Open your windcloak with SPACE in the air!" : "💥 Ouch! That was a long fall. Be careful up high!");
           }
           this.gliding = false;
         }
@@ -713,7 +784,7 @@ export class WildGame {
       if (this.stamina >= this.maxStamina) this.exhausted = false;
     }
 
-    if (this.onGround && !inWater && !this.climbing && groundY(this.pos.x, this.pos.z) > 0.5) {
+    if (this.onGround && !inWater && !this.climbing && !this.room && groundY(this.pos.x, this.pos.z) > 0.5) {
       this.lastSafe = { x: this.pos.x, z: this.pos.z };
     }
 
@@ -743,14 +814,27 @@ export class WildGame {
       }
     }
     // Sword swing or bow shot.
-    if ((this.clicked || this.justPressed("KeyJ") || this.justPressed("KeyF")) && this.now - this.swingAt > 0.42 && !this.climbing && !this.swimming) {
+    const pressedAttack = this.clicked || this.justPressed("KeyJ") || this.justPressed("KeyF");
+    const canSwing = !this.climbing && !this.swimming && !this.gliding && this.now - this.spinAt > 0.45;
+    if (pressedAttack && this.now - this.swingAt > 0.42 && !this.climbing && !this.swimming) {
       if (this.bowMode && this.bowId) {
         this.swingAt = this.now;
         this.shootArrow();
-      } else if (!this.gliding) {
+      } else if (canSwing) {
         this.swingAt = this.now;
-        this.hitMonsters();
+        this.hitMonsters(false);
+        this.cutGrass(2.4 + WEAPONS[this.weapon].length * 0.4, this.facing);
       }
+    }
+    // Hold the button to charge a spin attack; let go when it flashes.
+    this.attackHeld = this.mouseHeld || k.has("KeyF") || k.has("KeyJ");
+    if (pressedAttack && !this.bowMode) this.holdStart = this.now;
+    if (this.attackHeld && this.holdStart >= 0 && !this.bowMode && canSwing) {
+      this.charge = clamp((this.now - this.holdStart - 0.3) / 0.7, 0, 1);
+    } else {
+      if (this.charge >= 1 && canSwing && !this.bowMode) this.spinAttack();
+      this.charge = 0;
+      if (!this.attackHeld) this.holdStart = -1;
     }
 
     // Model.
@@ -797,10 +881,39 @@ export class WildGame {
         h.armL.rotation.set(-0.8, 0, -0.4);
       }
     }
-    if (swing >= 0 && !this.bowMode) {
-      // Big sideways slash.
-      h.armR.rotation.set(-1.4, 1.2 - swing * 2.6, 0);
+    // Charge glow on the blade: grows while you hold, flashes when ready.
+    const glow = h.sword.getObjectByName("chargeGlow") as THREE.Mesh | undefined;
+    if (glow) {
+      const gm = glow.material as THREE.MeshBasicMaterial;
+      gm.opacity = this.charge >= 1 ? 0.6 + Math.sin(this.now * 30) * 0.35 : this.charge * 0.6;
+      glow.scale.setScalar(0.6 + this.charge * 1.2);
     }
+    if (this.charge > 0) {
+      // Sword held back over the shoulder, ready to spin.
+      h.armR.rotation.set(-1.2, 1.6, 0);
+    }
+    // Spin attack: Wren turns all the way round with the sword held out.
+    const spin = (this.now - this.spinAt) / 0.45;
+    const ring = this.spinRing;
+    if (spin >= 0 && spin < 1) {
+      h.root.rotation.y = this.facing - spin * Math.PI * 2;
+      h.armR.rotation.set(-1.5, 1.4, 0);
+      ring.visible = true;
+      ring.position.set(this.pos.x, this.pos.y + 1.05, this.pos.z);
+      ring.scale.setScalar(0.7 + spin * 0.4);
+      (ring.material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - spin);
+    } else ring.visible = false;
+    // Sword slash: sweeps from Wren's left to right (left to right on your screen, too).
+    const slash = this.slash;
+    if (swing >= 0 && !this.bowMode && !(spin >= 0 && spin < 1)) {
+      const e = 1 - (1 - swing) * (1 - swing);
+      const sweep = 1.3 - e * 2.7;
+      h.armR.rotation.set(-1.45, sweep, 0);
+      slash.visible = true;
+      slash.position.set(this.pos.x, this.pos.y + 1.05, this.pos.z);
+      slash.rotation.set(0, this.facing + sweep, 0);
+      (slash.material as THREE.MeshBasicMaterial).opacity = 0.75 * (1 - swing);
+    } else slash.visible = false;
     if (this.bowMode && !this.climbing && !this.swimming && !this.gliding) {
       // Aiming: bow arm out front, string hand pulled back.
       h.armL.rotation.set(-1.5, 0, 0);
@@ -841,23 +954,70 @@ export class WildGame {
     this.pos.y = this.surfaceAt(this.pos.x, this.pos.z, 999);
     this.onGround = true;
     this.vy = 0;
-    if (this.trial) this.failTrial("You fainted.");
+    if (this.room) this.leaveTrial(false);
   }
 
   // --- Monsters --------------------------------------------------------------------
 
-  private hitMonsters() {
+  /** Spin attack: a full circle that hits everything round you twice as hard, and cuts the grass. */
+  private spinAttack() {
+    if (this.stamina < 0.15) {
+      this.toast("😮‍💨 Not enough stamina for a spin attack!");
+      return;
+    }
+    this.useStamina(0.25);
+    this.spinAt = this.now;
+    this.swingAt = this.now;
+    this.hitMonsters(true);
+    this.cutGrass(3.3);
+  }
+
+  /** Cut the grass in front of you (or all round) and sometimes find things hidden in it. */
+  private cutGrass(radius: number, facing?: number) {
+    const cells = this.grass.cut(this.pos.x, this.pos.z, radius, this.now, facing);
+    const found: string[] = [];
+    for (let i = 0; i < cells.length; i++) {
+      const r = Math.random();
+      if (r > 0.06) continue;
+      const roll = Math.random();
+      if (roll < 0.3 && this.bowId) {
+        this.gear.arrow = (this.gear.arrow ?? 0) + 2;
+        found.push("➶ 2 Arrows");
+      } else if (roll < 0.55) {
+        this.give("apple", 1);
+        found.push("🍎 Apple");
+      } else if (roll < 0.8) {
+        this.give("puffcap", 1);
+        found.push("🍄 Puffcap");
+      } else if (roll < 0.95) {
+        this.give("thornSeed", 1);
+        found.push("🌰 Thorn Seed");
+      } else {
+        this.give("crystal", 1);
+        found.push("💎 Crystal!");
+      }
+    }
+    if (found.length) this.toast(`🌾 Found in the grass: ${found.join(", ")}`);
+  }
+
+  private hitMonsters(spin: boolean) {
     const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
     const w = WEAPONS[this.weapon];
-    const dmg = w.damage * (this.now < this.strongUntil ? 2 : 1);
-    const reach = 2.2 + w.length * 0.5;
+    if (this.room?.stone.kind === "switches") {
+      for (const sw of this.arenas.get("switches")!.switches) {
+        const p = sw.getWorldPosition(new THREE.Vector3());
+        if (!sw.userData.hit && Math.hypot(p.x - this.pos.x, p.z - this.pos.z) < 3.2 && Math.abs(p.y - this.pos.y) < 3) this.hitSwitch(sw);
+      }
+    }
+    const dmg = w.damage * (this.now < this.strongUntil ? 2 : 1) * (spin ? 2 : 1);
+    const reach = 2.2 + w.length * 0.5 + (spin ? 0.6 : 0);
     for (const m of this.monsters) {
       if (!m.alive || m.dying > 0) continue;
       const dx = m.x - this.pos.x, dz = m.z - this.pos.z;
       const d = Math.hypot(dx, dz);
       const big = m.kind === "ironhorn" ? 1.5 : 0;
       if (d > reach + big || Math.abs(m.y + (m.kind === "gloomwisp" ? 1.4 : 0.5) - this.pos.y) > 2.5) continue;
-      if (d > 0.8 && (dx * fx + dz * fz) / d < (this.weapon === "thornBlade" ? -0.1 : 0.2)) continue;
+      if (!spin && d > 0.8 && (dx * fx + dz * fz) / d < (this.weapon === "thornBlade" ? -0.1 : 0.2)) continue;
       m.hp -= dmg;
       m.hurtUntil = this.now + 0.3;
       m.windup = 0;
@@ -884,7 +1044,7 @@ export class WildGame {
     if (night && wisps.length < 5 && Math.random() < dt * 0.4 && Math.hypot(this.pos.x - VILLAGE.x, this.pos.z - VILLAGE.z) > 60) {
       const a = Math.random() * Math.PI * 2;
       const x = this.pos.x + Math.cos(a) * 30, z = this.pos.z + Math.sin(a) * 30;
-      if (groundY(x, z) > 1) this.spawnMonster("gloomwisp", x, z, { night: true });
+      if (!this.room && groundY(x, z) > 1) this.spawnMonster("gloomwisp", x, z, { night: true });
     }
     for (const m of this.monsters) {
       if (!m.alive) {
@@ -962,13 +1122,14 @@ export class WildGame {
       }
       if (spd > 0) {
         const nx = m.x + moveX * spd * dt, nz = m.z + moveZ * spd * dt;
-        const ny = groundY(nx, nz);
-        if ((m.kind === "gloomwisp" || (ny > 0.3 && Math.abs(ny - groundY(m.x, m.z)) < 1.2)) && Math.hypot(nx - m.home.x, nz - m.home.z) < 60) {
+        const ny = floorFor(nx, nz);
+        const inArena = nx > 1500 && Math.hypot(nx - ARENA_X[this.room?.stone.kind ?? "battle"], nz - ARENA_Z) > ARENA_R - 2;
+        if (!inArena && (m.kind === "gloomwisp" || (ny > 0.3 && Math.abs(ny - floorFor(m.x, m.z)) < 1.2)) && Math.hypot(nx - m.home.x, nz - m.home.z) < 60) {
           m.x = nx;
           m.z = nz;
         }
       }
-      m.y = groundY(m.x, m.z);
+      m.y = floorFor(m.x, m.z);
       m.walk += dt * spd * 3;
       const r = m.rig;
       r.root.position.set(m.x, m.y + (m.kind === "gloomwisp" ? Math.sin(this.now * 2 + m.home.x) * 0.3 : 0), m.z);
@@ -981,96 +1142,213 @@ export class WildGame {
     }
   }
 
-  // --- Trials ------------------------------------------------------------------------
+  // --- Trials (in the sky temples) ------------------------------------------------------
 
-  private startTrial(stone: TrialStone) {
-    const until = this.now + (stone.kind === "battle" ? 120 : stone.kind === "rings" ? 100 : 60);
-    this.trial = { stone, until };
-    if (stone.kind === "battle") {
-      const kind: MonsterKind = regionAt(stone.x, stone.z) === "frost" || regionAt(stone.x, stone.z) === "ember" ? "rockmite" : "thornling";
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2;
-        this.spawnMonster(kind, stone.x + Math.cos(a) * 8, stone.z + Math.sin(a) * 8, { trial: stone.id });
+  private buildArenas() {
+    const stone = toon(0xd8d0c0), dark = toon(0x8a92a0), glowMat = () => new THREE.MeshBasicMaterial({ color: 0x6ff0e0 });
+    for (const kind of Object.keys(ARENA_X) as TrialKind[]) {
+      const cx = ARENA_X[kind], cz = ARENA_Z, y = ARENA_Y;
+      const g = new THREE.Group();
+      const add = (m: THREE.Object3D, x: number, yy: number, z: number) => {
+        m.position.set(cx + x, yy, cz + z);
+        g.add(m);
+        return m;
+      };
+      // The round floating floor, with glowing patterns.
+      const floor = inked(new THREE.CylinderGeometry(ARENA_R, ARENA_R - 4, 4, 48), stone, 1.01);
+      floor.receiveShadow = true;
+      add(floor, 0, y - 2, 0);
+      const under = new THREE.Mesh(new THREE.ConeGeometry(ARENA_R - 4, 14, 24), dark);
+      under.rotation.x = Math.PI;
+      add(under, 0, y - 11, 0);
+      for (const [r0, r1] of [[ARENA_R - 0.8, ARENA_R - 0.4], [6, 6.4], [11, 11.3]]) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 64), glowMat());
+        ring.rotation.x = -Math.PI / 2;
+        add(ring, 0, y + 0.03, 0);
       }
-      this.toast(`⚔️ ${stone.name}: defeat all 3 monsters!`, 4000);
-    } else if (stone.kind === "rings") {
-      const p = this.pillars.get(stone.id)!;
-      const rings: THREE.Mesh[] = [];
-      const dirX = Math.sign(START.x - stone.x) || 1;
-      for (let i = 0; i < 5; i++) {
-        const ring = buildRing();
-        const rx = p.x + dirX * (12 + i * 11), rz = p.z + Math.sin(i) * 6;
-        const ry = Math.max(groundY(rx, rz) + 2.5, p.top - 2 - i * 2.4);
-        ring.position.set(rx, ry, rz);
-        ring.rotation.y = Math.PI / 2;
-        this.scene.add(ring);
-        rings.push(ring);
+      // Pillars round the edge.
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        const px = Math.cos(a) * (ARENA_R - 1.6), pz = Math.sin(a) * (ARENA_R - 1.6);
+        if (pz > 14 && Math.abs(px) < 6) continue;
+        add(inked(new THREE.CylinderGeometry(0.8, 1, 6, 10), stone, 1.04), px, y + 3, pz);
+        add(new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), glowMat()), px, y + 6.8, pz);
+        addObstacle({ x: cx + px, z: cz + pz, r: 1.0, top: 6, base: y });
       }
-      this.trial.rings = rings;
-      this.trial.next = 0;
-      this.toast(`🪂 ${stone.name}: climb the pillar, then glide through all 5 rings!`, 5000);
-    } else {
-      const p = this.pillars.get(stone.id)!;
-      const orb = buildOrb();
-      orb.position.set(p.x, p.top + 1.2, p.z);
-      this.scene.add(orb);
-      this.trial.orb = orb;
-      this.toast(`🧗 ${stone.name}: climb to the orb on top of the pillar before time runs out!`, 5000);
+      // The altar (the Wind Pearl appears here) and the exit portal.
+      add(inked(new THREE.CylinderGeometry(1.6, 1.9, 0.8, 16), dark, 1.04), 0, y + 0.4, -14);
+      const portal = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.25, 8, 24), glowMat());
+      add(portal, 0, y + 2.2, 17);
+      const portalIn = new THREE.Mesh(new THREE.CircleGeometry(1.6, 24), new THREE.MeshBasicMaterial({ color: 0xbff8ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
+      add(portalIn, 0, y + 2.2, 17);
+      // Clouds drifting below.
+      for (let i = 0; i < 10; i++) {
+        const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), toon(0xffffff, { emissive: 0x7b88a8, emissiveIntensity: 0.25 }));
+        c.scale.set(8 + i, 4, 7);
+        const a = i * 0.9;
+        add(c, Math.cos(a) * (30 + i * 4), y - 25 - (i % 3) * 6, Math.sin(a) * (30 + i * 4));
+      }
+      const arena: Arena = { cx, cz, switches: [], tiles: [], orb: buildOrb(), goal: new THREE.Vector3(cx, y + 1.6, cz - 14) };
+      if (kind === "switches") {
+        for (const [x, z] of [[-9, -3], [9, -3], [0, 6]]) {
+          add(inked(new THREE.CylinderGeometry(0.6, 0.8, 1.2, 10), dark, 1.05), x, y + 0.6, z);
+          const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), new THREE.MeshBasicMaterial({ color: 0x6ff0e0 }));
+          crystal.scale.y = 1.5;
+          add(crystal, x, y + 2.0, z);
+          arena.switches.push(crystal);
+          addObstacle({ x: cx + x, z: cz + z, r: 0.8, top: 1.2, base: y });
+        }
+      } else if (kind === "tiles") {
+        for (const [x, z, h] of [[-8, 5, 0], [8, 5, 0], [-11, -5, 1.2], [11, -5, 2.4], [0, -4, 3.6], [0, 9, 0]]) {
+          if (h > 0) {
+            add(inked(new THREE.CylinderGeometry(1.8, 2, h, 14), stone, 1.03), x, y + h / 2, z);
+            addObstacle({ x: cx + x, z: cz + z, r: 1.9, top: h, base: y });
+          }
+          const tile = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 0.12, 16), new THREE.MeshBasicMaterial({ color: 0x3a6a70 }));
+          add(tile, x, y + h + 0.07, z);
+          arena.tiles.push({ mesh: tile, x: cx + x, z: cz + z, top: y + h });
+        }
+      } else if (kind === "climb") {
+        const H = 18;
+        add(inked(new THREE.CylinderGeometry(2.2, 2.8, H, 12), stone, 1.03), 0, y + H / 2, -4);
+        for (let k = 1; k < 4; k++) {
+          const ledge = new THREE.Mesh(new THREE.TorusGeometry(2.6 - k * 0.12, 0.2, 6, 20), glowMat());
+          ledge.rotation.x = Math.PI / 2;
+          add(ledge, 0, y + (H / 4) * k, -4);
+        }
+        addObstacle({ x: cx, z: cz - 4, r: 2.5, top: H, base: y });
+        arena.goal.set(cx, y + H + 1.4, cz - 4);
+      }
+      arena.orb.visible = false;
+      g.add(arena.orb);
+      this.scene.add(g);
+      this.arenas.set(kind, arena);
     }
+  }
+
+  private enterTrial(stone: TrialStone) {
+    const a = this.arenas.get(stone.kind)!;
+    const d = Math.hypot(START.x - stone.x, START.z - stone.z) || 1;
+    this.room = { stone, ret: { x: stone.x + ((START.x - stone.x) / d) * 6, z: stone.z + ((START.z - stone.z) / d) * 6 }, hits: 0, lit: 0, ready: stone.kind === "climb" };
+    for (const sw of a.switches) {
+      sw.userData.hit = false;
+      (sw.material as THREE.MeshBasicMaterial).color.set(0x6ff0e0);
+    }
+    for (const t of a.tiles) (t.mesh.material as THREE.MeshBasicMaterial).color.set(0x3a6a70);
+    a.orb.position.copy(a.goal);
+    a.orb.visible = stone.kind === "climb";
+    if (stone.kind === "battle") {
+      const reg = regionAt(stone.x, stone.z);
+      const kinds: MonsterKind[] = reg === "frost" ? ["rockmite", "rockmite", "thornling", "rockmite"] : ["thornling", "thornling", "rockmite", "thornling"];
+      kinds.forEach((kind, i) => {
+        const ang = (i / kinds.length) * Math.PI * 2;
+        this.spawnMonster(kind, a.cx + Math.cos(ang) * 7, a.cz - 2 + Math.sin(ang) * 6, { trial: stone.id });
+      });
+    }
+    this.teleport(a.cx, a.cz + 13, ARENA_Y);
+    this.grass.group.visible = false;
+    const how: Record<TrialKind, string> = {
+      switches: "💎 Hit all 3 glowing crystal switches with your sword (or an arrow)!",
+      tiles: "✨ Step on all 6 glow tiles. Some are up on platforms: jump or climb up!",
+      climb: "🧗 Climb the tall pillar and grab the Wind Pearl on top!",
+      battle: "⚔️ Beat all the monsters!",
+    };
+    this.toast(`💠 ${stone.name}: ${how[stone.kind]} (The portal behind you takes you back.)`, 7000);
+  }
+
+  /** Jump to a place in a flash of light. */
+  private teleport(x: number, z: number, y?: number) {
+    this.pos.set(x, 0, z);
+    this.pos.y = y ?? this.surfaceAt(x, z, 999);
+    this.vy = 0;
+    this.onGround = true;
+    this.gliding = false;
+    this.climbing = false;
+    this.facing = Math.PI;
+    this.yaw = 0;
+    this.camPos.set(0, 0, 0);
+    const f = this.el.flash;
+    if (f) {
+      f.style.transition = "none";
+      f.style.opacity = "1";
+      requestAnimationFrame(() => {
+        f.style.transition = "opacity 0.9s";
+        f.style.opacity = "0";
+      });
+    }
+  }
+
+  private hitSwitch(sw: THREE.Mesh) {
+    const r = this.room;
+    if (!r || sw.userData.hit) return;
+    sw.userData.hit = true;
+    (sw.material as THREE.MeshBasicMaterial).color.set(0xffd040);
+    r.hits++;
+    this.toast(`💎 Ding! Switch ${r.hits} of 3.`);
   }
 
   private updateTrial(dt: number) {
-    for (const o of this.trialOrbs) o.mesh.rotation.y += dt * 2;
-    const t = this.trial;
-    if (!t) return;
-    const s = t.stone;
-    if (this.now > t.until) return this.failTrial("Out of time!");
-    if (Math.hypot(this.pos.x - s.x, this.pos.z - s.z) > 110) return this.failTrial("You went too far away.");
-    if (s.kind === "battle") {
-      if (!this.monsters.some((m) => m.trial === s.id && m.alive && m.dying <= 0)) this.winTrial();
-    } else if (s.kind === "rings" && t.rings) {
-      t.rings.forEach((r, i) => {
-        r.rotation.z += dt;
-        (r.material as THREE.MeshBasicMaterial).color.set(i < t.next! ? 0x5a6a70 : i === t.next ? 0xffe060 : 0x6ff0e0);
-      });
-      const r = t.rings[t.next!];
-      if (r && this.pos.distanceTo(r.position) < 3.2) {
-        t.next!++;
-        if (t.next! >= t.rings.length) this.winTrial();
-        else this.toast(`💫 Ring ${t.next} of 5!`);
-      }
-    } else if (s.kind === "climb" && t.orb) {
-      t.orb.rotation.y += dt * 2;
-      const p = this.pillars.get(s.id)!;
-      if (this.pos.y > p.top - 0.5 && Math.hypot(this.pos.x - p.x, this.pos.z - p.z) < 3) this.winTrial();
+    const r = this.room;
+    if (!r) return;
+    const a = this.arenas.get(r.stone.kind)!;
+    a.orb.rotation.y += dt * 2;
+    a.orb.position.y = a.goal.y + Math.sin(this.now * 2) * 0.2;
+    for (const sw of a.switches) sw.rotation.y += dt * (sw.userData.hit ? 0.5 : 2);
+    // Fell off the temple: back to the start.
+    if (this.pos.y < ARENA_Y - 25) {
+      this.teleport(a.cx, a.cz + 13, ARENA_Y);
+      this.damage(1, 0, 0, false);
+      this.toast("☁️ Whoops, you fell off! Back to the start.");
+      return;
     }
+    if (!r.ready) {
+      if (r.stone.kind === "switches" && r.hits >= 3) r.ready = true;
+      if (r.stone.kind === "tiles") {
+        for (const t of a.tiles) {
+          const m = t.mesh.material as THREE.MeshBasicMaterial;
+          if (m.color.getHex() !== 0x3a6a70) continue;
+          if (Math.hypot(this.pos.x - t.x, this.pos.z - t.z) < 1.5 && Math.abs(this.pos.y - t.top) < 0.4) {
+            m.color.set(0x8affc0);
+            r.lit++;
+            this.toast(`✨ Tile ${r.lit} of 6!`);
+          }
+        }
+        if (r.lit >= 6) r.ready = true;
+      }
+      if (r.stone.kind === "battle" && !this.monsters.some((m) => m.trial === r.stone.id && m.alive && m.dying <= 0)) r.ready = true;
+      if (r.ready) {
+        a.orb.visible = true;
+        this.toast("🔮 A Wind Pearl appeared on the altar! Go grab it!", 4000);
+      }
+    }
+    if (a.orb.visible && this.pos.distanceTo(a.orb.position) < 2.4) this.winTrial();
   }
 
-  private endTrial() {
-    const t = this.trial;
-    if (!t) return;
-    t.rings?.forEach((r) => this.scene.remove(r));
-    if (t.orb) this.scene.remove(t.orb);
-    for (const m of this.monsters.filter((x) => x.trial === t.stone.id)) {
+  /** Leave the sky temple (with `teleport`, back to the Trial Stone). */
+  private leaveTrial(teleport: boolean) {
+    const r = this.room;
+    if (!r) return;
+    for (const m of this.monsters.filter((x) => x.trial === r.stone.id)) {
       this.scene.remove(m.rig.root);
       this.monsters.splice(this.monsters.indexOf(m), 1);
     }
-    this.trial = undefined;
-  }
-
-  private failTrial(why: string) {
-    const name = this.trial?.stone.name;
-    this.endTrial();
-    this.toast(`❌ ${name} failed: ${why} Try again at the stone!`, 4000);
+    this.arenas.get(r.stone.kind)!.orb.visible = false;
+    this.room = undefined;
+    this.grass.group.visible = true;
+    if (teleport) {
+      this.teleport(r.ret.x, r.ret.z);
+      this.facing = Math.atan2(r.stone.x - r.ret.x, r.stone.z - r.ret.z);
+      this.yaw = this.facing + Math.PI;
+    }
   }
 
   private winTrial() {
-    const s = this.trial!.stone;
-    this.endTrial();
+    const s = this.room!.stone;
     this.trialsDone.add(s.id);
     this.orbs++;
     const glow = this.world.trialGlows.get(s.id);
     if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);
+    this.leaveTrial(true);
     this.toast(`🔮 ${s.name} cleared! You got a Wind Pearl (${this.orbs}). Trade 4 Wind Pearls at any Trial Stone for a heart or more stamina!`, 6000);
     this.save();
   }
@@ -1113,8 +1391,14 @@ export class WildGame {
           if (this.justPressed("KeyR") || this.justPressed("KeyE")) this.toggleMenu("orbs");
         }
       } else prompt = this.trialsDone.has(t.id) ? `✓ ${t.name} cleared` : `E  Start the ${t.name} 💠`;
-      if (!this.trialsDone.has(t.id) && !this.trial) act = () => this.startTrial(t);
-      if (this.trial?.stone.id === t.id) prompt = "Trial in progress!";
+      if (!this.trialsDone.has(t.id)) act = () => this.enterTrial(t);
+    }
+    if (this.room) {
+      const a = this.arenas.get(this.room.stone.kind)!;
+      if (near(a.cx, a.cz + 17, 3)) {
+        prompt = "E  Leave the trial (you can come back anytime)";
+        act = () => this.leaveTrial(true);
+      }
     }
     for (const c of this.chests) {
       if (!this.chestsOpened.has(c.id) && near(c.x, c.z, 2.4) && Math.abs(c.y - p.y) < 2.5) {
@@ -1189,7 +1473,7 @@ export class WildGame {
       (glow.material as THREE.MeshBasicMaterial).opacity = this.trialsDone.has(id) ? 0.5 : 0.55 + Math.sin(this.now * 2) * 0.2;
     }
     const reg = regionAt(this.pos.x, this.pos.z);
-    if (reg !== this.region) {
+    if (reg !== this.region && !this.room) {
       this.region = reg;
       this.el.region.textContent = REGION_NAMES[reg];
       this.el.region.style.opacity = "1";
@@ -1203,7 +1487,7 @@ export class WildGame {
     const a = ARMORS[this.armor], w = WEAPONS[this.weapon];
     const old = this.hero;
     this.scene.remove(old.root);
-    this.hero = buildHero({ tunic: a.tunic, trim: a.trim, pads: a.pads, blade: w.blade, length: w.length, bow: this.bowId ? BOWS[this.bowId].color : undefined });
+    this.hero = buildHero({ tunic: a.tunic, trim: a.trim, pads: a.pads, blade: w.blade, length: w.length, bow: this.bowId ? BOWS[this.bowId].color : undefined, stick: this.weapon === "branch" });
     this.scene.add(this.hero.root);
     this.hero.root.position.copy(this.pos);
     this.hero.root.rotation.y = this.facing;
@@ -1322,7 +1606,16 @@ export class WildGame {
       a.mesh.position.addScaledVector(a.vel, dt);
       a.mesh.quaternion.setFromUnitVectors(up, a.vel.clone().normalize());
       const p = a.mesh.position;
-      let done = a.life <= 0 || p.y < groundY(p.x, p.z);
+      let done = a.life <= 0 || p.y < floorFor(p.x, p.z);
+      // Arrows can hit the crystal switches in a trial.
+      if (!done && this.room?.stone.kind === "switches") {
+        for (const sw of this.arenas.get("switches")!.switches) {
+          if (!sw.userData.hit && p.distanceTo(sw.getWorldPosition(new THREE.Vector3())) < 1.3) {
+            this.hitSwitch(sw);
+            done = true;
+          }
+        }
+      }
       if (!done) {
         for (const m of this.monsters) {
           if (!m.alive || m.dying > 0) continue;
@@ -1369,9 +1662,12 @@ export class WildGame {
     if (this.wallOpen) {
       this.scene.remove(this.wall);
       this.wall = undefined;
-      this.toast("🌪️ The wind wall fades away! The whole land of Wildwind is open. Go explore!", 7000);
+      this.hasGlider = true;
+      this.toast("🌪️ The wind wall fades away, and the wind turns into a cloak! You got the 🪂 WINDCLOAK: jump, then press SPACE in the air to glide. The whole land is open!", 9000);
+      this.save();
       return;
     }
+    if (this.room) return;
     (this.wall.material as THREE.ShaderMaterial).uniforms.uTime.value = this.now;
     const dx = this.pos.x - WIND_WALL.x, dz = this.pos.z - WIND_WALL.z;
     const d = Math.hypot(dx, dz);
@@ -1441,7 +1737,7 @@ export class WildGame {
       if (!ids.length) info.textContent = t === "meals" ? "No food yet. Pick apples and cook at campfires!" : "No materials yet. Pick things up with E, and beat monsters!";
       for (const id of ids) box(ITEMS[id].emoji, ITEMS[id].name, ITEMS[id].eat ? `${ITEMS[id].eat} · click to eat` : "Used for cooking", `×${this.inv[id]}`, false, ITEMS[id].eat ? () => this.eat(id) : undefined);
     } else {
-      box("🪂", "Windcloak", "Press SPACE in the air to glide. Wren's most trusted friend.", "", false);
+      box("🪂", "Windcloak", "Press SPACE in the air to glide. You get it when the wind wall opens.", "", false, undefined, !this.hasGlider);
       box("🔮", "Wind Pearls", `Win them at Trial Stones. Trade 4 at any Trial Stone for a heart or more stamina. Trials cleared: ${this.trialsDone.size}/${TRIALS.length}`, `×${this.orbs}`, false);
       box("📖", "Kettleford Cookbook", "Every recipe: " + RECIPES.map((r) => ITEMS[r.out].name).join(", "), "", false, undefined, !this.hasCookbook);
       for (const sp of SPIRES) box("🗼", `${sp.name.replace(" Spire", "")} Seal`, `Proof you climbed the ${sp.name}. Fast travel there from the map!`, "", false, undefined, !this.spiresDone.has(sp.id));
@@ -1534,7 +1830,8 @@ export class WildGame {
         WASD move · Mouse look (click the game first) · or ← → to turn<br>
         SHIFT sprint · SPACE jump, then SPACE in the air to glide<br>
         Walk into cliffs, trees and towers to climb · SPACE while climbing to leap<br>
-        Click / F / J attack (sword or bow) · X switch sword ⇄ bow · Z change arrows<br>
+        Click / F / J attack (sword or bow) · HOLD it to charge a spin attack, let go when it flashes<br>
+        Swing at grass to cut it and find hidden things · X switch sword ⇄ bow · Z change arrows<br>
         E pick up, open chests, talk, cook, start trials<br>
         I, L or TAB bag (equip gear, eat food) · M map · Mouse wheel zoom · Esc pause`);
       row("<b>▶️ Keep playing</b>", () => this.toggleMenu(""));
@@ -1686,7 +1983,7 @@ export class WildGame {
       }
     }
     if (!best) return;
-    if (this.trial) this.failTrial("You fast traveled away.");
+    if (this.room) this.leaveTrial(false);
     this.pos.set(best.x, 0, best.z);
     this.pos.y = this.surfaceAt(best.x, best.z, 0);
     this.vy = 0;
@@ -1737,9 +2034,9 @@ export class WildGame {
       target.y + Math.sin(this.pitch) * this.dist,
       target.z + Math.cos(this.yaw) * cp * this.dist,
     );
-    const floor = groundY(want.x, want.z) + 0.6;
+    const floor = floorFor(want.x, want.z) + 0.6;
     if (want.y < floor) want.y = floor;
-    if (want.y < WATER_Y + 0.4 && groundY(want.x, want.z) < WATER_Y) want.y = WATER_Y + 0.4;
+    if (want.y < WATER_Y + 0.4 && floorFor(want.x, want.z) < WATER_Y) want.y = WATER_Y + 0.4;
     if (this.camPos.lengthSq() === 0) this.camPos.copy(want);
     this.camPos.lerp(want, 1 - Math.exp(-dt * 14));
     this.camera.position.copy(this.camPos);
@@ -1763,6 +2060,7 @@ export class WildGame {
       this.el[name] = d;
       return d;
     };
+    make("flash", { left: "0", top: "0", width: "100vw", height: "100vh", background: "#f4fbff", opacity: "0", zIndex: "15" });
     make("hearts", { left: "18px", top: "14px", fontSize: "26px", letterSpacing: "1px", maxWidth: "340px" });
     make("buffs", { left: "18px", top: "52px", fontSize: "17px" });
     make("compass", { left: "50%", top: "12px", transform: "translateX(-50%)", width: "460px", height: "30px", background: "rgba(20,30,40,0.45)", borderRadius: "15px", overflow: "hidden", fontSize: "15px", fontWeight: "bold" });
@@ -1833,12 +2131,15 @@ export class WildGame {
     for (const t of TRIALS) if (!this.trialsDone.has(t.id) && Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < 220) addMark(dirTo(t.x, t.z), "💠");
     c.innerHTML = marks.map(([x, l]) => `<span style="position:absolute;left:${x}px;top:5px;transform:translateX(-50%)">${l}</span>`).join("");
     // Trial timer.
-    const tr = this.trial;
+    const tr = this.room;
     this.el.trial.style.display = tr ? "block" : "none";
     if (tr) {
-      const left = Math.ceil(tr.until - this.now);
-      const extra = tr.stone.kind === "rings" ? ` · Rings ${tr.next}/5` : tr.stone.kind === "battle" ? ` · Monsters left ${this.monsters.filter((m) => m.trial === tr.stone.id && m.alive && m.dying <= 0).length}` : "";
-      this.el.trial.textContent = `💠 ${tr.stone.name} · ${left}s${extra}`;
+      const k = tr.stone.kind;
+      const goal = tr.ready ? "🔮 Grab the Wind Pearl!" :
+        k === "switches" ? `💎 Hit the crystal switches: ${tr.hits}/3` :
+        k === "tiles" ? `✨ Step on the glow tiles: ${tr.lit}/6` :
+        k === "battle" ? `⚔️ Monsters left: ${this.monsters.filter((m) => m.trial === tr.stone.id && m.alive && m.dying <= 0).length}` : "🧗 Climb the pillar!";
+      this.el.trial.textContent = `💠 ${tr.stone.name} · ${goal}`;
     }
     // Info corner.
     const hour = Math.floor(((this.time * 24 + 6) % 24));
@@ -1853,7 +2154,7 @@ export class WildGame {
     const s: Save = {
       x: this.pos.x, z: this.pos.z, hp: Math.max(1, this.hp), maxHp: this.maxHp, maxStamina: this.maxStamina, inv: this.inv,
       orbs: this.orbs, trials: [...this.trialsDone], spires: [...this.spiresDone], time: this.time, fire: this.respawnFire,
-      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook,
+      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook, glider: this.hasGlider,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(s));
@@ -1885,6 +2186,7 @@ export class WildGame {
       this.arrowType = s.arrowType ?? this.arrowType;
       this.chestsOpened = new Set(s.chests ?? []);
       this.hasCookbook = !!s.cookbook;
+      this.hasGlider = !!s.glider || this.trialsDone.size >= WIND_WALL.pearls;
       for (const id of this.trialsDone) {
         const glow = this.world.trialGlows.get(id);
         if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);

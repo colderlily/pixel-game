@@ -1,12 +1,13 @@
 // Weapons, bows, arrows and armor in Wildwind, and the treasure chests that hold them.
 
-export type WeaponId = "woodSword" | "ironSword" | "thornBlade" | "crystalSword" | "guardianBlade";
+export type WeaponId = "branch" | "woodSword" | "ironSword" | "thornBlade" | "crystalSword" | "guardianBlade";
 export type BowId = "travelerBow" | "thornBow" | "crystalBow";
 export type ArrowId = "arrow" | "fireArrow" | "iceArrow";
 export type ArmorId = "tunic" | "leatherGuard" | "snowfurCoat" | "emberplate" | "spiritMail";
 export type GearId = WeaponId | BowId | ArrowId | ArmorId;
 
 export const WEAPONS: Record<WeaponId, { name: string; emoji: string; damage: number; blade: number; length: number; what: string }> = {
+  branch: { name: "Tree Branch", emoji: "🪵", damage: 1, blade: 0x8a6440, length: 0.75, what: "Just a stick! Find a real sword in a treasure chest." },
   woodSword: { name: "Wooden Sword", emoji: "🗡️", damage: 1, blade: 0xc8a070, length: 0.8, what: "A simple practice sword" },
   ironSword: { name: "Iron Sword", emoji: "⚔️", damage: 2, blade: 0xdfe8ee, length: 0.95, what: "Sturdy and sharp" },
   thornBlade: { name: "Thorn Blade", emoji: "🌿", damage: 2, blade: 0x6aa850, length: 1.0, what: "Covered in thorns. Hits a little wider." },
@@ -41,7 +42,7 @@ export const CHESTS: Chest[] = [
   // Inside the starting wind wall.
   { id: "chest-gate", x: -22, z: 156, loot: [["travelerBow", 1], ["arrow", 15]] },
   { id: "chest-vale-top", x: 70, z: 170, top: "spire-vale", loot: [["leatherGuard", 1]] },
-  { id: "chest-village", x: -122, z: 104, loot: [["arrow", 10], ["apple", 3]] },
+  { id: "chest-village", x: -122, z: 104, loot: [["woodSword", 1], ["apple", 3]] },
   { id: "chest-camp1", x: 36, z: 126, loot: [["ironSword", 1]] },
   { id: "chest-camp2", x: -74, z: 26, loot: [["arrow", 10], ["puffcap", 3]] },
   // Out in the wide world.

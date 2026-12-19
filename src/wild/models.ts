@@ -25,6 +25,7 @@ export interface HeroLook {
   blade: number;
   length: number;
   bow?: number;
+  stick?: boolean;
 }
 
 export function buildHero(look: HeroLook = { tunic: 0xc4583a, trim: 0x9c4430, blade: 0xc8a070, length: 0.8 }): HeroRig {
@@ -64,6 +65,9 @@ export function buildHero(look: HeroLook = { tunic: 0xc4583a, trim: 0x9c4430, bl
   };
   const armL = arm(-0.36, -1);
   const armR = arm(0.36, 1);
+  // Turn round the body after lifting the arm, so the sword sweeps sideways.
+  armR.rotation.order = "YXZ";
+  armL.rotation.order = "YXZ";
   // Backpack with a bedroll, and two straps.
   part(body, new THREE.BoxGeometry(0.42, 0.46, 0.22), pack, 0, 1.12, -0.28);
   part(body, new THREE.CylinderGeometry(0.1, 0.1, 0.56, 10), roll, 0, 1.42, -0.3, 0, 0, Math.PI / 2);
@@ -90,9 +94,24 @@ export function buildHero(look: HeroLook = { tunic: 0xc4583a, trim: 0x9c4430, bl
   // Sword in the right hand.
   const sword = new THREE.Group();
   sword.position.set(0.04, -0.62, 0.05);
-  part(sword, new THREE.BoxGeometry(0.06, 0.08, 0.36), toon(0x6a4a2e), 0, 0, 0.0);
-  part(sword, new THREE.BoxGeometry(0.3, 0.06, 0.06), toon(0xd8b46a), 0, 0, 0.16);
-  part(sword, new THREE.BoxGeometry(0.08, 0.03, look.length), toon(look.blade), 0, 0, 0.18 + look.length / 2, 0, 0, 0, 1.08);
+  if (look.stick) {
+    // A plain tree branch, with a little twig and a leaf.
+    part(sword, new THREE.CylinderGeometry(0.035, 0.05, 1.05, 6), toon(0x8a6440), 0, 0, 0.38, Math.PI / 2, 0, 0.1, 1.12);
+    part(sword, new THREE.CylinderGeometry(0.015, 0.02, 0.25, 5), toon(0x7a5a3e), 0.06, 0, 0.55, Math.PI / 2, 0, -0.9, 1.15);
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 4), toon(0x5f9a52));
+    leaf.scale.set(1, 0.3, 1.6);
+    leaf.position.set(0.14, 0, 0.62);
+    sword.add(leaf);
+  } else {
+    part(sword, new THREE.BoxGeometry(0.06, 0.08, 0.36), toon(0x6a4a2e), 0, 0, 0.0);
+    part(sword, new THREE.BoxGeometry(0.3, 0.06, 0.06), toon(0xd8b46a), 0, 0, 0.16);
+    part(sword, new THREE.BoxGeometry(0.08, 0.03, look.length), toon(look.blade), 0, 0, 0.18 + look.length / 2, 0, 0, 0, 1.08);
+  }
+  // The glow you see while charging a spin attack.
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff3a0, transparent: true, opacity: 0, depthWrite: false }));
+  glow.position.z = 0.18 + look.length * 0.75;
+  glow.name = "chargeGlow";
+  sword.add(glow);
   armR.add(sword);
   // Armor shoulder pads.
   if (look.pads !== undefined) {
