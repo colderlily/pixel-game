@@ -107,7 +107,7 @@ const EGG_NAMES: Record<string, string> = {
 // --- Things in the world ----------------------------------------------------------------------
 
 interface Balloon { id: number; g: THREE.Group; anchor: THREE.Vector3; hp: number; cd: number; phase: number; color: number; flash: number }
-interface Glider { g: THREE.Group; vel: THREE.Vector3 }
+interface Glider { g: THREE.Group; vel: THREE.Vector3; diving: boolean; t: number; slot: number }
 interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number }
 interface Buddy { kind: DragonKind; rig: DragonRig; cd: number; side: [number, number, number]; flap: number; vel: THREE.Vector3; wander: THREE.Vector3; bubble?: THREE.Sprite; bubbleT: number; trickT: number }
 interface Gem { id: number; m: THREE.Mesh; base: THREE.Vector3 }
@@ -1335,18 +1335,34 @@ export class DragonGame {
     }
     for (let i = this.gliders.length - 1; i >= 0; i--) {
       const gl = this.gliders[i], p = gl.g.position;
-      // Gliders go for your FACE: they fly straight at your head from the front.
-      // If one ends up behind you, it speeds up and swoops around to get in front again.
-      const fwd = this.forward(), face = this.pos.clone().addScaledVector(fwd, 1.8).add(new THREE.Vector3(0, 0.9, 0));
-      // Close up, always go straight for your face (no swerving away at the last second!).
-      const inFront = p.distanceTo(this.pos) < 14 || p.clone().sub(this.pos).dot(fwd) > 0;
-      const angry = this.boss && this.boss.hp <= BOSS_HP / 2 ? 5 : 0;
-      const target = inFront ? face : this.pos.clone().addScaledVector(fwd, 60 + this.speed).add(new THREE.Vector3(0, 6, 0));
-      const want = target.sub(p).normalize().multiplyScalar((inFront ? 36 : this.speed + 22) + angry);
-      gl.vel.lerp(want, Math.min(1, dt * (inFront ? 2.2 : 1.3)));
+      // Gliders fly out IN FRONT of you and hover there, staring at you...
+      // ...then every few seconds one dives straight at your face!
+      const fwd = this.forward(), right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+      const myVel = fwd.clone().multiplyScalar(this.speed);
+      const angry = this.boss && this.boss.hp <= BOSS_HP / 2 ? 6 : 0;
+      gl.t -= dt;
+      if (!gl.diving) {
+        const spot = this.pos.clone().addScaledVector(fwd, 26).addScaledVector(right, gl.slot * 10).add(new THREE.Vector3(0, 3 + Math.abs(gl.slot) * 3, 0));
+        const want = myVel.clone().add(spot.sub(p).multiplyScalar(2.2));
+        if (want.length() > this.speed + 45) want.setLength(this.speed + 45);
+        gl.vel.lerp(want, Math.min(1, dt * 3));
+        if (gl.t <= 0 && p.clone().sub(this.pos).dot(fwd) > 10) {
+          gl.diving = true;
+          gl.t = 2.5;
+        }
+      } else {
+        const face = this.pos.clone().addScaledVector(fwd, 1.8).add(new THREE.Vector3(0, 0.9, 0));
+        gl.vel.lerp(face.sub(p).normalize().multiplyScalar(this.speed + 30 + angry), Math.min(1, dt * 4));
+        // Missed and flew past you? Go back out in front and try again.
+        if (gl.t <= 0 || p.clone().sub(this.pos).dot(fwd) < -3) {
+          gl.diving = false;
+          gl.t = 1.5 + Math.random() * 2.5;
+        }
+      }
       p.addScaledVector(gl.vel, dt);
       p.y = Math.max(p.y, Math.max(terrainH(p.x, p.z), 0) + 3);
-      gl.g.lookAt(p.clone().add(gl.vel));
+      // Hovering in front: look at you. Diving: look where it's going.
+      gl.g.lookAt(gl.diving ? p.clone().add(gl.vel) : this.pos);
       gl.g.visible = p.distanceTo(this.camera.position) > 6;
       const d = p.distanceTo(this.pos);
       if (d < 3.8) {
@@ -1367,8 +1383,8 @@ export class DragonGame {
     const g = bake(buildGlider());
     g.position.copy(p);
     this.scene.add(g);
-    this.gliders.push({ g, vel: this.pos.clone().sub(p).normalize().multiplyScalar(30) });
-    if (this.gliders.length === 1) this.toast("🪁 A goblin glider is flying at your face! Spray it before it hits you!");
+    this.gliders.push({ g, vel: this.pos.clone().sub(p).normalize().multiplyScalar(30), diving: false, t: 2 + Math.random() * 2, slot: Math.random() * 2 - 1 });
+    if (this.gliders.length === 1) this.toast("🪁 A goblin glider is flying in front of you! Spray it before it dives at your face!");
   }
 
   private killGlider(i: number, drop: boolean) {
