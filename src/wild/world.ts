@@ -190,7 +190,7 @@ export function slopeAt(x: number, z: number): number {
 // --- Toon materials ------------------------------------------------------------------------
 
 export const RAMP = (() => {
-  const t = new THREE.DataTexture(new Uint8Array([105, 105, 105, 255, 185, 185, 185, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
+  const t = new THREE.DataTexture(new Uint8Array([150, 150, 150, 255, 205, 205, 205, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
   t.minFilter = t.magFilter = THREE.NearestFilter;
   t.generateMipmaps = false;
   t.needsUpdate = true;
@@ -562,11 +562,11 @@ function buildPickups(scene: THREE.Scene, built: BuiltWorld) {
     if (id === "puffcap") {
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.3, 6), toon(0xf4ead8));
       stem.position.y = 0.15;
-      const cap = inked(new THREE.SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), toon(0xe06a4a), 1.1);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), toon(0xe06a4a));
       cap.position.y = 0.28;
       g.add(stem, cap);
     } else if (id === "emberPepper") {
-      const p = inked(new THREE.ConeGeometry(0.12, 0.45, 8), toon(0xe8402a), 1.1);
+      const p = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.45, 8), toon(0xe8402a));
       p.rotation.z = Math.PI;
       p.position.y = 0.3;
       const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 4), toon(0x4f8a3a));
@@ -582,7 +582,7 @@ function buildPickups(scene: THREE.Scene, built: BuiltWorld) {
         g.add(l);
       }
     } else {
-      const c = inked(new THREE.OctahedronGeometry(0.35, 0), toon(0x9a7aff, { emissive: 0x4a2aa0 }), 1.08);
+      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.35, 0), toon(0x9a7aff, { emissive: 0x4a2aa0 }));
       c.position.y = 0.4;
       c.scale.y = 1.6;
       g.add(c);

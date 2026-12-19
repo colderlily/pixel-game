@@ -7,6 +7,7 @@ import {
   addObstacle, buildWorld, CAMPFIRES, CAMPS, fbm, groundY, HALF, inked, obstaclesNear, OLD_GATE, REGION_NAMES, regionAt,
   slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, VILLAGE, WATER_Y, type BuiltWorld, type Region, type TrialStone,
 } from "./world";
+import { ARMORS, ARROWS, BOWS, CHESTS, WEAPONS, WIND_WALL, type ArmorId, type ArrowId, type BowId, type GearId, type WeaponId } from "./gear";
 
 // --- Items ----------------------------------------------------------------------------------
 
@@ -78,6 +79,7 @@ interface Monster {
   trial?: string;
   night?: boolean;
   dying: number;
+  frozenUntil: number;
 }
 
 // --- Save ---------------------------------------------------------------------------------
@@ -87,6 +89,7 @@ interface Save {
   x: number; z: number; hp: number; maxHp: number; maxStamina: number;
   inv: Partial<Record<ItemId, number>>; orbs: number; trials: string[]; spires: string[]; time: number;
   fire: { x: number; z: number };
+  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean;
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -120,7 +123,7 @@ class WildGrass {
         THREE.ShaderChunk.fog_vertex + "\n}",
       fragmentShader:
         "uniform float uLight; varying vec3 vC; varying float vH;\n" + THREE.ShaderChunk.fog_pars_fragment +
-        "\nvoid main(){ vec3 c=mix(vC*0.62, vC*1.12+vec3(0.06,0.06,0.0), smoothstep(0.15,0.95,vH))*uLight; gl_FragColor=vec4(c,1.0);\n" +
+        "\nvoid main(){ vec3 c=mix(vC*0.85, vC*1.12+vec3(0.06,0.06,0.0), smoothstep(0.15,0.95,vH))*uLight; gl_FragColor=vec4(c,1.0);\n" +
         THREE.ShaderChunk.fog_fragment + "\n}",
     });
     this.time = mat.uniforms.uTime;
@@ -240,6 +243,19 @@ export class WildGame {
   private strongUntil = 0;
   private quickUntil = 0;
   private coldTick = 0;
+  // Gear
+  private gear: Partial<Record<GearId, number>> = { woodSword: 1, tunic: 1 };
+  private weapon: WeaponId = "woodSword";
+  private bowId?: BowId;
+  private armor: ArmorId = "tunic";
+  private arrowType: ArrowId = "arrow";
+  private bowMode = false;
+  private arrows: Array<{ mesh: THREE.Mesh; vel: THREE.Vector3; type: ArrowId; dmg: number; life: number }> = [];
+  private chestsOpened = new Set<string>();
+  private chests: Array<{ id: string; lid: THREE.Object3D; x: number; z: number; y: number }> = [];
+  private hasCookbook = false;
+  private wall?: THREE.Mesh;
+  private bagTab: "weapons" | "bows" | "armor" | "meals" | "materials" | "key" = "weapons";
 
   // Camera
   private yaw = 0;
@@ -305,7 +321,8 @@ export class WildGame {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     Object.assign(this.sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 400 });
-    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.08;
     this.scene.add(this.sun, this.sun.target, this.hemi);
 
     this.world = buildWorld(this.scene);
@@ -318,6 +335,9 @@ export class WildGame {
     this.scene.add(this.hero.root);
 
     this.load();
+    this.rebuildHero();
+    this.buildChests();
+    this.buildWindWall();
     this.pos.y = this.surfaceAt(this.pos.x, this.pos.z, 999);
     for (const c of CAMPS) for (let i = 0; i < c.count; i++) this.spawnMonster(c.kind, c.x + (i - c.count / 2) * 3, c.z + (i % 2) * 3);
     GUARDIANS.forEach((g) => this.spawnMonster("ironhorn", g.x, g.z));
@@ -327,7 +347,7 @@ export class WildGame {
     window.addEventListener("resize", () => this.resize());
     window.addEventListener("pagehide", () => this.save());
     this.resize();
-    this.toast("🌄 Welcome to Wildwind! Click the game to look around with the mouse.", 6000);
+    this.toast("🌄 Welcome to Wildwind! A wind wall surrounds this meadow. Clear the 3 Trial Stones inside to open it!", 7000);
     requestAnimationFrame(() => this.frame());
   }
 
@@ -397,7 +417,7 @@ export class WildGame {
     this.scene.add(rig.root);
     const m: Monster = {
       kind, rig, x, z, y: groundY(x, z), hp: MONSTER_INFO[kind].hp, home: { x, z }, facing: Math.random() * 6, alive: true,
-      respawnAt: 0, windup: 0, cooldown: 0, hurtUntil: 0, knock: { x: 0, z: 0 }, wander: { x, z, until: 0 }, walk: 0, dying: 0, ...extra,
+      respawnAt: 0, windup: 0, cooldown: 0, hurtUntil: 0, knock: { x: 0, z: 0 }, wander: { x, z, until: 0 }, walk: 0, dying: 0, frozenUntil: 0, ...extra,
     };
     this.monsters.push(m);
     return m;
@@ -421,10 +441,7 @@ export class WildGame {
         return;
       }
       if (e.button !== 0 || this.menu) return;
-      if (document.pointerLockElement !== canvas) {
-        canvas.requestPointerLock?.();
-        return;
-      }
+      if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
       this.clicked = true;
     });
     window.addEventListener("mouseup", (e) => {
@@ -461,7 +478,7 @@ export class WildGame {
 
     if (this.justPressed("Escape") || this.justPressed("KeyP")) this.toggleMenu(this.menu ? "" : "pause");
     else if (this.justPressed("KeyM")) this.toggleMenu(this.menu === "map" ? "" : "map");
-    else if (this.justPressed("KeyI") || this.justPressed("Tab")) this.toggleMenu(this.menu === "items" ? "" : "items");
+    else if (this.justPressed("KeyI") || this.justPressed("KeyL") || this.justPressed("Tab")) this.toggleMenu(this.menu === "items" ? "" : "items");
 
     if (this.menu) this.updateMenu();
     else this.update(dt);
@@ -489,6 +506,8 @@ export class WildGame {
     this.updatePlayer(dt);
     this.updateMonsters(dt);
     this.updateTrial(dt);
+    this.updateArrows(dt);
+    this.updateWindWall();
     this.updateInteract();
     this.updateWorldBits(dt);
     this.grass.update(dt, this.pos.x, this.pos.z, 1 - this.nightAmount() * 0.7);
@@ -648,7 +667,7 @@ export class WildGame {
       if (moving) this.useStamina(0.1 * dt);
       if (this.exhausted && this.stamina <= 0) {
         // Too tired to swim: back to shore.
-        this.damage(2, 0, 0);
+        this.damage(2, 0, 0, false);
         this.pos.set(this.lastSafe.x, this.surfaceAt(this.lastSafe.x, this.lastSafe.z, 999), this.lastSafe.z);
         this.stamina = this.maxStamina * 0.5;
         this.exhausted = false;
@@ -677,7 +696,7 @@ export class WildGame {
           this.onGround = true;
           if (!this.gliding && fell > 11) {
             const hurt = Math.min(this.maxHp, Math.ceil((fell - 11) / 3) + 1);
-            this.damage(hurt, 0, 0);
+            this.damage(hurt, 0, 0, false);
             this.toast("💥 Ouch! That was a long fall. Open your windcloak with SPACE in the air!");
           }
           this.gliding = false;
@@ -699,19 +718,39 @@ export class WildGame {
     }
 
     // Cold in the Frostpeaks without a warm meal.
-    if (regionAt(this.pos.x, this.pos.z) === "frost" && this.pos.y > 18 && this.now > this.warmUntil) {
+    if (regionAt(this.pos.x, this.pos.z) === "frost" && this.pos.y > 18 && this.now > this.warmUntil && !ARMORS[this.armor].warm) {
       this.coldTick += dt;
       if (this.coldTick > 5) {
         this.coldTick = 0;
-        this.damage(1, 0, 0);
-        this.toast("🥶 Brrr! It's freezing up here. Cook an Ember Curry to stay warm.");
+        this.damage(1, 0, 0, false);
+        this.toast("🥶 Brrr! It's freezing up here. Eat an Ember Curry or wear a Snowfur Coat to stay warm.");
       }
     } else this.coldTick = 0;
 
-    // Sword.
-    if ((this.clicked || this.justPressed("KeyJ") || this.justPressed("KeyF")) && this.now - this.swingAt > 0.42 && !this.gliding && !this.climbing) {
-      this.swingAt = this.now;
-      this.hitMonsters();
+    // Switch between sword and bow (X), and arrow type (Z).
+    if (this.justPressed("KeyX")) {
+      if (!this.bowId) this.toast("You don't have a bow yet. Look for treasure chests! 🎁");
+      else {
+        this.bowMode = !this.bowMode;
+        this.toast(this.bowMode ? `🏹 Bow out! Click or F to shoot ${ARROWS[this.arrowType].name}s · Z changes arrows` : "🗡️ Sword out!");
+      }
+    }
+    if (this.justPressed("KeyZ")) {
+      const kinds = (Object.keys(ARROWS) as ArrowId[]).filter((a) => (this.gear[a] ?? 0) > 0);
+      if (kinds.length) {
+        this.arrowType = kinds[(kinds.indexOf(this.arrowType) + 1) % kinds.length];
+        this.toast(`${ARROWS[this.arrowType].emoji} ${ARROWS[this.arrowType].name}s ×${this.gear[this.arrowType]}`);
+      }
+    }
+    // Sword swing or bow shot.
+    if ((this.clicked || this.justPressed("KeyJ") || this.justPressed("KeyF")) && this.now - this.swingAt > 0.42 && !this.climbing && !this.swimming) {
+      if (this.bowMode && this.bowId) {
+        this.swingAt = this.now;
+        this.shootArrow();
+      } else if (!this.gliding) {
+        this.swingAt = this.now;
+        this.hitMonsters();
+      }
     }
 
     // Model.
@@ -758,19 +797,26 @@ export class WildGame {
         h.armL.rotation.set(-0.8, 0, -0.4);
       }
     }
-    if (swing >= 0) {
+    if (swing >= 0 && !this.bowMode) {
       // Big sideways slash.
       h.armR.rotation.set(-1.4, 1.2 - swing * 2.6, 0);
     }
-    h.sword.visible = !this.gliding && !this.swimming;
+    if (this.bowMode && !this.climbing && !this.swimming && !this.gliding) {
+      // Aiming: bow arm out front, string hand pulled back.
+      h.armL.rotation.set(-1.5, 0, 0);
+      h.armR.rotation.set(-1.4, 0.4, 0);
+    }
+    h.sword.visible = !this.gliding && !this.swimming && !this.bowMode;
+    h.bow.visible = this.bowMode && !this.swimming && !this.climbing;
     h.head.rotation.y = Math.sin(this.now * 0.5) * 0.15;
     h.tufts.forEach((t, i) => (t.rotation.y = Math.sin(this.now * 5 + i) * 0.12));
     // Flash when hurt.
     h.root.visible = !(this.now < this.hurtUntil && Math.floor(this.now * 14) % 2 === 0);
   }
 
-  private damage(halves: number, fromX: number, fromZ: number) {
+  private damage(halves: number, fromX: number, fromZ: number, armor = true) {
     if (this.now < this.hurtUntil || this.fainted > 0) return;
+    if (armor) halves = Math.max(1, halves - ARMORS[this.armor].defense);
     this.hp = Math.max(0, this.hp - halves);
     this.hurtUntil = this.now + 0.9;
     if (fromX || fromZ) {
@@ -802,14 +848,16 @@ export class WildGame {
 
   private hitMonsters() {
     const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
-    const dmg = this.now < this.strongUntil ? 2 : 1;
+    const w = WEAPONS[this.weapon];
+    const dmg = w.damage * (this.now < this.strongUntil ? 2 : 1);
+    const reach = 2.2 + w.length * 0.5;
     for (const m of this.monsters) {
       if (!m.alive || m.dying > 0) continue;
       const dx = m.x - this.pos.x, dz = m.z - this.pos.z;
       const d = Math.hypot(dx, dz);
       const big = m.kind === "ironhorn" ? 1.5 : 0;
-      if (d > 2.6 + big || Math.abs(m.y + (m.kind === "gloomwisp" ? 1.4 : 0.5) - this.pos.y) > 2.5) continue;
-      if (d > 0.8 && (dx * fx + dz * fz) / d < 0.2) continue;
+      if (d > reach + big || Math.abs(m.y + (m.kind === "gloomwisp" ? 1.4 : 0.5) - this.pos.y) > 2.5) continue;
+      if (d > 0.8 && (dx * fx + dz * fz) / d < (this.weapon === "thornBlade" ? -0.1 : 0.2)) continue;
       m.hp -= dmg;
       m.hurtUntil = this.now + 0.3;
       m.windup = 0;
@@ -878,6 +926,10 @@ export class WildGame {
       m.knock.x *= Math.exp(-dt * 8);
       m.knock.z *= Math.exp(-dt * 8);
       m.cooldown -= dt;
+      if (this.now < m.frozenUntil) {
+        m.rig.root.position.set(m.x, m.y, m.z);
+        continue;
+      }
       const chasing = (d < info.aggro || m.trial) && this.fainted <= 0 && Math.abs(this.pos.y - m.y) < 8 && !this.swimming;
       let moveX = 0, moveZ = 0, spd = 0;
       if (chasing) {
@@ -1019,7 +1071,7 @@ export class WildGame {
     this.orbs++;
     const glow = this.world.trialGlows.get(s.id);
     if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);
-    this.toast(`💠 ${s.name} cleared! You got a Spirit Orb (${this.orbs}). Trade 4 orbs at any Trial Stone for a heart or more stamina!`, 6000);
+    this.toast(`🔮 ${s.name} cleared! You got a Wind Pearl (${this.orbs}). Trade 4 Wind Pearls at any Trial Stone for a heart or more stamina!`, 6000);
     this.save();
   }
 
@@ -1056,13 +1108,19 @@ export class WildGame {
     for (const t of TRIALS) {
       if (!near(t.x, t.z, 4.5)) continue;
       if (this.orbs >= 4) {
-        prompt = this.trialsDone.has(t.id) ? "E  Trade 4 Spirit Orbs 💠" : "E  Start the trial · R  Trade 4 Spirit Orbs 💠";
+        prompt = this.trialsDone.has(t.id) ? "E  Trade 4 Wind Pearls 🔮" : "E  Start the trial · R  Trade 4 Wind Pearls 🔮";
         if (this.justPressed("KeyR") || this.trialsDone.has(t.id)) {
           if (this.justPressed("KeyR") || this.justPressed("KeyE")) this.toggleMenu("orbs");
         }
       } else prompt = this.trialsDone.has(t.id) ? `✓ ${t.name} cleared` : `E  Start the ${t.name} 💠`;
       if (!this.trialsDone.has(t.id) && !this.trial) act = () => this.startTrial(t);
       if (this.trial?.stone.id === t.id) prompt = "Trial in progress!";
+    }
+    for (const c of this.chests) {
+      if (!this.chestsOpened.has(c.id) && near(c.x, c.z, 2.4) && Math.abs(c.y - p.y) < 2.5) {
+        prompt = "E  Open the treasure chest 🎁";
+        act = () => this.openChest(c.id);
+      }
     }
     for (const tree of this.world.appleTrees) {
       if (this.now >= tree.regrowAt && near(tree.x, tree.z, 3.6)) {
@@ -1092,13 +1150,18 @@ export class WildGame {
   }
 
   private talkBram() {
+    if (!this.hasCookbook) {
+      this.hasCookbook = true;
+      this.toast("👴 Old Bram: Here, take my Kettleford Cookbook! It has every recipe I know. (New key item!)", 6000);
+      return;
+    }
     const tips = [
       "Old Bram: Welcome to Kettleford, Wren! Cook at any campfire. Mix apples and Puffcaps for a hearty Meadow Stew.",
       "Old Bram: Climb any cliff, tree or tower by walking into it. Watch your stamina wheel!",
       "Old Bram: Jump off something high and press SPACE in the air to open your windcloak.",
       "Old Bram: The Frostpeaks up north are freezing. An Ember Curry keeps you warm. Ember Peppers grow in the Ember Hills to the east.",
       "Old Bram: Climb the four Lookout Spires and your map fills in. Then you can fast travel to them.",
-      "Old Bram: Trial Stones give Spirit Orbs. Four orbs buy you an extra heart or more stamina!",
+      "Old Bram: Trial Stones give Wind Pearls. Four orbs buy you an extra heart or more stamina!",
       "Old Bram: Gloomwisps come out at night. Beat them for Wisp Dust. Glow Soup is the best meal around!",
       "Old Bram: Three Ironhorn Guardians roam the far corners of the land. Their plates make the Guardian Feast!",
     ];
@@ -1132,6 +1195,261 @@ export class WildGame {
       this.el.region.style.opacity = "1";
       setTimeout(() => (this.el.region.style.opacity = "0"), 3500);
     }
+  }
+
+  // --- Gear, chests, bow and the wind wall -------------------------------------------
+
+  private rebuildHero() {
+    const a = ARMORS[this.armor], w = WEAPONS[this.weapon];
+    const old = this.hero;
+    this.scene.remove(old.root);
+    this.hero = buildHero({ tunic: a.tunic, trim: a.trim, pads: a.pads, blade: w.blade, length: w.length, bow: this.bowId ? BOWS[this.bowId].color : undefined });
+    this.scene.add(this.hero.root);
+    this.hero.root.position.copy(this.pos);
+    this.hero.root.rotation.y = this.facing;
+  }
+
+  private buildChests() {
+    for (const c of CHESTS) {
+      const spire = c.top ? SPIRES.find((s) => s.id === c.top) : undefined;
+      const x = c.x + (spire ? 1.3 : 0), z = c.z + (spire ? 1.3 : 0);
+      const y = spire ? groundY(spire.x, spire.z) + spire.height + 0.8 : groundY(x, z);
+      const g = new THREE.Group();
+      const box = inked(new THREE.BoxGeometry(1.1, 0.6, 0.75), toon(0x8a5a32), 1.05);
+      box.position.y = 0.3;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.1, 0.79), toon(0xe0b040));
+      band.position.y = 0.45;
+      const lid = new THREE.Group();
+      lid.position.set(0, 0.6, -0.37);
+      const lidMesh = inked(new THREE.CylinderGeometry(0.37, 0.37, 1.1, 12, 1, false, 0, Math.PI), toon(0x9a6a3a), 1.05);
+      lidMesh.rotation.set(0, 0, Math.PI / 2);
+      lidMesh.position.z = 0.37;
+      lid.add(lidMesh);
+      const lock = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.06), toon(0xf0c850));
+      lock.position.set(0, 0.5, 0.39);
+      g.add(box, band, lid, lock);
+      g.position.set(x, y, z);
+      g.rotation.y = Math.atan2(START.x - x, START.z - z);
+      this.scene.add(g);
+      if (this.chestsOpened.has(c.id)) lid.rotation.x = -1.9;
+      this.chests.push({ id: c.id, lid, x, z, y });
+    }
+  }
+
+  private gearName(id: string): string {
+    const all: Record<string, { name: string; emoji: string }> = { ...WEAPONS, ...BOWS, ...ARROWS, ...ARMORS, ...ITEMS };
+    return all[id] ? `${all[id].emoji} ${all[id].name}` : id;
+  }
+
+  private openChest(id: string) {
+    const c = this.chests.find((x) => x.id === id)!;
+    const def = CHESTS.find((x) => x.id === id)!;
+    this.chestsOpened.add(id);
+    c.lid.rotation.x = -1.9;
+    const got: string[] = [];
+    for (const [item, n] of def.loot) {
+      if (item in ITEMS) this.give(item as ItemId, n);
+      else this.gear[item as GearId] = (this.gear[item as GearId] ?? 0) + n;
+      got.push(n > 1 ? `${this.gearName(item)} ×${n}` : this.gearName(item));
+      if (item in BOWS && !this.bowId) {
+        this.bowId = item as BowId;
+        this.rebuildHero();
+      }
+    }
+    this.toast(`🎁 You found ${got.join(" and ")}! Press I to equip it.`, 5000);
+    this.save();
+  }
+
+  /** Put on a weapon, bow or armor from the bag. */
+  private equip(id: GearId) {
+    if (!this.gear[id]) return;
+    if (id in WEAPONS) {
+      this.weapon = id as WeaponId;
+      this.bowMode = false;
+    } else if (id in BOWS) {
+      this.bowId = id as BowId;
+      this.bowMode = true;
+    } else if (id in ARMORS) this.armor = id as ArmorId;
+    else if (id in ARROWS) this.arrowType = id as ArrowId;
+    this.rebuildHero();
+    this.toast(`✅ Equipped ${this.gearName(id)}`);
+  }
+
+  private shootArrow() {
+    let type = this.arrowType;
+    if (!this.gear[type]) {
+      const other = (Object.keys(ARROWS) as ArrowId[]).find((a) => (this.gear[a] ?? 0) > 0);
+      if (!other) {
+        this.toast("No arrows left! Find more in treasure chests. 🎁");
+        return;
+      }
+      type = this.arrowType = other;
+    }
+    this.gear[type]!--;
+    // Shoot the way the camera faces (tilt the camera to aim up or down),
+    // and help aim at a monster that's close to that line.
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    const tilt = (0.32 - this.pitch) * 1.1 + 0.04;
+    const dir = new THREE.Vector3(fx * Math.cos(tilt), Math.sin(tilt), fz * Math.cos(tilt));
+    let best = 0.97;
+    for (const m of this.monsters) {
+      if (!m.alive || m.dying > 0) continue;
+      const to = new THREE.Vector3(m.x - this.pos.x, m.y + (m.kind === "gloomwisp" ? 1.6 : 0.8) - (this.pos.y + 1.35), m.z - this.pos.z);
+      const d = to.length();
+      if (d > 45 || d < 1) continue;
+      to.normalize();
+      const flat = (to.x * fx + to.z * fz) / Math.hypot(to.x, to.z);
+      if (flat > best) {
+        best = flat;
+        dir.copy(to);
+        dir.y += d * 0.0045;
+        dir.normalize();
+      }
+    }
+    this.facing = Math.atan2(dir.x, dir.z);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 5), new THREE.MeshBasicMaterial({ color: ARROWS[type].color }));
+    mesh.position.set(this.pos.x + dir.x * 0.8, this.pos.y + 1.35, this.pos.z + dir.z * 0.8);
+    this.scene.add(mesh);
+    const dmg = BOWS[this.bowId!].damage * (type === "fireArrow" ? 2 : 1) * (this.now < this.strongUntil ? 2 : 1);
+    this.arrows.push({ mesh, vel: dir.multiplyScalar(42), type, dmg, life: 2.5 });
+  }
+
+  private updateArrows(dt: number) {
+    const up = new THREE.Vector3(0, 1, 0);
+    this.arrows = this.arrows.filter((a) => {
+      a.life -= dt;
+      a.vel.y -= 6 * dt;
+      a.mesh.position.addScaledVector(a.vel, dt);
+      a.mesh.quaternion.setFromUnitVectors(up, a.vel.clone().normalize());
+      const p = a.mesh.position;
+      let done = a.life <= 0 || p.y < groundY(p.x, p.z);
+      if (!done) {
+        for (const m of this.monsters) {
+          if (!m.alive || m.dying > 0) continue;
+          const my = m.y + (m.kind === "gloomwisp" ? 1.6 : m.kind === "ironhorn" ? 1.6 : 0.8);
+          const r = m.kind === "ironhorn" ? 2.2 : 1.0;
+          if (Math.hypot(p.x - m.x, p.z - m.z) < r && Math.abs(p.y - my) < r + 0.5) {
+            m.hp -= a.dmg;
+            m.hurtUntil = this.now + 0.3;
+            m.windup = 0;
+            if (a.type === "iceArrow") {
+              m.frozenUntil = this.now + 3;
+              this.toast(`❄️ ${MONSTER_INFO[m.kind].name} is frozen!`);
+            }
+            if (m.hp <= 0) this.defeat(m);
+            done = true;
+            break;
+          }
+        }
+      }
+      if (done) this.scene.remove(a.mesh);
+      return !done;
+    });
+  }
+
+  private get wallOpen() {
+    return this.trialsDone.size >= WIND_WALL.pearls;
+  }
+
+  private buildWindWall() {
+    if (this.wallOpen) return;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+      fragmentShader: "uniform float uTime; varying vec2 vUv; void main(){ float s = sin(vUv.x*300.0 + vUv.y*40.0 - uTime*3.0)*0.5+0.5; float a = (0.10 + s*0.18) * (1.0 - smoothstep(0.6, 1.0, vUv.y)); gl_FragColor = vec4(0.75, 0.95, 1.0, a); }",
+    });
+    this.wall = new THREE.Mesh(new THREE.CylinderGeometry(WIND_WALL.r, WIND_WALL.r, 140, 96, 1, true), mat);
+    this.wall.position.set(WIND_WALL.x, 40, WIND_WALL.z);
+    this.scene.add(this.wall);
+  }
+
+  private updateWindWall() {
+    if (!this.wall) return;
+    if (this.wallOpen) {
+      this.scene.remove(this.wall);
+      this.wall = undefined;
+      this.toast("🌪️ The wind wall fades away! The whole land of Wildwind is open. Go explore!", 7000);
+      return;
+    }
+    (this.wall.material as THREE.ShaderMaterial).uniforms.uTime.value = this.now;
+    const dx = this.pos.x - WIND_WALL.x, dz = this.pos.z - WIND_WALL.z;
+    const d = Math.hypot(dx, dz);
+    const max = WIND_WALL.r - 1.5;
+    if (d > max) {
+      this.pos.x = WIND_WALL.x + (dx / d) * (max - 0.5);
+      this.pos.z = WIND_WALL.z + (dz / d) * (max - 0.5);
+      if (this.gliding) this.gliding = false;
+      if (performance.now() > this.toastUntil) this.toast(`🌪️ A strong wind pushes you back! Clear ${WIND_WALL.pearls - this.trialsDone.size} more Trial Stone(s) in this meadow to open the wind wall.`, 4000);
+    }
+  }
+
+  private renderBag(panel: HTMLDivElement) {
+    const tabs: Array<[WildGame["bagTab"], string]> = [
+      ["weapons", "⚔️ Weapons"], ["bows", "🏹 Bows & Arrows"], ["armor", "🛡️ Armor"], ["meals", "🍲 Meals"], ["materials", "🌿 Materials"], ["key", "🔑 Key Items"],
+    ];
+    const head = document.createElement("div");
+    head.textContent = "🎒 Bag";
+    Object.assign(head.style, { fontSize: "26px", fontWeight: "800", marginBottom: "8px" });
+    panel.appendChild(head);
+    const tabRow = document.createElement("div");
+    Object.assign(tabRow.style, { display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "12px" });
+    tabs.forEach(([id, label], i) => {
+      const b = document.createElement("div");
+      b.textContent = `${i + 1} ${label}`;
+      const on = this.bagTab === id;
+      Object.assign(b.style, { padding: "6px 10px", borderRadius: "10px", cursor: "pointer", fontWeight: "bold", fontSize: "14px", background: on ? "#f4c850" : "rgba(255,255,255,0.12)", color: on ? "#2a2a2a" : "#fff" });
+      b.onclick = () => {
+        this.bagTab = id;
+        this.renderMenu();
+      };
+      tabRow.appendChild(b);
+    });
+    panel.appendChild(tabRow);
+    const grid = document.createElement("div");
+    Object.assign(grid.style, { display: "grid", gridTemplateColumns: "repeat(auto-fill, 84px)", gap: "10px" });
+    panel.appendChild(grid);
+    const info = document.createElement("div");
+    Object.assign(info.style, { marginTop: "12px", minHeight: "42px", fontSize: "15px", opacity: "0.95" });
+    panel.appendChild(info);
+    const box = (emoji: string, name: string, what: string, count: number | string, equipped: boolean, onClick?: () => void, locked = false) => {
+      const b = document.createElement("div");
+      b.innerHTML = `<div style="font-size:36px;line-height:46px">${locked ? "❔" : emoji}</div><div style="font-size:11px;line-height:13px;height:26px;overflow:hidden">${locked ? "???" : name}</div>${count !== "" ? `<div style="position:absolute;right:6px;top:4px;font-size:13px;font-weight:bold">${count}</div>` : ""}`;
+      Object.assign(b.style, {
+        position: "relative", width: "84px", height: "84px", boxSizing: "border-box", borderRadius: "12px", textAlign: "center", padding: "4px",
+        background: locked ? "rgba(0,0,0,0.25)" : "rgba(255,255,255,0.1)", border: equipped ? "3px solid #f4c850" : "3px solid rgba(255,255,255,0.15)",
+        cursor: onClick && !locked ? "pointer" : "default", opacity: locked ? "0.55" : "1",
+      });
+      b.onmouseenter = () => (info.innerHTML = locked ? "Not found yet. Keep exploring!" : `<b>${emoji} ${name}</b>${equipped ? " · <span style='color:#f4c850'>equipped</span>" : ""}<br>${what}`);
+      if (onClick && !locked) b.onclick = () => {
+        onClick();
+        this.renderMenu();
+      };
+      grid.appendChild(b);
+    };
+    const have = (id: string) => (this.gear as Record<string, number>)[id] ?? (this.inv as Record<string, number>)[id] ?? 0;
+    const t = this.bagTab;
+    if (t === "weapons") {
+      for (const [id, w] of Object.entries(WEAPONS)) box(w.emoji, w.name, `${w.what} · ⚔️ ${w.damage} damage · click to equip`, "", this.weapon === id, () => this.equip(id as WeaponId), !have(id));
+    } else if (t === "bows") {
+      for (const [id, b] of Object.entries(BOWS)) box(b.emoji, b.name, `${b.what} · 🏹 ${b.damage} damage · click to equip (X switches sword ⇄ bow)`, "", this.bowId === id, () => this.equip(id as BowId), !have(id));
+      for (const [id, a] of Object.entries(ARROWS)) box(a.emoji, a.name, `${a.what} · click to use these (Z also changes arrows)`, `×${have(id)}`, this.arrowType === id, () => this.equip(id as ArrowId), !have(id));
+    } else if (t === "armor") {
+      for (const [id, a] of Object.entries(ARMORS)) box(a.emoji, a.name, `${a.what} · click to wear`, "", this.armor === id, () => this.equip(id as ArmorId), !have(id));
+    } else if (t === "meals" || t === "materials") {
+      const ids = (Object.keys(ITEMS) as ItemId[]).filter((id) => (t === "meals") === !!ITEMS[id].eat && (this.inv[id] ?? 0) > 0);
+      if (!ids.length) info.textContent = t === "meals" ? "No food yet. Pick apples and cook at campfires!" : "No materials yet. Pick things up with E, and beat monsters!";
+      for (const id of ids) box(ITEMS[id].emoji, ITEMS[id].name, ITEMS[id].eat ? `${ITEMS[id].eat} · click to eat` : "Used for cooking", `×${this.inv[id]}`, false, ITEMS[id].eat ? () => this.eat(id) : undefined);
+    } else {
+      box("🪂", "Windcloak", "Press SPACE in the air to glide. Wren's most trusted friend.", "", false);
+      box("🔮", "Wind Pearls", `Win them at Trial Stones. Trade 4 at any Trial Stone for a heart or more stamina. Trials cleared: ${this.trialsDone.size}/${TRIALS.length}`, `×${this.orbs}`, false);
+      box("📖", "Kettleford Cookbook", "Every recipe: " + RECIPES.map((r) => ITEMS[r.out].name).join(", "), "", false, undefined, !this.hasCookbook);
+      for (const sp of SPIRES) box("🗼", `${sp.name.replace(" Spire", "")} Seal`, `Proof you climbed the ${sp.name}. Fast travel there from the map!`, "", false, undefined, !this.spiresDone.has(sp.id));
+      box("🌪️", "Wind Wall Charm", this.wallOpen ? "The wind wall is open. The whole land is yours!" : `Clear ${WIND_WALL.pearls} Trial Stones in the starting meadow to open the wind wall.`, this.wallOpen ? "✓" : `${this.trialsDone.size}/${WIND_WALL.pearls}`, false);
+    }
+    const foot = document.createElement("div");
+    foot.innerHTML = "<small style='opacity:0.75'>Point at a box to read about it · Click to equip or eat · 1-6 change tabs · I, L or Esc to close</small>";
+    panel.appendChild(foot);
   }
 
   // --- Items -------------------------------------------------------------------------
@@ -1204,29 +1522,21 @@ export class WildGame {
       });
       row("<small>Press a number or click to cook · Esc to close · Campfires are where you wake up after fainting</small>");
     } else if (m === "items") {
-      title("🎒 Backpack");
-      const ids = (Object.keys(ITEMS) as ItemId[]).filter((id) => have(id) > 0);
-      if (!ids.length) row("Your backpack is empty. Pick apples, mushrooms and more with E!");
-      let n = 0;
-      for (const id of ids) {
-        const eatable = !!ITEMS[id].eat;
-        const key = eatable && n < 9 ? `${++n}. ` : "";
-        row(`<b>${key}${ITEMS[id].emoji} ${ITEMS[id].name} ×${have(id)}</b>${eatable ? ` · <small>${ITEMS[id].eat} · click to eat</small>` : ""}`, eatable ? () => this.eat(id) : undefined);
-      }
-      row(`<small>💠 Spirit Orbs: ${this.orbs} · Trials cleared: ${this.trialsDone.size}/${TRIALS.length} · Spires: ${this.spiresDone.size}/${SPIRES.length}</small>`);
+      this.renderBag(panel);
     } else if (m === "orbs") {
-      title("💠 Trade 4 Spirit Orbs");
+      title("🔮 Trade 4 Wind Pearls");
       row(`<b>1. ❤️ One more heart</b> (you have ${this.maxHp / 2})`, () => this.trade("heart"));
       row(`<b>2. 💪 More stamina</b> (+50%)`, () => this.trade("stamina"));
-      row(`<small>You have ${this.orbs} orbs · Esc to close</small>`);
+      row(`<small>You have ${this.orbs} Wind Pearls · Esc to close</small>`);
     } else if (m === "pause") {
       title("⏸️ Wildwind");
       row(`<b>Controls</b><br>
         WASD move · Mouse look (click the game first) · or ← → to turn<br>
         SHIFT sprint · SPACE jump, then SPACE in the air to glide<br>
         Walk into cliffs, trees and towers to climb · SPACE while climbing to leap<br>
-        Click / F / J sword · E pick up, talk, cook, start trials<br>
-        I or TAB backpack (eat food) · M map · Mouse wheel zoom · Esc pause`);
+        Click / F / J attack (sword or bow) · X switch sword ⇄ bow · Z change arrows<br>
+        E pick up, open chests, talk, cook, start trials<br>
+        I, L or TAB bag (equip gear, eat food) · M map · Mouse wheel zoom · Esc pause`);
       row("<b>▶️ Keep playing</b>", () => this.toggleMenu(""));
       row("<b>🏝️ Back to the game chooser</b>", () => {
         this.save();
@@ -1242,9 +1552,11 @@ export class WildGame {
       this.cook(digit - 1);
       this.renderMenu();
     } else if (m === "items" && digit) {
-      const ids = (Object.keys(ITEMS) as ItemId[]).filter((id) => (this.inv[id] ?? 0) > 0 && ITEMS[id].eat);
-      if (ids[digit - 1]) this.eat(ids[digit - 1]);
-      this.renderMenu();
+      const tabs = ["weapons", "bows", "armor", "meals", "materials", "key"] as const;
+      if (tabs[digit - 1]) {
+        this.bagTab = tabs[digit - 1];
+        this.renderMenu();
+      }
     } else if (m === "orbs" && digit) {
       if (digit === 1) this.trade("heart");
       if (digit === 2) this.trade("stamina");
@@ -1460,7 +1772,7 @@ export class WildGame {
     make("region", { left: "50%", top: "22%", transform: "translateX(-50%)", fontSize: "44px", fontWeight: "900", opacity: "0", transition: "opacity 1s", letterSpacing: "2px" });
     make("info", { right: "18px", bottom: "14px", fontSize: "15px", textAlign: "right" });
     make("trial", { left: "50%", top: "52px", transform: "translateX(-50%)", fontSize: "18px", fontWeight: "bold", background: "rgba(30,90,90,0.65)", padding: "6px 16px", borderRadius: "12px", display: "none" });
-    make("hint", { left: "50%", top: "50%", transform: "translate(-50%, 60px)", fontSize: "16px", background: "rgba(20,30,40,0.55)", padding: "6px 14px", borderRadius: "10px" }).textContent = "🖱️ Click the game to look around with the mouse · Esc for controls";
+    make("hint", { left: "50%", top: "50%", transform: "translate(-50%, 60px)", fontSize: "16px", background: "rgba(20,30,40,0.55)", padding: "6px 14px", borderRadius: "10px" }).textContent = "🖱️ Click to look around with the mouse · Click or F to swing your sword · Esc for help";
     const panel = make("panel", { left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: "min(620px, 92vw)", maxHeight: "82vh", overflowY: "auto", background: "rgba(24,36,44,0.92)", borderRadius: "18px", padding: "18px 22px", fontSize: "16px", display: "none", pointerEvents: "auto", zIndex: "20", boxShadow: "0 8px 30px rgba(0,0,0,0.4)" });
     panel.style.textShadow = "none";
     const map = document.createElement("canvas");
@@ -1531,7 +1843,8 @@ export class WildGame {
     // Info corner.
     const hour = Math.floor(((this.time * 24 + 6) % 24));
     const icon = this.nightAmount() > 0.5 ? "🌙" : "☀️";
-    this.el.info.innerHTML = `${icon} ${hour}:00 · 💠 ${this.orbs} orbs<br><small>M map · I backpack · Esc controls</small>`;
+    const hand = this.bowMode && this.bowId ? `🏹 ${BOWS[this.bowId].name} · ${ARROWS[this.arrowType].emoji} ${ARROWS[this.arrowType].name} ×${this.gear[this.arrowType] ?? 0}` : `🗡️ ${WEAPONS[this.weapon].name}`;
+    this.el.info.innerHTML = `${hand}<br>${icon} ${hour}:00 · 🔮 ${this.orbs} Wind Pearls<br><small>Click/F attack · X sword/bow · I bag · M map · Esc help</small>`;
   }
 
   // --- Saving --------------------------------------------------------------------------
@@ -1540,6 +1853,7 @@ export class WildGame {
     const s: Save = {
       x: this.pos.x, z: this.pos.z, hp: Math.max(1, this.hp), maxHp: this.maxHp, maxStamina: this.maxStamina, inv: this.inv,
       orbs: this.orbs, trials: [...this.trialsDone], spires: [...this.spiresDone], time: this.time, fire: this.respawnFire,
+      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(s));
@@ -1564,6 +1878,13 @@ export class WildGame {
       this.spiresDone = new Set(s.spires ?? []);
       this.time = s.time ?? 0.3;
       this.respawnFire = s.fire ?? this.respawnFire;
+      this.gear = s.gear ?? this.gear;
+      this.weapon = s.weapon ?? this.weapon;
+      this.bowId = s.bow;
+      this.armor = s.armor ?? this.armor;
+      this.arrowType = s.arrowType ?? this.arrowType;
+      this.chestsOpened = new Set(s.chests ?? []);
+      this.hasCookbook = !!s.cookbook;
       for (const id of this.trialsDone) {
         const glow = this.world.trialGlows.get(id);
         if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);

@@ -12,13 +12,23 @@ export interface HeroRig {
   armL: THREE.Group;
   armR: THREE.Group;
   sword: THREE.Group;
+  bow: THREE.Group;
   glider: THREE.Group;
   tufts: THREE.Mesh[];
 }
 
 /** Wren: a young adventurer with messy hair, a red tunic and a backpack with a bedroll. */
-export function buildHero(): HeroRig {
-  const skin = toon(0xe8b48c), hair = toon(0x5a3a26), tunic = toon(0xc4583a), tunicD = toon(0x9c4430);
+export interface HeroLook {
+  tunic: number;
+  trim: number;
+  pads?: number;
+  blade: number;
+  length: number;
+  bow?: number;
+}
+
+export function buildHero(look: HeroLook = { tunic: 0xc4583a, trim: 0x9c4430, blade: 0xc8a070, length: 0.8 }): HeroRig {
+  const skin = toon(0xe8b48c), hair = toon(0x5a3a26), tunic = toon(look.tunic), tunicD = toon(look.trim);
   const pants = toon(0x4e5a6e), boot = toon(0x5a3e2c), belt = toon(0xd8b46a), pack = toon(0x8a6440), roll = toon(0xd9cdb0);
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -82,8 +92,24 @@ export function buildHero(): HeroRig {
   sword.position.set(0.04, -0.62, 0.05);
   part(sword, new THREE.BoxGeometry(0.06, 0.08, 0.36), toon(0x6a4a2e), 0, 0, 0.0);
   part(sword, new THREE.BoxGeometry(0.3, 0.06, 0.06), toon(0xd8b46a), 0, 0, 0.16);
-  part(sword, new THREE.BoxGeometry(0.08, 0.03, 0.95), toon(0xdfe8ee), 0, 0, 0.66, 0, 0, 0, 1.08);
+  part(sword, new THREE.BoxGeometry(0.08, 0.03, look.length), toon(look.blade), 0, 0, 0.18 + look.length / 2, 0, 0, 0, 1.08);
   armR.add(sword);
+  // Armor shoulder pads.
+  if (look.pads !== undefined) {
+    for (const sx of [-0.36, 0.36]) part(body, new THREE.SphereGeometry(0.15, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon(look.pads), sx, 1.36, 0, 0, 0, 0, 1.08);
+    part(body, new THREE.CylinderGeometry(0.29, 0.29, 0.1, 12), toon(look.pads), 0, 1.3, 0, 0, 0, 0, 1.04);
+  }
+  // Bow, held in the left hand (only shown with the bow out).
+  const bow = new THREE.Group();
+  bow.position.set(-0.04, -0.62, 0.05);
+  const arc = inked(new THREE.TorusGeometry(0.45, 0.035, 6, 16, Math.PI), toon(look.bow ?? 0x8a6440), 1.15);
+  arc.rotation.set(0, Math.PI / 2, Math.PI / 2);
+  bow.add(arc);
+  const string = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.9, 4), new THREE.MeshBasicMaterial({ color: 0xf4f0e8 }));
+  string.rotation.x = Math.PI / 2;
+  bow.add(string);
+  bow.visible = false;
+  armL.add(bow);
   // The windcloak glider: a teal cloth wing held overhead.
   const glider = new THREE.Group();
   const wing = inked(new THREE.SphereGeometry(1.2, 20, 8, 0, Math.PI * 2, 0, 0.55), toon(0x3aa8a0, { side: THREE.DoubleSide }), 1.02);
@@ -99,7 +125,7 @@ export function buildHero(): HeroRig {
   glider.position.y = 1.35;
   glider.visible = false;
   body.add(glider);
-  return { root, body, head, legL, legR, armL, armR, sword, glider, tufts };
+  return { root, body, head, legL, legR, armL, armR, sword, bow, glider, tufts };
 }
 
 export type MonsterKind = "thornling" | "rockmite" | "gloomwisp" | "ironhorn";

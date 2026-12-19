@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 /** Three flat bands of light: shadow, middle and lit. */
 const gradient = (() => {
-  const data = new Uint8Array([90, 90, 90, 255, 175, 175, 175, 255, 255, 255, 255, 255]);
+  const data = new Uint8Array([140, 140, 140, 255, 200, 200, 200, 255, 255, 255, 255, 255]);
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
@@ -210,7 +210,7 @@ export class GrassField {
         THREE.ShaderChunk.fog_vertex + "\n}",
       fragmentShader:
         "uniform float uLight; varying vec3 vC; varying float vH;\n" + THREE.ShaderChunk.fog_pars_fragment +
-        "\nvoid main(){ vec3 c=mix(vC*0.6, vC*1.12+vec3(0.06,0.06,0.0), smoothstep(0.1,0.95,vH)) * uLight; gl_FragColor=vec4(c,1.0);\n" +
+        "\nvoid main(){ vec3 c=mix(vC*0.85, vC*1.12+vec3(0.06,0.06,0.0), smoothstep(0.1,0.95,vH)) * uLight; gl_FragColor=vec4(c,1.0);\n" +
         THREE.ShaderChunk.fog_fragment + "\n}",
     });
     mat.userData.noOcclusion = true;
