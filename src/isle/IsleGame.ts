@@ -8,14 +8,14 @@ import {
   buildAvatar, DEFAULT_LOOK, HAIR_COLORS, HAIR_STYLES, HATS, PANTS_COLORS, SHIRT_COLORS, SKIN_TONES, type AvatarLook, type AvatarRig,
 } from "./avatar";
 
-const SIZE = 128;
-const N = 128;
+const SIZE = 384;
+const N = 256;
 const STEP = SIZE / N;
 const SAVE_KEY = "dreamy-isle-v1";
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-type Mode = "build" | "terrain" | "remove" | "walk";
+type Mode = "build" | "terrain" | "remove" | "walk" | "enjoy";
 type Tool = "raise" | "lower" | "flatten" | "smooth" | "paint";
 
 const PAINTS = [
@@ -45,7 +45,7 @@ interface Placed {
 interface Pet { id: string; mesh: THREE.Group; x: number; z: number; facing: number; walk: number }
 
 interface SaveData {
-  v: 1;
+  v: 1 | 2;
   h: string;
   p: string;
   o: Array<[string, number, number, number]>;
@@ -65,7 +65,7 @@ const fromB64 = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 export class IsleGame {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1200);
+  private camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
   private sun = new THREE.DirectionalLight(0xfff2d8, 1.6);
   private hemi = new THREE.HemisphereLight(0xd8ecff, 0x6a7a5a, 1.0);
   private skyU = { top: { value: new THREE.Color(0x4a90d8) }, hor: { value: new THREE.Color(0xd8f0f8) }, night: { value: 0 } };
@@ -104,7 +104,7 @@ export class IsleGame {
   private target = new THREE.Vector3(0, 0, 0);
   private yaw = 0.6;
   private pitch = 0.75;
-  private dist = 55;
+  private dist = 70;
   private keys = new Set<string>();
   private mouse = new THREE.Vector2();
   private mouseDown = false;
@@ -115,6 +115,10 @@ export class IsleGame {
   private flattenH = 0;
   private raycaster = new THREE.Raycaster();
   private terrainDirty = false;
+  private dirtyLo = 0;
+  private dirtyHi = N;
+  private distGoal = 70;
+  private history: Placed[] = [];
   private saveDirty = false;
   private cat: Category = "nature";
   private time = 0.35;
@@ -135,7 +139,7 @@ export class IsleGame {
 
     // Sky with stars at night.
     const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(900, 32, 16),
+      new THREE.SphereGeometry(1500, 32, 16),
       new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false, uniforms: this.skyU,
         vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
@@ -148,17 +152,17 @@ export class IsleGame {
     const sp = new Float32Array(1500);
     for (let i = 0; i < 500; i++) {
       const a = Math.random() * Math.PI * 2, y = Math.random() * 0.9 + 0.08, r = Math.sqrt(1 - y * y);
-      sp.set([Math.cos(a) * r * 800, y * 800, Math.sin(a) * r * 800], i * 3);
+      sp.set([Math.cos(a) * r * 1200, y * 1200, Math.sin(a) * r * 1200], i * 3);
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
     this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }));
     this.scene.add(this.stars);
-    this.scene.fog = new THREE.Fog(0xd8f0f8, 150, 520);
+    this.scene.fog = new THREE.Fog(0xd8f0f8, 300, 1300);
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(this.sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 1, far: 400 });
+    Object.assign(this.sun.shadow.camera, { left: -95, right: 95, top: 95, bottom: -95, near: 1, far: 450 });
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target, this.hemi);
@@ -169,6 +173,8 @@ export class IsleGame {
     tg.setAttribute("color", new THREE.BufferAttribute(new Float32Array((N + 1) * (N + 1) * 3), 3));
     this.terrain = new THREE.Mesh(tg, new THREE.MeshLambertMaterial({ vertexColors: true }));
     this.terrain.receiveShadow = true;
+    tg.boundingBox = new THREE.Box3(new THREE.Vector3(-SIZE / 2, -10, -SIZE / 2), new THREE.Vector3(SIZE / 2, 46, SIZE / 2));
+    tg.boundingSphere = tg.boundingBox.getBoundingSphere(new THREE.Sphere());
     this.scene.add(this.terrain);
     const wg = new THREE.PlaneGeometry(SIZE, SIZE, N, N);
     wg.rotateX(-Math.PI / 2);
@@ -176,7 +182,7 @@ export class IsleGame {
     this.water = new THREE.Mesh(wg, this.waterMaterial());
     this.water.position.y = 0;
     this.scene.add(this.water);
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), new THREE.MeshLambertMaterial({ color: 0x2a6a9a }));
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshLambertMaterial({ color: 0x2a6a9a }));
     sea.rotation.x = -Math.PI / 2;
     sea.position.y = -0.05;
     sea.name = "sea";
@@ -220,50 +226,100 @@ export class IsleGame {
     return inside ? (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz : -6;
   }
 
-  /** A fresh round island with a little hill, a beach and a pond. */
-  private newIsland() {
+  /** Make the big island's land: hills, a snowy mountain, a lake with a river, beaches and little islands. */
+  private generate() {
     for (let iz = 0; iz <= N; iz++) for (let ix = 0; ix <= N; ix++) {
-      const x = -SIZE / 2 + ix * STEP, z = -SIZE / 2 + iz * STEP;
-      const r = Math.hypot(x * 1.05, z) + Math.sin(Math.atan2(z, x) * 5) * 3 + Math.sin(Math.atan2(z, x) * 3 + 1) * 2.5;
-      let h = 2.5 * (1 - smooth(34, 48, r)) - 5 * smooth(46, 62, r) + 0.6;
-      h += 5 * Math.exp(-((x + 14) ** 2 + (z + 12) ** 2) / 160);
-      h -= 3.6 * Math.exp(-((x - 14) ** 2 + (z + 4) ** 2) / 40);
-      h += Math.sin(x * 0.21) * Math.cos(z * 0.17) * 0.35;
+      const x = -SIZE / 2 + ix * STEP, z = -SIZE / 2 + iz * STEP, h = islandHeight(x, z);
       this.heights[this.idx(ix, iz)] = h;
-      this.paint[this.idx(ix, iz)] = h < 1.1 ? 3 : 0;
+      this.paint[this.idx(ix, iz)] = islandPaint(x, z, h);
     }
+  }
+
+  private clearThings() {
     for (const p of this.placed) this.scene.remove(p.mesh);
     this.placed = [];
-    for (const [id, x, z, rot] of [["cottage", -2, -2, 0.3], ["oak", -10, 2, 0], ["cherry", 6, -10, 1], ["pine", -16, -16, 0], ["flowers", 2, 4, 0], ["sheep", -6, 6, 0], ["chicken", 4, 2, 0], ["palm", 26, 20, 0.4], ["duck", 14, -4, 0]] as const) this.addThing(id, x, z, rot, false);
+    this.history = [];
+  }
+
+  /** A brand new island with a little home in the middle and nature all around. */
+  private newIsland() {
+    this.generate();
+    this.clearThings();
+    for (const [id, x, z, rot] of [["cottage", -2, -2, 0.3], ["oak", -10, 2, 0], ["cherry", 6, -10, 1], ["pine", -16, -16, 0], ["flowers", 2, 4, 0], ["sheep", -6, 6, 0], ["chicken", 4, 2, 0], ["duck", 14, -4, 0], ["fence", 3, 7, 0], ["lamp", 1, 1, 0]] as const) this.addThing(id, x, z, rot, false);
+    this.scatter((x, z) => Math.hypot(x, z) < 30);
     this.me.set(0, 0, 8);
-    this.terrainDirty = true;
+    this.me.y = this.heightAt(0, 8);
+    this.markDirty(0, N);
     this.saveDirty = true;
+  }
+
+  /** Sprinkle trees, flowers, rocks and animals around the wild parts of the island. */
+  private scatter(skip: (x: number, z: number) => boolean) {
+    let seed = 1234567;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const pts = this.placed.map((p) => [p.x, p.z]);
+    let count = 0;
+    for (let i = 0; i < 8000 && count < 180; i++) {
+      const x = (rnd() - 0.5) * (SIZE - 12), z = (rnd() - 0.5) * (SIZE - 12), q = rnd();
+      if (skip(x, z)) continue;
+      const h = this.heightAt(x, z), pt = this.paint[this.idx(Math.round((x + SIZE / 2) / STEP), Math.round((z + SIZE / 2) / STEP))];
+      let id: string | undefined;
+      if (h < -0.8) id = q < 0.05 ? "lilypads" : q < 0.07 ? "duck" : undefined;
+      else if (h < 0.15) id = undefined;
+      else if (pt === 3) id = q < 0.14 ? "palm" : q < 0.18 ? "rock" : undefined;
+      else if (h > 15) id = q < 0.12 ? "boulder" : undefined;
+      else if (h > 8) id = q < 0.5 ? "pine" : q < 0.6 ? "rock" : q < 0.65 ? "boulder" : undefined;
+      else if (pt === 2) id = q < 0.5 ? "pine" : q < 0.82 ? "oak" : q < 0.9 ? "mushrooms" : "bush";
+      else if (pt === 7) id = q < 0.5 ? "cherry" : q < 0.7 ? "flowers" : undefined;
+      else if (pt === 1) id = q < 0.18 ? "flowers" : q < 0.26 ? "sunflowers" : q < 0.32 ? "roses" : q < 0.38 ? "bush" : q < 0.43 ? "sheep" : q < 0.47 ? "bunny" : q < 0.5 ? "cow" : undefined;
+      else id = q < 0.14 ? "oak" : q < 0.2 ? "autumn" : q < 0.24 ? "cherry" : q < 0.3 ? "bush" : q < 0.33 ? "berryBush" : q < 0.36 ? "rock" : q < 0.4 ? "flowers" : undefined;
+      if (!id || !ITEMS[id] || !this.canPlace(id, x, z)) continue;
+      if (pts.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 < 10)) continue;
+      pts.push([x, z]);
+      this.addThing(id, x, z, rnd() * Math.PI * 2, false);
+      count++;
+    }
+  }
+
+  private markDirty(lo: number, hi: number) {
+    this.dirtyLo = Math.min(this.dirtyLo, Math.max(0, lo));
+    this.dirtyHi = Math.max(this.dirtyHi, Math.min(N, hi));
+    this.terrainDirty = true;
   }
 
   private updateTerrain() {
     const geo = this.terrain.geometry;
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const col = geo.attributes.color as THREE.BufferAttribute;
+    const nor = geo.attributes.normal as THREE.BufferAttribute;
     const depth = this.water.geometry.attributes.aDepth as THREE.BufferAttribute;
     const c = new THREE.Color(), sand = new THREE.Color(0xe8d49a), wet = new THREE.Color(0xa8946a), rock = new THREE.Color(0x9a988a);
-    for (let iz = 0; iz <= N; iz++) for (let ix = 0; ix <= N; ix++) {
-      const i = this.idx(ix, iz), h = this.heights[i];
+    const H = this.heights, lo = Math.max(0, this.dirtyLo - 1), hi = Math.min(N, this.dirtyHi + 1);
+    for (let iz = lo; iz <= hi; iz++) for (let ix = 0; ix <= N; ix++) {
+      const i = this.idx(ix, iz), h = H[i];
       pos.setY(i, h);
       depth.setX(i, -h);
+      const dx = (H[this.idx(Math.min(N, ix + 1), iz)] - H[this.idx(Math.max(0, ix - 1), iz)]) / (2 * STEP);
+      const dz = (H[this.idx(ix, Math.min(N, iz + 1))] - H[this.idx(ix, Math.max(0, iz - 1))]) / (2 * STEP);
+      const nl = Math.hypot(dx, 1, dz);
+      nor.setXYZ(i, -dx / nl, 1 / nl, -dz / nl);
       c.set(PAINTS[this.paint[i]].color);
       // Little color speckles so it looks soft and natural.
       const n = Math.sin(ix * 12.9898 + iz * 78.233) * 43758.5453;
       c.offsetHSL(0, 0, ((n - Math.floor(n)) - 0.5) * 0.05);
       if (h < 0.5 && this.paint[i] !== 3) c.lerp(sand, smooth(0.5, 0.0, h));
       if (h < -0.2) c.lerp(wet, 0.6);
-      const sl = Math.hypot(this.heights[this.idx(Math.min(N, ix + 1), iz)] - this.heights[this.idx(Math.max(0, ix - 1), iz)], this.heights[this.idx(ix, Math.min(N, iz + 1))] - this.heights[this.idx(ix, Math.max(0, iz - 1))]) / (2 * STEP);
+      const sl = Math.hypot(dx, dz);
       if (sl > 1.1) c.lerp(rock, Math.min(1, (sl - 1.1) * 1.5));
       col.setXYZ(i, c.r, c.g, c.b);
     }
-    pos.needsUpdate = col.needsUpdate = depth.needsUpdate = true;
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    geo.computeBoundingBox();
+    for (const a of [pos, col, nor, depth]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(lo * (N + 1) * a.itemSize, (hi - lo + 1) * (N + 1) * a.itemSize);
+      a.needsUpdate = true;
+    }
+    this.dirtyLo = N;
+    this.dirtyHi = 0;
     this.terrainDirty = false;
   }
 
@@ -303,8 +359,8 @@ export class IsleGame {
       if (d > r) continue;
       const f = smooth(r, r * 0.3, d), i = this.idx(ix, iz);
       switch (this.tool) {
-        case "raise": h[i] = Math.min(18, h[i] + 4 * f * dt); break;
-        case "lower": h[i] = Math.max(-7, h[i] - 4 * f * dt); break;
+        case "raise": h[i] = Math.min(40, h[i] + 5 * f * dt); break;
+        case "lower": h[i] = Math.max(-7, h[i] - 5 * f * dt); break;
         case "flatten": h[i] += (this.flattenH - h[i]) * Math.min(1, f * dt * 6); break;
         case "smooth": {
           let s = 0, n = 0;
@@ -322,7 +378,7 @@ export class IsleGame {
     }
     // Keep things sitting on the ground.
     for (const p of this.placed) if (Math.hypot(p.x - cx, p.z - cz) < r + 1) p.mesh.position.y = this.groundFor(p.id, p.x, p.z);
-    this.terrainDirty = true;
+    this.markDirty(j0, j1);
     this.saveDirty = true;
   }
 
@@ -370,6 +426,7 @@ export class IsleGame {
       this.pop(mesh);
       this.beep(500 + Math.random() * 200, 900, 0.12);
       this.saveDirty = true;
+      this.history.push(p);
     }
     return p;
   }
@@ -384,6 +441,17 @@ export class IsleGame {
     this.placed.splice(this.placed.indexOf(p), 1);
     this.beep(400, 150, 0.15);
     this.saveDirty = true;
+  }
+
+  private undo() {
+    while (this.history.length) {
+      const p = this.history.pop()!;
+      if (!this.placed.includes(p)) continue;
+      this.removeThing(p);
+      this.toast(`↩️ Took back the ${ITEMS[p.id].name}`);
+      return;
+    }
+    this.toast("Nothing to undo!");
   }
 
   private setGhost(id: string) {
@@ -433,7 +501,7 @@ export class IsleGame {
       mx = (ix * c + iz * s) / l;
       mz = (-ix * s + iz * c) / l;
     }
-    const speed = k.has("ShiftLeft") ? 9 : 5.5;
+    const speed = k.has("ShiftLeft") || k.has("ShiftRight") ? 13 : 6.5;
     this.meVel.x += (mx * speed - this.meVel.x) * Math.min(1, dt * 10);
     this.meVel.z += (mz * speed - this.meVel.z) * Math.min(1, dt * 10);
     const g = this.heightAt(this.me.x, this.me.z);
@@ -600,6 +668,8 @@ export class IsleGame {
 
   private updateCamera(dt: number) {
     const k = this.keys;
+    this.dist += (this.distGoal - this.dist) * Math.min(1, dt * 7);
+    if (this.mode === "enjoy") this.yaw += dt * 0.07;
     if (k.has("KeyQ")) this.yaw += dt * 1.8;
     if (k.has("KeyE")) this.yaw -= dt * 1.8;
     if (this.mode === "walk") {
@@ -615,7 +685,7 @@ export class IsleGame {
       if (k.has("KeyS") || k.has("ArrowDown")) iz += 1;
       if (k.has("KeyA") || k.has("ArrowLeft")) ix -= 1;
       if (k.has("KeyD") || k.has("ArrowRight")) ix += 1;
-      const s = Math.sin(this.yaw), c = Math.cos(this.yaw), sp = this.dist * 0.9 * dt;
+      const s = Math.sin(this.yaw), c = Math.cos(this.yaw), sp = this.dist * 0.8 * dt;
       this.target.x = clamp(this.target.x + (ix * c + iz * s) * sp, -SIZE / 2, SIZE / 2);
       this.target.z = clamp(this.target.z + (-ix * s + iz * c) * sp, -SIZE / 2, SIZE / 2);
       this.target.y += (Math.max(0, this.heightAt(this.target.x, this.target.z)) - this.target.y) * Math.min(1, dt * 4);
@@ -629,8 +699,7 @@ export class IsleGame {
 
   private updatePointer() {
     this.raycaster.setFromCamera(this.mouse, this.camera);
-    const hits = this.raycaster.intersectObject(this.terrain, false);
-    this.hit = hits[0]?.point;
+    this.hit = this.rayGround();
     // Pointing at the sea outside the island: use the water level.
     if (!this.hit) {
       const r = this.raycaster.ray;
@@ -640,7 +709,7 @@ export class IsleGame {
         if (Math.abs(p.x) < SIZE / 2 && Math.abs(p.z) < SIZE / 2) this.hit = p;
       }
     }
-    const ui = this.mode !== "walk" && !this.overUi;
+    const ui = this.mode !== "walk" && this.mode !== "enjoy" && !this.overUi;
     this.ring.visible = !!this.hit && ui && this.mode !== "remove";
     if (this.ghost) this.ghost.visible = !!this.hit && ui && this.mode === "build";
     this.hover = undefined;
@@ -676,6 +745,35 @@ export class IsleGame {
         }
       }
     }
+  }
+
+  /** Walk along the mouse ray until it goes under the ground. */
+  private rayGround(): THREE.Vector3 | undefined {
+    const { origin: o, direction: d } = this.raycaster.ray;
+    let t = 0, prev = 0;
+    for (let n = 0; n < 5000; n++) {
+      const y = o.y + d.y * t;
+      if (y > 46) {
+        if (d.y >= 0) return;
+        prev = t;
+        t += (y - 46) / -d.y + 0.01;
+        continue;
+      }
+      if (y < -9) return;
+      const x = o.x + d.x * t, z = o.z + d.z * t;
+      if (Math.abs(x) < SIZE / 2 && Math.abs(z) < SIZE / 2 && y <= this.heightAt(x, z)) {
+        let a = prev, b = t;
+        for (let k = 0; k < 12; k++) {
+          const m = (a + b) / 2;
+          if (o.y + d.y * m <= this.heightAt(o.x + d.x * m, o.z + d.z * m)) b = m;
+          else a = m;
+        }
+        return o.clone().addScaledVector(d, b);
+      }
+      prev = t;
+      t += 0.6 + t * 0.002;
+    }
+    return;
   }
 
   // --- Input ------------------------------------------------------------------------------------
@@ -719,7 +817,8 @@ export class IsleGame {
     cv.addEventListener("wheel", (e) => {
       e.preventDefault();
       if (this.mode === "terrain" && e.shiftKey) this.setBrush(this.brush - Math.sign(e.deltaY));
-      else this.dist = clamp(this.dist * (1 + Math.sign(e.deltaY) * 0.1), 6, 140);
+      // Gentle zoom: a little bit per wheel click, and it glides there smoothly.
+      else this.distGoal = clamp(this.distGoal * Math.exp(clamp(e.deltaY, -100, 100) * 0.0004), this.mode === "walk" ? 4 : 6, this.mode === "walk" ? 30 : 330);
     }, { passive: false });
     window.addEventListener("keydown", (e) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
@@ -730,11 +829,13 @@ export class IsleGame {
       if (e.code === "Digit2") this.setMode("terrain");
       if (e.code === "Digit3") this.setMode("remove");
       if (e.code === "Digit4") this.setMode(this.mode === "walk" ? "build" : "walk");
+      if (e.code === "Digit5") this.setMode(this.mode === "enjoy" ? "build" : "enjoy");
+      if (e.code === "KeyZ" && (e.ctrlKey || e.metaKey)) this.undo();
       if (e.code === "BracketLeft") this.setBrush(this.brush - 1);
       if (e.code === "BracketRight") this.setBrush(this.brush + 1);
       if (e.code === "Escape") {
         if (this.ui.me.style.display !== "none") this.ui.me.style.display = "none";
-        else if (this.mode === "walk") this.setMode("build");
+        else if (this.mode === "walk" || this.mode === "enjoy") this.setMode("build");
       }
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
@@ -742,7 +843,7 @@ export class IsleGame {
   }
 
   private setBrush(n: number) {
-    this.brush = clamp(n, 1.5, 14);
+    this.brush = clamp(n, 1.5, 30);
     const s = this.ui.panel.querySelector("#brush") as HTMLInputElement | null;
     if (s) s.value = String(this.brush);
   }
@@ -750,9 +851,11 @@ export class IsleGame {
   // --- Saving -----------------------------------------------------------------------------------
 
   private save() {
+    const i16 = new Int16Array(this.heights.length);
+    for (let i = 0; i < i16.length; i++) i16[i] = Math.round(this.heights[i] * 50);
     const data: SaveData = {
-      v: 1,
-      h: toB64(new Uint8Array(this.heights.buffer.slice(0))),
+      v: 2,
+      h: toB64(new Uint8Array(i16.buffer)),
       p: toB64(this.paint),
       o: this.placed.map((p) => [p.id, +p.x.toFixed(2), +p.z.toFixed(2), +p.rot.toFixed(3)]),
       look: this.look,
@@ -775,11 +878,13 @@ export class IsleGame {
   private load(): boolean {
     try {
       const d = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "") as SaveData;
-      if (!d || d.v !== 1) return false;
-      const hb = fromB64(d.h);
-      this.heights.set(new Float32Array(hb.buffer, 0, this.heights.length));
-      this.paint.set(fromB64(d.p).subarray(0, this.paint.length));
-      for (const [id, x, z, rot] of d.o) this.addThing(id, x, z, rot, false);
+      if (!d || (d.v !== 1 && d.v !== 2)) return false;
+      if (d.v === 2) {
+        const i16 = new Int16Array(fromB64(d.h).buffer, 0, this.heights.length);
+        for (let i = 0; i < i16.length; i++) this.heights[i] = i16[i] / 50;
+        this.paint.set(fromB64(d.p).subarray(0, this.paint.length));
+        for (const [id, x, z, rot] of d.o) this.addThing(id, x, z, rot, false);
+      } else this.growOldIsland(d);
       if (d.look) this.look = { ...DEFAULT_LOOK, ...d.look };
       if (d.pets) this.petIds = d.pets;
       if (d.me) this.me.set(d.me[0], 0, d.me[1]);
@@ -789,6 +894,33 @@ export class IsleGame {
     } catch {
       return false;
     }
+  }
+
+  /** An island from before the big update: keep everything you built and changed, and grow the big island around it. */
+  private growOldIsland(d: SaveData) {
+    const OLD = 128, W = OLD + 1;
+    const oh = new Float32Array(fromB64(d.h).buffer, 0, W * W), op = fromB64(d.p);
+    const edited = new Uint8Array(W * W);
+    for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+      const k = j * W + i, b = oldIslandHeight(i - 64, j - 64);
+      if (Math.abs(oh[k] - b) > 0.03) edited[k] |= 1;
+      if (op[k] !== (b < 1.1 ? 3 : 0)) edited[k] |= 2;
+    }
+    this.generate();
+    for (let iz = 0; iz <= N; iz++) for (let ix = 0; ix <= N; ix++) {
+      const gx = -SIZE / 2 + ix * STEP + 64, gz = -SIZE / 2 + iz * STEP + 64;
+      if (gx < 0 || gz < 0 || gx > OLD || gz > OLD) continue;
+      const i0 = Math.min(OLD - 1, Math.floor(gx)), j0 = Math.min(OLD - 1, Math.floor(gz)), fx = gx - i0, fz = gz - j0;
+      const k00 = j0 * W + i0, k10 = k00 + 1, k01 = k00 + W, k11 = k01 + 1;
+      if ((edited[k00] | edited[k10] | edited[k01] | edited[k11]) & 1)
+        this.heights[this.idx(ix, iz)] = (oh[k00] * (1 - fx) + oh[k10] * fx) * (1 - fz) + (oh[k01] * (1 - fx) + oh[k11] * fx) * fz;
+      const kn = Math.round(gz) * W + Math.round(gx);
+      if (edited[kn] & 2) this.paint[this.idx(ix, iz)] = op[kn];
+    }
+    for (const [id, x, z, rot] of d.o) this.addThing(id, x, z, rot, false);
+    this.scatter((x, z) => Math.abs(x) < 72 && Math.abs(z) < 72);
+    this.saveDirty = true;
+    setTimeout(() => this.toast("🏝️ Your island grew SO much bigger! Everything you built is still here."), 800);
   }
 
   // --- Sound ------------------------------------------------------------------------------------
@@ -837,6 +969,9 @@ export class IsleGame {
     this.ui.panel = this.el("div", { position: "fixed", left: "10px", right: "10px", bottom: "10px", padding: "10px", borderRadius: "16px", background: "rgba(20,40,60,0.72)", display: "flex", flexDirection: "column", gap: "8px", maxHeight: "34vh", overflowY: "auto" });
     this.ui.toast = this.el("div", { position: "fixed", left: "50%", top: "70px", transform: "translateX(-50%)", padding: "8px 16px", borderRadius: "12px", background: "rgba(20,30,50,0.7)", fontWeight: "700", fontSize: "18px", opacity: "0", transition: "opacity 0.3s", pointerEvents: "none" });
     this.ui.me = this.el("div", { position: "fixed", inset: "0", margin: "auto", width: "min(640px, 92vw)", height: "fit-content", maxHeight: "88vh", overflowY: "auto", padding: "18px", borderRadius: "20px", background: "rgba(30,50,80,0.92)", display: "none", flexDirection: "column", gap: "10px", zIndex: "5" });
+    this.ui.enjoy = this.el("div", { position: "fixed", left: "12px", bottom: "12px", display: "none", gap: "8px" });
+    this.button(this.ui.enjoy, "🏗️ Back to building", () => this.setMode("build"), false, "#3a9a6a");
+    this.button(this.ui.enjoy, "👣 Go for a walk", () => this.setMode("walk"), false, "#4a7ae8");
     this.renderTop();
   }
 
@@ -844,8 +979,9 @@ export class IsleGame {
     const t = this.ui.top;
     t.innerHTML = "";
     this.el("div", { fontWeight: "900", fontSize: "22px", textShadow: "0 2px 4px rgba(0,0,0,0.5)", marginRight: "6px" }, "🏝️ Dreamy Isle", t);
-    const modes: Array<[Mode, string]> = [["build", "🏗️ Build"], ["terrain", "⛰️ Shape Land"], ["remove", "🗑️ Remove"], ["walk", "👣 Walk"]];
+    const modes: Array<[Mode, string]> = [["build", "🏗️ Build"], ["terrain", "⛰️ Shape Land"], ["remove", "🗑️ Delete"], ["walk", "👣 Walk"], ["enjoy", "😌 Enjoy"]];
     modes.forEach(([m, label], i) => this.button(t, `${label} <small>(${i + 1})</small>`, () => this.setMode(m), this.mode === m));
+    this.button(t, "↩️ Undo", () => this.undo(), false, "#8a6a3a");
     this.button(t, "🧑 Me & Friends", () => this.openMe(), false, "#c86ae8");
     const tm = { auto: "🔄 Day/Night", day: "☀️ Always Day", night: "🌙 Always Night" }[this.timeMode];
     this.button(t, tm, () => {
@@ -866,8 +1002,14 @@ export class IsleGame {
     this.mode = m;
     if (m === "build" && !this.ghost) this.setGhost(this.ghostId);
     if (this.ghost) this.ghost.visible = m === "build";
-    if (m === "walk") {
-      this.dist = 12;
+    this.ui.top.style.display = m === "enjoy" ? "none" : "flex";
+    this.ui.enjoy.style.display = m === "enjoy" ? "flex" : "none";
+    if (m === "enjoy") {
+      this.pitch = 0.42;
+      this.distGoal = Math.max(this.distGoal, 60);
+      this.toast("😌 Sit back and enjoy your island! Drag or scroll to look around · Esc to build again");
+    } else if (m === "walk") {
+      this.dist = this.distGoal = 12;
       this.pitch = 0.35;
       this.yaw = this.facing + Math.PI;
       this.me.y = Math.max(this.heightAt(this.me.x, this.me.z), -0.6);
@@ -876,7 +1018,7 @@ export class IsleGame {
     } else {
       for (const p of this.pets) p.mesh.visible = false;
       if (this.dist < 25) {
-        this.dist = 55;
+        this.dist = this.distGoal = 70;
         this.pitch = 0.75;
         this.target.set(this.me.x, 0, this.me.z);
       }
@@ -889,7 +1031,7 @@ export class IsleGame {
   private renderPanel() {
     const p = this.ui.panel;
     p.innerHTML = "";
-    p.style.display = this.mode === "walk" ? "none" : "flex";
+    p.style.display = this.mode === "walk" || this.mode === "enjoy" ? "none" : "flex";
     const row = () => this.el("div", { display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }, "", p);
     if (this.mode === "build") {
       const tabs = row();
@@ -914,7 +1056,7 @@ export class IsleGame {
         this.tool = t;
         this.renderPanel();
       }, this.tool === t, "#6a5a3a");
-      const sz = this.el("label", { fontWeight: "900", fontSize: "15px", display: "flex", alignItems: "center", gap: "6px" }, `Brush size <input id="brush" type="range" min="1.5" max="14" step="0.5" value="${this.brush}">`, tools);
+      const sz = this.el("label", { fontWeight: "900", fontSize: "15px", display: "flex", alignItems: "center", gap: "6px" }, `Brush size <input id="brush" type="range" min="1.5" max="30" step="0.5" value="${this.brush}">`, tools);
       sz.querySelector("input")!.addEventListener("input", (e) => (this.brush = Number((e.target as HTMLInputElement).value)));
       if (this.tool === "paint") {
         const pr = row();
@@ -929,7 +1071,7 @@ export class IsleGame {
       }
       this.el("div", { fontSize: "13px", opacity: "0.85" }, "Hold the mouse button and drag over the land · dig below the sea to make ponds and rivers · <b>[ ]</b> or <b>Shift+wheel</b> brush size", p);
     } else if (this.mode === "remove") {
-      this.el("div", { fontSize: "16px", fontWeight: "700" }, "🗑️ Click on something to take it away. It wiggles when you point at it.", p);
+      this.el("div", { fontSize: "16px", fontWeight: "700" }, "🗑️ Click on something to delete it. It wiggles when you point at it. Oops? Press ↩️ Undo (or Ctrl+Z) to undo the last thing you built.", p);
     }
   }
 
@@ -994,6 +1136,80 @@ export class IsleGame {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
+}
+
+// --- Making the big island -------------------------------------------------------------------
+
+function hash2(x: number, z: number) {
+  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+function vnoise(x: number, z: number) {
+  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  return (hash2(ix, iz) * (1 - u) + hash2(ix + 1, iz) * u) * (1 - v) + (hash2(ix, iz + 1) * (1 - u) + hash2(ix + 1, iz + 1) * u) * v;
+}
+function fbm(x: number, z: number) {
+  return vnoise(x, z) * 0.55 + vnoise(x * 2.03 + 17, z * 2.03 + 9) * 0.3 + vnoise(x * 4.1 + 3, z * 4.1 + 31) * 0.15;
+}
+
+/** Wide flat grassy plains in the south-west. */
+const PLAINS = { x: -70, z: 75, r: 62 };
+/** Flat-topped plateaus with steep cliff sides: [x, z, radius, height]. */
+const PLATEAUS: Array<[number, number, number, number]> = [[60, 95, 22, 9], [115, 20, 17, 13], [-10, -95, 15, 7], [-125, 55, 13, 11]];
+const plainsAmount = (x: number, z: number) => smooth(PLAINS.r + 25, PLAINS.r - 10, Math.hypot(x - PLAINS.x, z - PLAINS.z));
+
+function islandHeight(x: number, z: number) {
+  const r = Math.hypot(x, z), a = Math.atan2(z, x);
+  const edge = 150 + Math.sin(a * 3 + 0.7) * 14 + Math.sin(a * 5 + 2) * 9 + Math.sin(a * 11) * 4 + (fbm(Math.cos(a) * 3 + 50, Math.sin(a) * 3 + 50) - 0.5) * 30;
+  // The middle is the same as the old small island, so old islands fit right in.
+  let h = 3.1 - 9 * smooth(edge - 14, edge + 12, r);
+  h += 5 * Math.exp(-((x + 14) ** 2 + (z + 12) ** 2) / 160);
+  h -= 3.6 * Math.exp(-((x - 14) ** 2 + (z + 4) ** 2) / 40);
+  h += Math.sin(x * 0.21) * Math.cos(z * 0.17) * 0.35;
+  // Rolling hills, but smooth and flat on the plains.
+  const wild = smooth(40, 75, r) * (1 - smooth(edge - 35, edge - 8, r)), flat = plainsAmount(x, z);
+  h += wild * (fbm(x * 0.018 + 5, z * 0.018) - 0.45) * 9 * (1 - flat * 0.9);
+  // A big snowy mountain.
+  h += 24 * Math.exp(-((x + 85) ** 2 + (z + 70) ** 2) / 1100) + 11 * Math.exp(-((x + 45) ** 2 + (z + 105) ** 2) / 500) + 8 * Math.exp(-((x + 115) ** 2 + (z + 30) ** 2) / 450);
+  // Plateaus: flat tops and cliffs.
+  for (const [px, pz, pr, ph] of PLATEAUS) {
+    const d = Math.hypot(x - px, z - pz) + (vnoise(x * 0.15 + px, z * 0.15) - 0.5) * 4;
+    const top = 3.1 + ph + (vnoise(x * 0.3, z * 0.3) - 0.5) * 0.3;
+    h = Math.max(h, h + (top - h) * smooth(pr + 5, pr, d));
+  }
+  // A lake with a winding river down to the sea.
+  h += (-3.5 - h) * smooth(30, 18, Math.hypot(x - 78, z + 45));
+  if (z > -45) {
+    const rx = 78 + Math.sin(z * 0.035) * 22 + Math.sin(z * 0.09) * 5;
+    h += (-1.6 - h) * smooth(6.5, 2.5, Math.abs(x - rx)) * smooth(-45, -25, z);
+  }
+  // Little islands out in the sea.
+  for (const [ix, iz, sz] of [[178, 70, 14], [-165, 120, 18], [30, 182, 12], [-120, -165, 11]]) h = Math.max(h, 3 - (((x - ix) ** 2 + (z - iz) ** 2) / (sz * sz)) * 5);
+  return h;
+}
+
+function islandPaint(x: number, z: number, h: number) {
+  if (h < 1.1) return 3;
+  for (const [px, pz, pr, ph] of PLATEAUS) if (Math.hypot(x - px, z - pz) < pr + 1 && h > 3.1 + ph - 0.6) return 1;
+  if (h > 15) return 6;
+  if (Math.hypot(x, z) < 40) return 0;
+  if (plainsAmount(x, z) > 0.5) return vnoise(x * 0.06, z * 0.06) > 0.7 ? 0 : 1;
+  const f = fbm(x * 0.03 + 40, z * 0.03 - 20);
+  if (f > 0.62) return 2;
+  if (f < 0.32) return 1;
+  if (vnoise(x * 0.05 + 9, z * 0.05) > 0.85) return 7;
+  return 0;
+}
+
+/** The shape of the old small island, to spot what you changed on it. */
+function oldIslandHeight(x: number, z: number) {
+  const r = Math.hypot(x * 1.05, z) + Math.sin(Math.atan2(z, x) * 5) * 3 + Math.sin(Math.atan2(z, x) * 3 + 1) * 2.5;
+  let h = 2.5 * (1 - smooth(34, 48, r)) - 5 * smooth(46, 62, r) + 0.6;
+  h += 5 * Math.exp(-((x + 14) ** 2 + (z + 12) ** 2) / 160);
+  h -= 3.6 * Math.exp(-((x - 14) ** 2 + (z + 4) ** 2) / 40);
+  h += Math.sin(x * 0.21) * Math.cos(z * 0.17) * 0.35;
+  return h;
 }
 
 function smooth(a: number, b: number, x: number) {
