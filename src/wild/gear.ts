@@ -3,7 +3,7 @@
 export type WeaponId = "branch" | "woodSword" | "ironSword" | "thornBlade" | "crystalSword" | "guardianBlade";
 export type BowId = "travelerBow" | "thornBow" | "crystalBow";
 export type ArrowId = "arrow" | "fireArrow" | "iceArrow";
-export type ArmorId = "tunic" | "leatherGuard" | "snowfurCoat" | "emberplate" | "spiritMail";
+export type ArmorId = "tunic" | "leatherGuard" | "snowfurCoat" | "emberplate" | "spiritMail" | "stormguard" | "featherCloak";
 export type GearId = WeaponId | BowId | ArrowId | ArmorId;
 
 export const WEAPONS: Record<WeaponId, { name: string; emoji: string; damage: number; blade: number; length: number; what: string }> = {
@@ -33,6 +33,8 @@ export const ARMORS: Record<ArmorId, { name: string; emoji: string; defense: num
   snowfurCoat: { name: "Snowfur Coat", emoji: "🧥", defense: 1, warm: true, tunic: 0xeef2f6, trim: 0xb8c8d8, pads: 0xd8e4ee, what: "Keeps you warm in the Frostpeaks! Blocks ½ heart." },
   emberplate: { name: "Emberplate", emoji: "🛡️", defense: 2, tunic: 0xa83a2a, trim: 0x5a2a1a, pads: 0xe8a040, what: "Heavy armor. Blocks 1 heart from each hit." },
   spiritMail: { name: "Spirit Mail", emoji: "✨", defense: 3, warm: true, tunic: 0x3aa8a0, trim: 0x2a6a80, pads: 0xf4e6a0, what: "Glowing armor. Blocks 1½ hearts and keeps you warm." },
+  stormguard: { name: "Stormguard Armor", emoji: "🛡️", defense: 3, tunic: 0x4a5a8a, trim: 0x2a3456, pads: 0xc8d0e8, what: "Pip's finest. Blocks 1½ hearts from each hit." },
+  featherCloak: { name: "Featherlight Cloak", emoji: "🪶", defense: 4, warm: true, tunic: 0xf4ead0, trim: 0xe8c860, pads: 0xfff6c0, what: "Wanda's gift for 60 Sky Feathers. Blocks 2 hearts and keeps you warm." },
 };
 
 export interface Chest { id: string; x: number; z: number; top?: string; loot: Array<[string, number]> }

@@ -290,11 +290,14 @@ export function buildOrb(): THREE.Mesh {
 }
 
 /** Gloomhorn, the Storm Beast: the final boss. A huge storm-cloud bull with lightning horns. */
-export function buildBoss(): MonsterRig & { eyes: THREE.Mesh[]; crest: THREE.Mesh[] } {
+export interface BossLook { hide: number; puff: number; horn: number; crest: number }
+const STORM_LOOK: BossLook = { hide: 0x3a3a5a, puff: 0x6a6a8a, horn: 0xf4e6a0, crest: 0x9ff8ff };
+
+export function buildBoss(look: BossLook = STORM_LOOK): MonsterRig & { eyes: THREE.Mesh[]; crest: THREE.Mesh[] } {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const hide = toon(0x3a3a5a), cloud = toon(0x6a6a8a), horn = toon(0xf4e6a0, { emissive: 0x8a7a20 });
+  const hide = toon(look.hide), cloud = toon(look.puff), horn = toon(look.horn, { emissive: 0x3a3a20 });
   const torso = inked(new THREE.SphereGeometry(1.6, 18, 14), hide);
   torso.scale.set(1.1, 0.9, 1.4);
   torso.position.y = 2.6;
@@ -323,7 +326,7 @@ export function buildBoss(): MonsterRig & { eyes: THREE.Mesh[]; crest: THREE.Mes
   // A crest of lightning spikes along its back.
   const crest: THREE.Mesh[] = [];
   for (let i = 0; i < 5; i++) {
-    const c = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 4), new THREE.MeshBasicMaterial({ color: 0x9ff8ff }));
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 4), new THREE.MeshBasicMaterial({ color: look.crest }));
     c.position.set(0, 4.3, -1.2 + i * 0.6);
     body.add(c);
     crest.push(c);

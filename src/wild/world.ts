@@ -85,6 +85,39 @@ export const TRIALS: TrialStone[] = [
   { id: "trial-ash", name: "Ashwind Trial", x: 250, z: -160, kind: "tiles" },
   { id: "trial-frost", name: "Icebound Trial", x: 140, z: -330, kind: "battle" },
   { id: "trial-shore", name: "Tidepool Trial", x: -90, z: 380, kind: "switches" },
+  // Greenmeadow, outside the wind wall.
+  { id: "trial-reed", name: "Reedwhistle Trial", x: 150, z: -90, kind: "switches" },
+  { id: "trial-hollow", name: "Hollowstone Trial", x: -130, z: -130, kind: "battle" },
+  { id: "trial-sunrise", name: "Sunrise Trial", x: 175, z: 285, kind: "tiles" },
+  // Whisper Woods.
+  { id: "trial-moss", name: "Mossback Trial", x: -260, z: 260, kind: "climb" },
+  { id: "trial-owl", name: "Owlroost Trial", x: -400, z: -20, kind: "switches" },
+  { id: "trial-fern", name: "Fernshade Trial", x: -230, z: -60, kind: "tiles" },
+  { id: "trial-root", name: "Deeproot Trial", x: -330, z: 190, kind: "battle" },
+  // Ember Hills.
+  { id: "trial-forge", name: "Forgeheart Trial", x: 230, z: -60, kind: "battle" },
+  { id: "trial-blaze", name: "Blazepeak Trial", x: 390, z: -170, kind: "climb" },
+  { id: "trial-smolder", name: "Smolder Trial", x: 300, z: 230, kind: "switches" },
+  { id: "trial-magma", name: "Magmaglow Trial", x: 225, z: 160, kind: "tiles" },
+  // Frostpeaks.
+  { id: "trial-glacier", name: "Glacier Trial", x: -200, z: -250, kind: "climb" },
+  { id: "trial-snowcap", name: "Snowcap Trial", x: 60, z: -385, kind: "switches" },
+  { id: "trial-aurora", name: "Aurora Trial", x: -330, z: -330, kind: "tiles" },
+  { id: "trial-icicle", name: "Icicle Trial", x: 250, z: -280, kind: "battle" },
+  // Sunsand Shore.
+  { id: "trial-shell", name: "Seashell Trial", x: 60, z: 350, kind: "tiles" },
+  { id: "trial-dune", name: "Dunewind Trial", x: -210, z: 350, kind: "climb" },
+  { id: "trial-gull", name: "Gullcry Trial", x: 260, z: 352, kind: "battle" },
+];
+
+/** The four Storm Warden lairs. Each needs its Spire climbed and enough Wind Pearls. */
+export type WardenId = "bramble" | "cinder" | "frost" | "tide";
+export interface Lair { id: WardenId; name: string; x: number; z: number; spire: string; pearls: number }
+export const LAIRS: Lair[] = [
+  { id: "bramble", name: "Bramble Hollow", x: -385, z: 100, spire: "spire-woods", pearls: 6 },
+  { id: "cinder", name: "Cinder Crater", x: 385, z: 30, spire: "spire-ember", pearls: 10 },
+  { id: "frost", name: "Frozen Throat", x: 40, z: -300, spire: "spire-frost", pearls: 15 },
+  { id: "tide", name: "Tidewrack Grotto", x: -140, z: 352, spire: "spire-vale", pearls: 20 },
 ];
 
 export interface Camp { x: number; z: number; kind: "thornling" | "rockmite"; count: number }
@@ -113,6 +146,7 @@ export const CAMPFIRES: Campfire[] = [
 
 for (const s of SPIRES) FLATS.push({ x: s.x, z: s.z, r: 16 });
 for (const t of TRIALS) FLATS.push({ x: t.x, z: t.z, r: 14 });
+for (const l of LAIRS) FLATS.push({ x: l.x, z: l.z, r: 14 });
 for (const c of CAMPFIRES) FLATS.push({ x: c.x, z: c.z, r: 10 });
 FLATS.push({ x: VILLAGE.x, z: VILLAGE.z, r: 42 });
 FLATS.push({ x: START.x, z: START.z, r: 14 });
@@ -612,4 +646,33 @@ function buildPickups(scene: THREE.Scene, built: BuiltWorld) {
     scene.add(mesh);
     built.pickups.push({ id, mesh, x, z, y, takenUntil: 0 });
   }
+}
+
+const REGION_ORDER: Region[] = ["meadow", "woods", "ember", "frost", "shore"];
+/** Hidden Sky Feathers: 60 glowing feathers tucked away on hilltops and high places. */
+export function featherSpots(): Array<{ x: number; z: number; y: number }> {
+  let seed = 4242;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const spots: Array<{ x: number; z: number; y: number }> = [];
+  let tries = 0;
+  while (spots.length < 60 && tries++ < 20000) {
+    // Pick the highest bump among a few tries, so feathers sit on hilltops and ridges.
+    let best: { x: number; z: number; y: number; score: number } | undefined;
+    const want = REGION_ORDER[spots.length % REGION_ORDER.length];
+    for (let k = 0; k < 12; k++) {
+      const x = (rnd() - 0.5) * 820, z = (rnd() - 0.5) * 780 - 10;
+      if (regionAt(x, z) !== want) continue;
+      const y = terrainHeight(x, z);
+      if (y < WATER_Y + 1 || z > 372) continue;
+      let ring = 0;
+      for (let a = 0; a < 6; a++) ring += terrainHeight(x + Math.cos(a) * 10, z + Math.sin(a) * 10);
+      const score = y - ring / 6;
+      if (!best || score > best.score) best = { x, z, y, score };
+    }
+    if (!best || best.score < (want === "shore" ? 0.2 : 0.6)) continue;
+    if (spots.some((p) => Math.hypot(p.x - best!.x, p.z - best!.z) < (want === "shore" ? 22 : 40))) continue;
+    if (Math.hypot(best.x - START.x, best.z - START.z) < 20) continue;
+    spots.push({ x: best.x, z: best.z, y: best.y });
+  }
+  return spots;
 }
