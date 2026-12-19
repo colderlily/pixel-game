@@ -12,7 +12,7 @@ const WORLD = 1100;
 const N = 220;
 const SAVE_KEY = "dragon-sky-v1";
 /** Shown on the title screen so you can tell if you have the newest version. */
-const VERSION = "Version 20";
+const VERSION = "Version 21";
 const EGGS_TOTAL = 8;
 const BALLOONS = 32;
 const BALLOON_EGG = 20;
@@ -1806,7 +1806,7 @@ export class DragonGame {
     line.appendChild(input);
     const send = this.el("button", { padding: "10px 16px", borderRadius: "12px", border: "3px solid #fff", background: "#3a9a6a", fontWeight: "900", fontSize: "20px", cursor: "pointer" }, "📨 Send", line);
     (send as HTMLButtonElement).type = "submit";
-    this.el("div", { fontSize: "15px", opacity: "0.85" }, "Press Enter or click Send · Esc to close", this.ui.chat);
+    this.el("div", { fontSize: "15px", opacity: "0.85" }, "Press Enter or click Send · Esc to close<br>✈️ Keep flying while you type: <b>⬅️ ➡️</b> turn · <b>⬆️ ⬇️</b> up and down", this.ui.chat);
     const submit = () => {
       const msg = input.value.trim();
       const relock = this.chatUnlock;
@@ -1818,11 +1818,20 @@ export class DragonGame {
       e.preventDefault();
       submit();
     });
+    // Arrow keys keep flying while you type: left/right to turn, up/down to climb and dive.
+    const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
+      if (arrows.includes(e.code)) {
+        e.preventDefault();
+        this.keys.add(e.code);
+      }
       if (e.key === "Escape") this.closeChat();
     });
-    input.addEventListener("keyup", (e) => e.stopPropagation());
+    input.addEventListener("keyup", (e) => {
+      e.stopPropagation();
+      if (arrows.includes(e.code)) this.keys.delete(e.code);
+    });
 
     // What you and your dragons said, so you can read it.
     this.ui.log = this.el("div", { position: "fixed", left: "50%", bottom: "48px", transform: "translateX(-50%)", display: "flex", flexDirection: "column", gap: "4px", alignItems: "center", pointerEvents: "none", zIndex: "4" });
