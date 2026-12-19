@@ -1702,9 +1702,9 @@ export class Game {
   private static readonly WORLD_BOSSES: Array<{ id: string; name: string; dungeon: string; kind: EnemyKind; hp: number; reward: Array<[InventoryItemId, number]> }> = [
     // Every boss lives deep in a dungeon, with two little helpers.
     { id: "boss-goblinKing", name: "👑 Goblin King", dungeon: "goblin-throne", kind: "goblin", hp: 150, reward: [["goldenApple", 3], ["diamond", 2], ["iron", 8]] },
-    { id: "boss-orcWarlord", name: "🐉 Orc Warlord", dungeon: "dragon-lair", kind: "orc", hp: 180, reward: [["goldenApple", 2], ["diamond", 2], ["emerald", 3]] },
+    { id: "boss-orcWarlord", name: "🐉 Orc Warlord", dungeon: "dragon-lair", kind: "orc", hp: 200, reward: [["goldenApple", 2], ["diamond", 2], ["emerald", 3]] },
     { id: "boss-volcanoWraith", name: "🌋 Volcano Wraith", dungeon: "magma-depths", kind: "wraith", hp: 220, reward: [["goldenApple", 3], ["diamond", 2], ["crystal", 5]] },
-    { id: "boss-frostGiant", name: "❄️ Frost Giant", dungeon: "frozen-tomb", kind: "orc", hp: 280, reward: [["goldenApple", 3], ["diamond", 3], ["starShard", 3], ["iceGem", 5]] },
+    { id: "boss-frostGiant", name: "❄️ Frost Giant", dungeon: "frozen-tomb", kind: "orc", hp: 200, reward: [["goldenApple", 3], ["diamond", 3], ["starShard", 3], ["iceGem", 5]] },
   ];
 
   /** Things that fall from the sky on some islands, matching their names (not every island has one). */
