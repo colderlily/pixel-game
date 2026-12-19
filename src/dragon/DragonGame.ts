@@ -12,7 +12,7 @@ const WORLD = 1100;
 const N = 220;
 const SAVE_KEY = "dragon-sky-v1";
 /** Shown on the title screen so you can tell if you have the newest version. */
-const VERSION = "Version 21";
+const VERSION = "Version 22";
 const EGGS_TOTAL = 8;
 const BALLOONS = 32;
 const BALLOON_EGG = 20;
@@ -1307,16 +1307,21 @@ export class DragonGame {
     }
     for (let i = this.gliders.length - 1; i >= 0; i--) {
       const gl = this.gliders[i], p = gl.g.position;
-      const target = this.pos.clone().addScaledVector(this.forward(), -2);
-      const want = target.sub(p).normalize().multiplyScalar(this.boss && this.boss.hp <= BOSS_HP / 2 ? 40 : 35);
-      gl.vel.lerp(want, Math.min(1, dt * 1.3));
+      // Gliders go for your FACE: they fly straight at your head from the front.
+      // If one ends up behind you, it speeds up and swoops around to get in front again.
+      const fwd = this.forward(), face = this.pos.clone().addScaledVector(fwd, 1.8).add(new THREE.Vector3(0, 0.9, 0));
+      const inFront = p.clone().sub(this.pos).dot(fwd) > 4;
+      const angry = this.boss && this.boss.hp <= BOSS_HP / 2 ? 5 : 0;
+      const target = inFront ? face : this.pos.clone().addScaledVector(fwd, 60 + this.speed).add(new THREE.Vector3(0, 6, 0));
+      const want = target.sub(p).normalize().multiplyScalar((inFront ? 36 : this.speed + 22) + angry);
+      gl.vel.lerp(want, Math.min(1, dt * (inFront ? 2.2 : 1.3)));
       p.addScaledVector(gl.vel, dt);
       p.y = Math.max(p.y, Math.max(terrainH(p.x, p.z), 0) + 3);
       gl.g.lookAt(p.clone().add(gl.vel));
       gl.g.visible = p.distanceTo(this.camera.position) > 6;
       const d = p.distanceTo(this.pos);
       if (d < 3) {
-        this.hurt("🪁 A goblin glider rammed you!");
+        this.hurt("🪁 SMACK! A goblin glider hit you right in the face!");
         this.killGlider(i, false);
       } else if (d > 420) {
         this.scene.remove(gl.g);
@@ -1327,13 +1332,14 @@ export class DragonGame {
 
   private spawnGlider() {
     const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const p = this.pos.clone().addScaledVector(this.forward(), -110).addScaledVector(side, (Math.random() - 0.5) * 140);
+    // They show up ahead of you, so they can come straight at your face.
+    const p = this.pos.clone().addScaledVector(this.forward(), 150).addScaledVector(side, (Math.random() - 0.5) * 120);
     p.y = Math.max(p.y + 15, Math.max(terrainH(p.x, p.z), 0) + 10);
     const g = bake(buildGlider());
     g.position.copy(p);
     this.scene.add(g);
     this.gliders.push({ g, vel: this.pos.clone().sub(p).normalize().multiplyScalar(30) });
-    if (this.gliders.length === 1) this.toast("🪁 A goblin glider is chasing you! Turn around and blast it!");
+    if (this.gliders.length === 1) this.toast("🪁 A goblin glider is flying at your face! Spray it before it hits you!");
   }
 
   private killGlider(i: number, drop: boolean) {
