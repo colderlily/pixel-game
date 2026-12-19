@@ -1051,11 +1051,27 @@ export class DragonGame {
     return b.wander;
   }
 
+  private renderTeam() {
+    const t = this.ui.team;
+    t.innerHTML = "";
+    this.el("div", { fontWeight: "900", fontSize: "15px", textShadow: "0 1px 3px rgba(0,0,0,0.6)" }, "📣 Your dragon team", t);
+    const together = this.save.team === "together";
+    const a = this.button(t, "<b>R</b> 🤝 Come back to me", () => this.setTeam("together"), together ? "#ffb020" : "#5a6ad8");
+    const b = this.button(t, "<b>T</b> 🗺️ Split up &amp; hunt", () => this.setTeam("split"), !together ? "#ffb020" : "#3a8a5a");
+    for (const x of [a, b]) {
+      x.style.fontSize = "16px";
+      x.style.padding = "8px 12px";
+      x.style.textAlign = "left";
+    }
+  }
+
   /** Talk to your dragon team. */
   private setTeam(mode: "split" | "together") {
     this.save.team = mode;
     this.writeSave();
-    this.toast(mode === "split" ? "🗺️ Your dragons split up to hunt goblins on their own!" : "🤝 Your dragons are flying back to you!");
+    this.renderTeam();
+    const faces = this.buddies.map((b) => b.kind.emoji).join("");
+    this.toast(mode === "split" ? `${faces} "OK! We'll go hunt goblins!" 🗺️` : `${faces} "Coming, we're on our way!" 🤝`);
     this.beep(mode === "split" ? 700 : 500, mode === "split" ? 1000 : 800, 0.3, "sine", 0.08);
   }
 
@@ -1533,6 +1549,8 @@ export class DragonGame {
       const num = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].indexOf(e.code);
       if (num >= 0 && this.playing && !this.paused) this.transform(num);
       if (e.code === "KeyG" && this.playing && !this.paused) this.setTeam(this.save.team === "together" ? "split" : "together");
+      if (e.code === "KeyR" && this.playing && !this.paused) this.setTeam("together");
+      if (e.code === "KeyT" && this.playing && !this.paused) this.setTeam("split");
       if ((e.code === "KeyP" || e.code === "Escape") && this.playing && !this.ui.win.style.display.includes("flex")) this.setPaused(!this.paused);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
@@ -1619,6 +1637,9 @@ export class DragonGame {
     this.ui.toast = this.el("div", { ...panel, top: "36%", left: "50%", transform: "translateX(-50%)", textAlign: "center", fontSize: "22px", maxWidth: "80vw", opacity: "0", transition: "opacity 0.3s", background: "rgba(20,30,60,0.75)" });
     this.ui.flash = this.el("div", { position: "fixed", inset: "0", background: "rgba(255,40,40,0.35)", opacity: "0", transition: "opacity 0.4s", pointerEvents: "none" });
     this.ui.aim = this.el("div", { position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", fontSize: "34px", opacity: "0.6", display: "none", pointerEvents: "none", textShadow: "0 0 4px #000" }, "⊹");
+    // Always-on-screen buttons to talk to your dragon team.
+    this.ui.team = this.el("div", { position: "fixed", left: "12px", bottom: "12px", display: "none", flexDirection: "column", gap: "6px", padding: "8px", borderRadius: "14px", background: "rgba(20,30,60,0.55)" });
+    this.renderTeam();
     const map = document.createElement("canvas");
     map.width = map.height = 180;
     Object.assign(map.style, { position: "fixed", top: "12px", right: "12px", width: "180px", height: "180px", borderRadius: "50%", border: "4px solid #fff", boxShadow: "0 4px 12px rgba(0,0,0,0.35)", display: "none", pointerEvents: "none" });
@@ -1653,7 +1674,7 @@ export class DragonGame {
       ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙 coins`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.gems ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Shop &amp; Upgrade Dragons", () => this.openShop(), "#c8783a").style.fontSize = "22px";
@@ -1666,7 +1687,7 @@ export class DragonGame {
     this.paused = false;
     this.playing = false;
     this.ui.pause.style.display = "none";
-    for (const k of ["stats", "goal", "stam", "map", "aim", "race", "boss"]) this.ui[k].style.display = "none";
+    for (const k of ["stats", "goal", "stam", "map", "aim", "race", "boss", "team"]) this.ui[k].style.display = "none";
     if (document.pointerLockElement) document.exitPointerLock();
     this.renderTitle();
     this.ui.title.style.display = "flex";
@@ -1682,6 +1703,7 @@ export class DragonGame {
     this.playing = true;
     this.ui.title.style.display = "none";
     for (const k of ["stats", "goal", "stam", "map", "aim"]) this.ui[k].style.display = "block";
+    this.ui.team.style.display = "flex";
     this.renderer.domElement.requestPointerLock?.();
     this.beep(400, 800, 0.2);
     this.toast(this.save.eggs.length ? "🐉 Welcome back! Let's find more eggs!" : "🐉 Follow the 🎯 arrow at the top to find your first egg!", 4500);
@@ -1727,7 +1749,7 @@ export class DragonGame {
     }
 
     if (!fromTitle) {
-      this.el("div", { fontSize: "24px", fontWeight: "900" }, "📣 Talk to your dragon team <small style=\"font-size:15px\">(or press G)</small>", box);
+      this.el("div", { fontSize: "24px", fontWeight: "900" }, "📣 Talk to your dragon team <small style=\"font-size:15px\">(or press R to call them back, T to split up)</small>", box);
       const talk = this.el("div", { display: "flex", gap: "10px", flexWrap: "wrap" }, "", box);
       const sb = this.button(talk, "🗺️ Split up and hunt goblins!", () => {
         this.setTeam("split");
@@ -1804,7 +1826,7 @@ export class DragonGame {
       if (on) b.style.outline = "4px solid #ffe040";
     });
     this.el("div", { fontSize: "15px", opacity: "0.85", lineHeight: "1.6" },
-      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Tell them which with the buttons above or the G key!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
+      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Press <b>R</b> to call them back or <b>T</b> to split them up!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
   }
 
   private showWin() {
