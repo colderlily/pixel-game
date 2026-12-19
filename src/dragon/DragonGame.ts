@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { glow, toon } from "../sprout/look";
 import {
   bake, buildBalloon, buildDragon, buildEgg, buildGem, buildGlider, buildNest, buildRing, buildSkyIsland, buildZeppelin,
-  DRAGON_SKINS, GEM_COLORS, SPARK_TEX, type DragonRig, type ZeppelinRig,
+  DRAGON_KINDS, DRAGON_SKINS, GEM_COLORS, SPARK_TEX, type DragonRig, type ZeppelinRig,
 } from "./models";
 
 const WORLD = 1100;
@@ -71,6 +71,7 @@ interface Save {
   eggs: string[];
   upg: Partial<Record<UpId, number>>;
   skin: number;
+  kind: number;
   owned: number[];
   popped: number[];
   taken: number[];
@@ -78,7 +79,7 @@ interface Save {
   won: boolean;
   pos?: [number, number, number, number];
 }
-const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, owned: [0], popped: [], taken: [], boss: false, won: false });
+const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, owned: [0], popped: [], taken: [], boss: false, won: false });
 
 const EGG_NAMES: Record<string, string> = {
   ring0: "Meadow Ring Race", ring1: "Mountain Ring Race", ring2: "Storm Ring Race",
@@ -394,7 +395,7 @@ export class DragonGame {
 
   private makeDragon() {
     if (this.rig) this.scene.remove(this.rig.root);
-    this.rig = buildDragon(DRAGON_SKINS[this.save.skin] ?? DRAGON_SKINS[0]);
+    this.rig = buildDragon(DRAGON_SKINS[this.save.skin] ?? DRAGON_SKINS[0], this.kind());
     this.rig.root.rotation.order = "YXZ";
     this.rig.root.traverse((o) => ((o as THREE.Mesh).isMesh && ((o as THREE.Mesh).castShadow = true)));
     this.scene.add(this.rig.root);
@@ -435,17 +436,34 @@ export class DragonGame {
     }
   }
 
+  private kind() {
+    return DRAGON_KINDS[this.save.kind] ?? DRAGON_KINDS[0];
+  }
+
+  /** Turn into a different kind of dragon. */
+  private transform(i: number) {
+    if (i === this.save.kind || !DRAGON_KINDS[i]) return;
+    this.save.kind = i;
+    const k = this.kind();
+    this.makeDragon();
+    this.hearts = Math.min(this.hearts, this.maxHearts());
+    this.burst(this.pos, k.shotColor, 50, 16, 2);
+    this.burst(this.pos, 0xffffff, 20, 8, 1.5);
+    this.beep(300, 1200, 0.35, "sine", 0.08);
+    this.toast(`${k.emoji} You turned into the <b>${k.name}</b>!<br><small>${k.what}</small>`);
+  }
+
   private lv(id: UpId) {
     return this.save.upg[id] ?? 0;
   }
   private maxHearts() {
-    return 4 + this.lv("hearts");
+    return 4 + this.lv("hearts") + this.kind().hearts;
   }
   private maxStamina() {
     return [100, 150, 200][this.lv("lungs")];
   }
   private fireDamage() {
-    return 1 + this.lv("fire");
+    return this.kind().dmg + this.lv("fire");
   }
   private magnet() {
     return [6, 14, 24][this.lv("magnet")];
@@ -506,9 +524,9 @@ export class DragonGame {
     this.pitch = clamp(this.pitch, -1.15, 1.15);
 
     const maxSt = this.maxStamina();
-    this.boosting = (k.has("ShiftLeft") || k.has("ShiftRight") || k.has("Space")) && this.stamina > 0;
+    this.boosting = (k.has("ShiftLeft") || k.has("ShiftRight")) && this.stamina > 0;
     this.stamina = clamp(this.stamina + (this.boosting ? -32 : 16) * dt, 0, maxSt);
-    const base = 30 * (1 + 0.12 * this.lv("speed"));
+    const base = 30 * (1 + 0.12 * this.lv("speed")) * this.kind().speed;
     const target = base * (this.boosting ? 1.85 : 1) - this.pitch * 14;
     this.speed += (target - this.speed) * Math.min(1, dt * 2.2);
     const fwd = this.forward();
@@ -622,6 +640,13 @@ export class DragonGame {
 
   private hurt(msg: string) {
     if (this.hurtT > 0) return;
+    if (Math.random() < this.kind().block) {
+      this.hurtT = 0.8;
+      this.burst(this.pos, 0xc8b89a, 14, 8, 1.2);
+      this.beep(150, 120, 0.15, "square", 0.05);
+      this.toast("🪨 Your rock skin blocked it!");
+      return;
+    }
     this.hearts--;
     this.hurtT = 1.5;
     this.beep(220, 90, 0.3);
@@ -652,8 +677,9 @@ export class DragonGame {
 
   private updateFire(dt: number) {
     this.fireCd -= dt;
-    if (!(this.keys.has("KeyF") || this.keys.has("KeyJ") || this.mouseFire) || this.fireCd > 0) return;
-    this.fireCd = [0.42, 0.3, 0.2][this.lv("rate")];
+    if (!(this.keys.has("Space") || this.keys.has("KeyF") || this.keys.has("KeyJ") || this.mouseFire) || this.fireCd > 0) return;
+    const kind = this.kind();
+    this.fireCd = [0.42, 0.3, 0.2][this.lv("rate")] * kind.rate;
     this.jawT = 0.18;
     const head = this.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
     let dir = this.forward();
@@ -674,15 +700,23 @@ export class DragonGame {
       }
     }
     if (aim) dir = aim;
-    const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fireTex, color: 0xffa030, blending: THREE.AdditiveBlending, depthWrite: false }));
-    o.scale.setScalar(3.2);
-    o.position.copy(head);
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), glow(0xfff0a0));
-    o.add(core);
-    core.scale.setScalar(1 / 3.2);
-    this.scene.add(o);
-    this.shots.push({ o, vel: dir.multiplyScalar(this.speed + 95), life: 1.7, enemy: false });
-    this.whoosh();
+    const right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+    for (let n = 0; n < kind.shots; n++) {
+      const d = dir.clone().addScaledVector(right, (n - (kind.shots - 1) / 2) * 0.09).normalize();
+      const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fireTex, color: kind.shotColor, blending: THREE.AdditiveBlending, depthWrite: false }));
+      o.scale.setScalar(kind.shotSize);
+      o.position.copy(head);
+      const core = new THREE.Mesh(kind.key === "ice" ? new THREE.OctahedronGeometry(0.5) : new THREE.SphereGeometry(0.5, 10, 8), kind.key === "stone" ? toon(kind.core) : glow(kind.core));
+      core.scale.setScalar((kind.key === "stone" ? 1.6 : 1) / kind.shotSize);
+      if (kind.key === "ice") core.scale.y *= 2.2;
+      o.add(core);
+      this.scene.add(o);
+      this.shots.push({ o, vel: d.multiplyScalar(this.speed + kind.shotSpeed), life: 1.7 * (95 / kind.shotSpeed) * (kind.key === "storm" ? 1.2 : 1), enemy: false });
+    }
+    if (kind.key === "storm") this.beep(1800, 300, 0.12, "square", 0.03);
+    else if (kind.key === "stone") this.beep(140, 60, 0.25, "triangle", 0.09);
+    else if (kind.key === "ice") this.beep(1400, 900, 0.15, "sine", 0.05);
+    else     this.whoosh();
   }
 
   // --- Goblins ---------------------------------------------------------------------------------
@@ -885,7 +919,7 @@ export class DragonGame {
         this.hurt("💣 Ouch! A cannonball!");
       }
       if (!hit && !s.enemy) {
-        this.spark(p, new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3), 0xff7020, 1.6, 0.3);
+        this.spark(p, new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3), this.kind().shotColor, 1.6, 0.3);
         for (const b of this.balloons) {
           const top = b.g.position.clone().add(new THREE.Vector3(0, 5, 0));
           if (p.distanceTo(top) < 4.2 || p.distanceTo(b.g.position) < 2.2) {
@@ -1153,6 +1187,8 @@ export class DragonGame {
     window.addEventListener("keydown", (e) => {
       this.keys.add(e.code);
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+      const num = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
+      if (num >= 0 && this.playing && !this.paused) this.transform(num);
       if ((e.code === "KeyP" || e.code === "Escape") && this.playing && !this.ui.win.style.display.includes("flex")) this.setPaused(!this.paused);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
@@ -1248,7 +1284,7 @@ export class DragonGame {
       ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 💎`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", this.ui.title);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Click</b> or <b>F</b> breathe fire · 💨 <b>Shift</b> or <b>Space</b> boost · ⏸️ <b>Esc</b> or <b>P</b> pause &amp; shop", this.ui.title);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> breathe fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Storm · <b>4</b> Stone: turn into a different dragon! · ⏸️ <b>Esc</b> or <b>P</b> pause &amp; shop", this.ui.title);
     const row = this.el("div", { display: "flex", gap: "12px" }, "", this.ui.title);
     this.button(row, n ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🏠 All games", () => (location.search = ""), "#4a7ae8");
@@ -1281,6 +1317,16 @@ export class DragonGame {
       location.search = "";
     }, "#4a7ae8");
 
+    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🐉 Dragons (press 1, 2, 3 or 4 while flying)", box);
+    const kinds = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "8px" }, "", box);
+    DRAGON_KINDS.forEach((k, i) => {
+      const b = this.button(kinds, `${i + 1}. ${k.emoji} ${k.name}<br><small>${k.what}</small>`, () => {
+        this.transform(i);
+        this.renderPause();
+      }, `#${k.colors.body.toString(16).padStart(6, "0")}`);
+      b.style.fontSize = "15px";
+      if (this.save.kind === i) b.style.outline = "4px solid #ffe040";
+    });
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🛒 Upgrades", box);
     const ups = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "8px" }, "", box);
     for (const u of UPGRADES) {
@@ -1294,7 +1340,7 @@ export class DragonGame {
         this.renderPause();
       }, "#c8783a", max || this.save.gems < cost).style.fontSize = "15px";
     }
-    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🎨 Dragon colors", box);
+    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🎨 Dragon colors <small style=\"font-size:15px\">(🌈 Natural = each dragon's own colors)</small>", box);
     const sk = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: "8px" }, "", box);
     DRAGON_SKINS.forEach((s, i) => {
       const owned = this.save.owned.includes(i), on = this.save.skin === i;
@@ -1378,7 +1424,8 @@ export class DragonGame {
   private hudT = 0;
   private updateHud() {
     const max = this.maxHearts();
-    this.ui.stats.innerHTML = `${"❤️".repeat(Math.max(0, this.hearts))}${"🤍".repeat(Math.max(0, max - this.hearts))}<br>💎 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG}`;
+    const kd = this.kind();
+    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-4 to change)</small><br>${"❤️".repeat(Math.max(0, this.hearts))}${"🤍".repeat(Math.max(0, max - this.hearts))}<br>💎 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG}`;
     (this.ui.stam.firstChild as HTMLElement).style.width = `${(this.stamina / this.maxStamina()) * 100}%`;
     if (this.race) {
       const c = this.courses[this.race.c];

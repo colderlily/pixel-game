@@ -44,7 +44,7 @@ const ink = (g: THREE.BufferGeometry, c: number, s = 1.06) => inked(g, toon(c), 
 export interface DragonSkin { name: string; emoji: string; cost: number; body: number; belly: number; wing: number; horn: number }
 
 export const DRAGON_SKINS: DragonSkin[] = [
-  { name: "Ember", emoji: "🔥", cost: 0, body: 0xe8503a, belly: 0xffd27a, wing: 0xff9a5a, horn: 0xfff0c8 },
+  { name: "Natural", emoji: "🌈", cost: 0, body: 0xe8503a, belly: 0xffd27a, wing: 0xff9a5a, horn: 0xfff0c8 },
   { name: "Ocean", emoji: "🌊", cost: 40, body: 0x3a8ae8, belly: 0xbff0ff, wing: 0x6ad0f0, horn: 0xffffff },
   { name: "Forest", emoji: "🌿", cost: 60, body: 0x4aa84a, belly: 0xe8f0a0, wing: 0x9ad860, horn: 0xfff0c8 },
   { name: "Bubblegum", emoji: "🍬", cost: 80, body: 0xf080b8, belly: 0xfff0f8, wing: 0xb890f0, horn: 0xffffff },
@@ -52,6 +52,38 @@ export const DRAGON_SKINS: DragonSkin[] = [
   { name: "Frost", emoji: "❄️", cost: 150, body: 0xbfe8ff, belly: 0xffffff, wing: 0x8ac8f0, horn: 0x6ab0e8 },
   { name: "Shadow", emoji: "🌑", cost: 200, body: 0x2f2f45, belly: 0x8a6ae8, wing: 0x4a3a7a, horn: 0xe8e0ff },
   { name: "Golden Legend", emoji: "🌟", cost: 300, body: 0xffc830, belly: 0xfff4c0, wing: 0xffe680, horn: 0xffffff },
+];
+
+export interface DragonKind {
+  key: "fire" | "ice" | "storm" | "stone";
+  name: string;
+  emoji: string;
+  what: string;
+  speed: number; // how fast it flies
+  rate: number; // time between shots (bigger is slower)
+  dmg: number; // damage per shot
+  shots: number; // shots at once
+  shotSpeed: number;
+  shotSize: number;
+  shotColor: number;
+  core: number;
+  hearts: number; // extra (or fewer) hearts
+  block: number; // chance to shrug off a hit
+  colors: { body: number; belly: number; wing: number; horn: number };
+  shape: [number, number, number];
+  wings: number;
+  tail: number;
+}
+
+export const DRAGON_KINDS: DragonKind[] = [
+  { key: "fire", name: "Fire Dragon", emoji: "🔥", what: "Good at everything. Shoots fireballs.", speed: 1, rate: 1, dmg: 1, shots: 1, shotSpeed: 95, shotSize: 3.2, shotColor: 0xffa030, core: 0xfff0a0, hearts: 0, block: 0,
+    colors: { body: 0xe8503a, belly: 0xffd27a, wing: 0xff9a5a, horn: 0xfff0c8 }, shape: [0.9, 0.8, 1.25], wings: 1, tail: 6 },
+  { key: "ice", name: "Ice Dragon", emoji: "❄️", what: "Shoots 3 ice shards at once, but a bit slower.", speed: 0.95, rate: 1.3, dmg: 1, shots: 3, shotSpeed: 100, shotSize: 2.4, shotColor: 0x8ad8ff, core: 0xffffff, hearts: 0, block: 0,
+    colors: { body: 0xa8dcff, belly: 0xffffff, wing: 0x6ab8f0, horn: 0xe8f8ff }, shape: [0.82, 0.75, 1.3], wings: 1.05, tail: 7 },
+  { key: "storm", name: "Storm Dragon", emoji: "⚡", what: "The FASTEST! Rapid lightning bolts. But 1 less heart.", speed: 1.28, rate: 0.55, dmg: 1, shots: 1, shotSpeed: 150, shotSize: 2.2, shotColor: 0xfff060, core: 0xffffff, hearts: -1, block: 0,
+    colors: { body: 0x3a3a7a, belly: 0xffe060, wing: 0x6a6ae8, horn: 0xffe060 }, shape: [0.78, 0.7, 1.38], wings: 1.25, tail: 8 },
+  { key: "stone", name: "Stone Dragon", emoji: "🪨", what: "Slow but TOUGH. Big boulders do 3 damage, and rock skin blocks some hits.", speed: 0.82, rate: 1.7, dmg: 3, shots: 1, shotSpeed: 80, shotSize: 4.5, shotColor: 0xc89a6a, core: 0x8a6a4a, hearts: 1, block: 0.33,
+    colors: { body: 0x8a7a68, belly: 0xc8b89a, wing: 0x6a5a4a, horn: 0xe8e0c8 }, shape: [1.05, 0.95, 1.2], wings: 0.8, tail: 5 },
 ];
 
 export interface DragonRig {
@@ -65,13 +97,23 @@ export interface DragonRig {
 }
 
 /** A cute chubby dragon facing +z. About 4 m long. */
-export function buildDragon(skin: DragonSkin): DragonRig {
+export function buildDragon(paint: DragonSkin, kind: DragonKind = DRAGON_KINDS[0]): DragonRig {
+  const skin = paint === DRAGON_SKINS[0] ? kind.colors : paint;
   const root = new THREE.Group();
   const body = put(root, new THREE.Group(), 0, 0, 0);
-  put(body, ink(sph(1), skin.body), 0, 0, 0).scale.set(0.9, 0.8, 1.25);
+  put(body, ink(sph(1), skin.body), 0, 0, 0).scale.set(...kind.shape);
   put(body, ink(sph(0.85), skin.belly, 1.03), 0, -0.2, 0.08).scale.set(0.75, 0.65, 1.1);
   // Back spikes.
-  for (let k = 0; k < 5; k++) put(body, ink(new THREE.ConeGeometry(0.16 - k * 0.015, 0.4, 6), skin.horn), 0, 0.78 - k * 0.04, 0.7 - k * 0.45, -0.35);
+  for (let k = 0; k < 5; k++) {
+    const y = kind.shape[1] - 0.02 - k * 0.04, z = 0.7 - k * 0.45;
+    if (kind.key === "ice") put(body, inked(new THREE.OctahedronGeometry(0.22 - k * 0.02), toon(skin.horn, { emissive: 0x4ab0ff, emissiveIntensity: 0.3 })), 0, y + 0.1, z).scale.set(0.6, 1.6, 0.6);
+    else if (kind.key === "stone") put(body, ink(new THREE.DodecahedronGeometry(0.3 - k * 0.03), skin.horn), 0, y, z, k, k * 2, 0).scale.set(1.2, 0.7, 1.1);
+    else put(body, ink(new THREE.ConeGeometry(0.16 - k * 0.015, 0.4, 6), skin.horn), 0, y, z, -0.35);
+  }
+  // Glowing lightning stripes on the Storm Dragon.
+  if (kind.key === "storm") for (let k = 0; k < 4; k++) put(body, new THREE.Mesh(new THREE.TorusGeometry(0.76 - Math.abs(k - 1.5) * 0.08, 0.05, 6, 20), glow(0xfff060)), 0, 0, 0.6 - k * 0.4).scale.set(1, 0.92, 1);
+  // Extra rocks on the Stone Dragon's shoulders.
+  if (kind.key === "stone") for (const sx of [-1, 1]) put(body, ink(new THREE.DodecahedronGeometry(0.3), skin.belly), sx * 0.7, 0.45, 0.5, 1, 2, 0);
   // Stubby legs, tucked up for flying.
   for (const [x, z] of [[0.5, 0.6], [-0.5, 0.6], [0.5, -0.6], [-0.5, -0.6]]) put(body, ink(sph(0.26, 10, 8), skin.body), x, -0.62, z).scale.set(1, 0.8, 1.3);
   // Neck and head.
@@ -85,7 +127,8 @@ export function buildDragon(skin: DragonSkin): DragonRig {
     put(head, new THREE.Mesh(sph(0.11, 10, 8), glow(0x1a1a2a)), s * 0.29, 0.17, 0.5);
     put(head, new THREE.Mesh(sph(0.04, 6, 4), glow(0xffffff)), s * 0.25, 0.22, 0.58);
     put(head, new THREE.Mesh(sph(0.1, 8, 6), glow(0xff8aa0, 0.55)), s * 0.4, -0.12, 0.38).scale.set(1, 0.6, 0.4);
-    put(head, ink(new THREE.ConeGeometry(0.1, 0.5, 8), skin.horn), s * 0.24, 0.48, -0.18, -0.6, 0, s * -0.25);
+    const hornLen = kind.key === "ice" ? 0.8 : kind.key === "stone" ? 0.4 : kind.key === "storm" ? 0.65 : 0.5;
+    put(head, ink(new THREE.ConeGeometry(kind.key === "stone" ? 0.17 : 0.1, hornLen, 8), skin.horn), s * 0.24, 0.45 + hornLen * 0.06, -0.18, -0.6, 0, s * -0.25);
     put(head, ink(new THREE.ConeGeometry(0.12, 0.3, 6), skin.wing), s * 0.5, 0.2, -0.15, 0, 0, s * -1.2).scale.set(1, 1, 0.4);
   }
   const jaw = put(head, new THREE.Group(), 0, -0.26, 0.2);
@@ -104,6 +147,7 @@ export function buildDragon(skin: DragonSkin): DragonRig {
   const wingMat = toon(skin.wing, { side: THREE.DoubleSide });
   const wing = (s: number) => {
     const g = put(body, new THREE.Group(), s * 0.6, 0.45, 0.25);
+    g.scale.setScalar(kind.wings);
     const m = new THREE.Mesh(wingGeo, wingMat);
     m.castShadow = true;
     m.scale.x = s;
@@ -117,10 +161,10 @@ export function buildDragon(skin: DragonSkin): DragonRig {
   // Tail: a chain of balls that sways.
   const tail: THREE.Group[] = [];
   let parent: THREE.Object3D = body;
-  for (let k = 0; k < 6; k++) {
+  for (let k = 0; k < kind.tail; k++) {
     const seg = put(parent, new THREE.Group(), 0, k === 0 ? 0.05 : 0, k === 0 ? -1.05 : -0.5);
-    put(seg, ink(sph(0.34 - k * 0.045, 10, 8), skin.body), 0, 0, -0.2);
-    if (k === 5) put(seg, ink(new THREE.ConeGeometry(0.32, 0.6, 4), skin.horn), 0, 0, -0.65, -Math.PI / 2).scale.set(1, 1, 0.35);
+    put(seg, ink(sph(0.34 - k * (0.22 / kind.tail), 10, 8), skin.body), 0, 0, -0.2);
+    if (k === kind.tail - 1) put(seg, ink(new THREE.ConeGeometry(0.32, 0.6, 4), skin.horn), 0, 0, -0.65, -Math.PI / 2).scale.set(1, 1, 0.35);
     tail.push(seg);
     parent = seg;
   }
