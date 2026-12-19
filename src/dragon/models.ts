@@ -55,7 +55,7 @@ export const DRAGON_SKINS: DragonSkin[] = [
 ];
 
 export interface DragonKind {
-  key: "fire" | "ice" | "storm" | "stone";
+  key: "fire" | "ice" | "storm" | "water" | "grass";
   name: string;
   emoji: string;
   what: string;
@@ -80,10 +80,12 @@ export const DRAGON_KINDS: DragonKind[] = [
     colors: { body: 0xe8503a, belly: 0xffd27a, wing: 0xff9a5a, horn: 0xfff0c8 }, shape: [0.9, 0.8, 1.25], wings: 1, tail: 6 },
   { key: "ice", name: "Ice Dragon", emoji: "❄️", what: "Shoots 3 ice shards at once, but a bit slower.", speed: 0.95, rate: 1.3, dmg: 1, shots: 3, shotSpeed: 100, shotSize: 2.4, shotColor: 0x8ad8ff, core: 0xffffff, hearts: 0, block: 0,
     colors: { body: 0xa8dcff, belly: 0xffffff, wing: 0x6ab8f0, horn: 0xe8f8ff }, shape: [0.82, 0.75, 1.3], wings: 1.05, tail: 7 },
-  { key: "storm", name: "Storm Dragon", emoji: "⚡", what: "The FASTEST! Rapid lightning bolts. But 1 less heart.", speed: 1.28, rate: 0.55, dmg: 1, shots: 1, shotSpeed: 150, shotSize: 2.2, shotColor: 0xfff060, core: 0xffffff, hearts: -1, block: 0,
+  { key: "storm", name: "Lightning Dragon", emoji: "⚡", what: "The FASTEST! Rapid electric lightning bolts. But 1 less heart.", speed: 1.28, rate: 0.55, dmg: 1, shots: 1, shotSpeed: 150, shotSize: 2.2, shotColor: 0xfff060, core: 0xffffff, hearts: -1, block: 0,
     colors: { body: 0x3a3a7a, belly: 0xffe060, wing: 0x6a6ae8, horn: 0xffe060 }, shape: [0.78, 0.7, 1.38], wings: 1.25, tail: 8 },
-  { key: "stone", name: "Stone Dragon", emoji: "🪨", what: "Slow but TOUGH. Big boulders do 3 damage, and rock skin blocks some hits.", speed: 0.82, rate: 1.7, dmg: 3, shots: 1, shotSpeed: 80, shotSize: 4.5, shotColor: 0xc89a6a, core: 0x8a6a4a, hearts: 1, block: 0.33,
-    colors: { body: 0x8a7a68, belly: 0xc8b89a, wing: 0x6a5a4a, horn: 0xe8e0c8 }, shape: [1.05, 0.95, 1.2], wings: 0.8, tail: 5 },
+  { key: "water", name: "Water Dragon", emoji: "🌊", what: "Big water splashes hit everything nearby. Can skim on the sea without getting hurt!", speed: 1, rate: 1.4, dmg: 2, shots: 1, shotSpeed: 85, shotSize: 3.8, shotColor: 0x3a9aff, core: 0xc8f0ff, hearts: 0, block: 0,
+    colors: { body: 0x2a7ad8, belly: 0x9ae0ff, wing: 0x4ac0e8, horn: 0xe0f8ff }, shape: [0.88, 0.8, 1.3], wings: 1.1, tail: 7 },
+  { key: "grass", name: "Grass Dragon", emoji: "🌿", what: "Thorny seeds do 2 damage, and it slowly heals you while you fly!", speed: 0.95, rate: 1.2, dmg: 2, shots: 1, shotSpeed: 90, shotSize: 2.8, shotColor: 0x7aff4a, core: 0x3a8a2a, hearts: 0, block: 0,
+    colors: { body: 0x4aa83a, belly: 0xe8f0a0, wing: 0x8ad850, horn: 0xffb0d0 }, shape: [0.95, 0.85, 1.22], wings: 0.95, tail: 6 },
 ];
 
 export interface DragonRig {
@@ -107,13 +109,18 @@ export function buildDragon(paint: DragonSkin, kind: DragonKind = DRAGON_KINDS[0
   for (let k = 0; k < 5; k++) {
     const y = kind.shape[1] - 0.02 - k * 0.04, z = 0.7 - k * 0.45;
     if (kind.key === "ice") put(body, inked(new THREE.OctahedronGeometry(0.22 - k * 0.02), toon(skin.horn, { emissive: 0x4ab0ff, emissiveIntensity: 0.3 })), 0, y + 0.1, z).scale.set(0.6, 1.6, 0.6);
-    else if (kind.key === "stone") put(body, ink(new THREE.DodecahedronGeometry(0.3 - k * 0.03), skin.horn), 0, y, z, k, k * 2, 0).scale.set(1.2, 0.7, 1.1);
+    else if (kind.key === "water") put(body, ink(new THREE.ConeGeometry(0.3 - k * 0.03, 0.55, 3), skin.wing), 0, y, z - 0.1, -0.6).scale.set(0.25, 1, 1);
+    else if (kind.key === "grass") put(body, ink(new THREE.SphereGeometry(0.28 - k * 0.025, 8, 6), skin.wing), 0, y + 0.08, z, -0.5).scale.set(0.35, 0.9, 1.4);
     else put(body, ink(new THREE.ConeGeometry(0.16 - k * 0.015, 0.4, 6), skin.horn), 0, y, z, -0.35);
   }
   // Glowing lightning stripes on the Storm Dragon.
   if (kind.key === "storm") for (let k = 0; k < 4; k++) put(body, new THREE.Mesh(new THREE.TorusGeometry(0.76 - Math.abs(k - 1.5) * 0.08, 0.05, 6, 20), glow(0xfff060)), 0, 0, 0.6 - k * 0.4).scale.set(1, 0.92, 1);
-  // Extra rocks on the Stone Dragon's shoulders.
-  if (kind.key === "stone") for (const sx of [-1, 1]) put(body, ink(new THREE.DodecahedronGeometry(0.3), skin.belly), sx * 0.7, 0.45, 0.5, 1, 2, 0);
+  // Water drops on the Water Dragon, and flowers on the Grass Dragon.
+  if (kind.key === "water") for (const sx of [-1, 1]) put(body, new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), glow(0xc8f0ff, 0.85)), sx * 0.75, 0.3, 0.3);
+  if (kind.key === "grass") for (const [x, z] of [[0.55, 0.4], [-0.6, -0.1], [0.45, -0.6]]) {
+    for (let k = 0; k < 5; k++) put(body, new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 4), toon(0xff8ab8)), x + Math.cos(k * 1.26) * 0.11, 0.55, z + Math.sin(k * 1.26) * 0.11);
+    put(body, new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), toon(0xffe040)), x, 0.58, z);
+  }
   // Stubby legs, tucked up for flying.
   for (const [x, z] of [[0.5, 0.6], [-0.5, 0.6], [0.5, -0.6], [-0.5, -0.6]]) put(body, ink(sph(0.26, 10, 8), skin.body), x, -0.62, z).scale.set(1, 0.8, 1.3);
   // Neck and head.
@@ -127,8 +134,8 @@ export function buildDragon(paint: DragonSkin, kind: DragonKind = DRAGON_KINDS[0
     put(head, new THREE.Mesh(sph(0.11, 10, 8), glow(0x1a1a2a)), s * 0.29, 0.17, 0.5);
     put(head, new THREE.Mesh(sph(0.04, 6, 4), glow(0xffffff)), s * 0.25, 0.22, 0.58);
     put(head, new THREE.Mesh(sph(0.1, 8, 6), glow(0xff8aa0, 0.55)), s * 0.4, -0.12, 0.38).scale.set(1, 0.6, 0.4);
-    const hornLen = kind.key === "ice" ? 0.8 : kind.key === "stone" ? 0.4 : kind.key === "storm" ? 0.65 : 0.5;
-    put(head, ink(new THREE.ConeGeometry(kind.key === "stone" ? 0.17 : 0.1, hornLen, 8), skin.horn), s * 0.24, 0.45 + hornLen * 0.06, -0.18, -0.6, 0, s * -0.25);
+    const hornLen = kind.key === "ice" ? 0.8 : kind.key === "grass" ? 0.35 : kind.key === "storm" ? 0.65 : 0.5;
+    put(head, ink(new THREE.ConeGeometry(kind.key === "grass" ? 0.14 : 0.1, hornLen, 8), skin.horn), s * 0.24, 0.45 + hornLen * 0.06, -0.18, -0.6, 0, s * -0.25);
     put(head, ink(new THREE.ConeGeometry(0.12, 0.3, 6), skin.wing), s * 0.5, 0.2, -0.15, 0, 0, s * -1.2).scale.set(1, 1, 0.4);
   }
   const jaw = put(head, new THREE.Group(), 0, -0.26, 0.2);
