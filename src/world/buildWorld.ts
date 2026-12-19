@@ -1,5 +1,8 @@
 import * as THREE from "three";
 import { tagStaticScenery } from "../render/occlusion";
+import { meadowColor } from "../render/painterly";
+import { settings } from "../settings";
+const PAINTERLY = settings.graphics === "painterly";
 import { Rng } from "../core/rng";
 import type { Collision, Solid } from "../game/collision";
 import { buildChicken, buildSheep, TreeField, type TreeKind } from "../render/models";
@@ -152,6 +155,8 @@ const Tile = { Land: 0, Ocean: 1, Pond: 2 } as const;
 function buildGround(group: THREE.Group, rng: Rng) {
   const kinds = new Uint8Array(WORLD_COLS * WORLD_ROWS);
   const colors = new Uint32Array(WORLD_COLS * WORLD_ROWS);
+  const meadowTiles = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+  const snowyAt = (x: number, y: number) => meadowTiles[y * WORLD_COLS + x] === 2;
   const pathTiles = new Set<number>();
   for (const p of getVillagePaths()) {
     for (let y = p.y; y < p.y + p.height; y++) for (let x = p.x; x < p.x + p.width; x++) pathTiles.add(y * WORLD_COLS + x);
@@ -180,8 +185,10 @@ function buildGround(group: THREE.Group, rng: Rng) {
       else if (isCoastTile(x, y)) color = snowy(x, y) ? rng.pick(ICE_SHORE) : rng.pick(SAND);
       else {
         const roll = rng.frac();
-        const ground = snowy(x, y) ? SNOW : GRASS;
+        const isSnow = snowy(x, y);
+        const ground = isSnow ? SNOW : GRASS;
         color = roll < 0.55 ? ground[0] : roll < 0.75 ? ground[1] : roll < 0.9 ? ground[2] : ground[3];
+        meadowTiles[i] = isSnow ? 2 : 1;
       }
       colors[i] = color;
     }
@@ -197,19 +204,27 @@ function buildGround(group: THREE.Group, rng: Rng) {
       const positions: number[] = [];
       const normals: number[] = [];
       const cols: number[] = [];
-      const quad = (pts: number[][], n: number[], color: number, shade = 1) => {
+      const quad = (pts: number[][], n: number[], color: number, shade = 1, smooth?: boolean) => {
         c.setHex(color).multiplyScalar(shade);
         for (const idx of [0, 1, 2, 0, 2, 3]) {
           positions.push(...pts[idx]);
           normals.push(...n);
-          cols.push(c.r, c.g, c.b);
+          // Painterly: each corner gets a soft meadow color, so the ground blends with no tiles.
+          if (smooth) {
+            const m = meadowColor(pts[idx][0], pts[idx][2], snowyAt(x0, y0));
+            cols.push(m.r, m.g, m.b);
+          } else cols.push(c.r, c.g, c.b);
         }
       };
+      let x0 = 0;
+      let y0 = 0;
       for (let y = cy; y < Math.min(cy + CHUNK, WORLD_ROWS); y++) {
         for (let x = cx; x < Math.min(cx + CHUNK, WORLD_COLS); x++) {
           if (!isLand(x, y)) continue;
           const color = colors[y * WORLD_COLS + x];
-          quad([[x, 0, y], [x, 0, y + 1], [x + 1, 0, y + 1], [x + 1, 0, y]], [0, 1, 0], color);
+          x0 = x;
+          y0 = y;
+          quad([[x, 0, y], [x, 0, y + 1], [x + 1, 0, y + 1], [x + 1, 0, y]], [0, 1, 0], color, 1, PAINTERLY && meadowTiles[y * WORLD_COLS + x] !== 0);
           const bridge = isOverWaterBridge(x, y);
           const side = bridge ? 0x6e4528 : 0x7f5434;
           const depth = isPondWater(x, y + 1) || isPondWater(x, y - 1) || isPondWater(x + 1, y) || isPondWater(x - 1, y) ? -0.7 : -1.6;
@@ -250,7 +265,7 @@ function buildEdges(batch: Batcher) {
   for (const key of pathTiles) {
     const x = key % WORLD_COLS;
     const y = Math.floor(key / WORLD_COLS);
-    if (isWaterTile(x, y) || isPondWater(x, y)) continue;
+    if (isWaterTile(x, y) || isPondWater(x, y) || PAINTERLY) continue;
     if (!isPath(x, y - 1)) batch.box(1, 0.05, 0.1, 0x5a3b25, x + 0.5, 0, y + 0.05, { cast: false });
     if (!isPath(x, y + 1)) batch.box(1, 0.05, 0.1, 0x5a3b25, x + 0.5, 0, y + 0.95, { cast: false });
     if (!isPath(x - 1, y)) batch.box(0.1, 0.05, 1, 0x5a3b25, x + 0.05, 0, y + 0.5, { cast: false });

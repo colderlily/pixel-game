@@ -122,7 +122,7 @@ import {
 import { drawMinimap } from "./minimap";
 import { Collision } from "./collision";
 import { BASIC_KINDS, ELITE_KINDS, Enemy, setMonsterLevel, type EnemyKind } from "./Enemy";
-import { GrassField, PAINTERLY_SKY, toonify } from "../render/painterly";
+import { GrassField, PAINTERLY_SKY, SkyDome, toonify } from "../render/painterly";
 import { ACHIEVEMENTS, addDecor, buildBoat, buildPet, PETS, rareFishFor, readAchievements, writeAchievements, type PetInfo } from "./extras";
 import { BIRD_EXPERT_HEARTS, BIRDS, buildBird, FEED_REWARD, JOURNAL_REWARD, type BirdInfo, type BirdModel } from "./birds";
 import { hideBirdCard, MIN_NOTE_LENGTH, preloadBirdPhotos, setBinocularView, showBirdCard } from "./birdUi";
@@ -1355,7 +1355,13 @@ export class Game {
     const scene = this.worldScene;
     scene.background = DAY.sky.clone();
     // The Painterly look: a soft blue haze that fades out faraway islands.
-    scene.fog = this.painterly ? new THREE.Fog(PAINTERLY_SKY.clone(), 34, 118) : new THREE.Fog(DAY.sky.clone(), 60, 140);
+    scene.fog = this.painterly ? new THREE.Fog(PAINTERLY_SKY.clone(), 40, 150) : new THREE.Fog(DAY.sky.clone(), 60, 140);
+    if (this.painterly) {
+      this.skyDome = new SkyDome();
+      scene.add(this.skyDome.group);
+      this.camera.far = 220;
+      this.camera.updateProjectionMatrix();
+    }
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
@@ -2867,6 +2873,12 @@ export class Game {
 
   private readonly painterly = settings.graphics === "painterly";
   private grass?: GrassField;
+  private skyDome?: SkyDome;
+  private grassLight = 1;
+  /** In the Painterly look the camera sits low behind you and looks out toward the horizon. */
+  private get lookLift(): number {
+    return this.painterly && this.area === "world" ? 2.4 : 0;
+  }
   private grassExclusions?: ReturnType<typeof getOpenGroundExclusions>;
   private nextToonAt = 0;
 
@@ -2907,7 +2919,7 @@ export class Game {
       this.worldScene.add(this.grass.mesh);
     }
     const ex = this.grassExclusions!;
-    this.grass.update(dt, this.player.pos.x, this.player.pos.z, (tx, tz) => isOpenGround(tx, tz, ex) && !isPondWater(tx, tz) && !this.collision.hits(tx + 0.5, tz + 0.5, 0.3));
+    this.grass.update(dt, this.player.pos.x, this.player.pos.z, (tx, tz) => isOpenGround(tx, tz, ex) && !isPondWater(tx, tz) && !this.collision.hits(tx + 0.5, tz + 0.5, 0.3), this.grassLight);
   }
 
   // --- Bow and Magic Wand ----------------------------------------------------------
@@ -5496,6 +5508,8 @@ export class Game {
     const sky = (this.painterly ? PAINTERLY_SKY : DAY.sky).clone().lerp(NIGHT.sky, night);
     (this.worldScene.background as THREE.Color).copy(sky);
     this.worldScene.fog!.color.copy(sky);
+    this.skyDome?.update(this.camera, sky, night);
+    this.grassLight = 1 - night * 0.72;
     this.sun.intensity = DAY.sun + (NIGHT.sun - DAY.sun) * night;
     this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night);
     this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
@@ -5549,6 +5563,7 @@ export class Game {
     const inside = this.area === "interior";
     const z = this.zoom * (inside ? 0.7 : 1);
     const yaw = this.activeYaw;
+    if (this.lookLift > 0) return new THREE.Vector3(Math.sin(yaw) * 11.5 * z, 2.6 * z + Math.max(0, z - 1) * 8, Math.cos(yaw) * 11.5 * z);
     return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
   }
 
@@ -5559,7 +5574,7 @@ export class Game {
 
   private snapCamera() {
     const p = this.player.pos;
-    this.camTarget.set(p.x, 0.6 + this.player.elevation, p.z);
+    this.camTarget.set(p.x, 0.6 + this.player.elevation + this.lookLift, p.z);
     this.camOffset.copy(this.cameraOffset());
     this.camera.position.copy(this.camTarget).add(this.camOffset);
     this.camera.lookAt(this.camTarget);
@@ -5598,7 +5613,7 @@ export class Game {
     const p = this.player.pos;
     this.camTarget.x = p.x;
     this.camTarget.z = p.z;
-    this.camTarget.y += (0.6 + this.player.elevation - this.camTarget.y) * (1 - Math.exp(-dt * 10));
+    this.camTarget.y += (0.6 + this.player.elevation + this.lookLift - this.camTarget.y) * (1 - Math.exp(-dt * 10));
     // Turning snaps the offset straight to the new angle; zoom still eases in.
     const wanted = this.cameraOffset();
     if (turned) this.camOffset.copy(wanted);

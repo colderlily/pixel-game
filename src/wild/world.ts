@@ -1,0 +1,608 @@
+// The land of Wildwind: one big smooth open world (hills, a lake, snowy peaks, woods and a shore).
+// Everything here is made from math, so the same place always looks the same.
+
+import * as THREE from "three";
+
+// --- Noise -------------------------------------------------------------------------------
+
+const hash = (x: number, y: number) => {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+const vnoise = (x: number, y: number) => {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+};
+/** Soft, cloudy noise from 0 to 1. */
+export function fbm(x: number, y: number, octaves = 5) {
+  let s = 0, a = 1, f = 1, n = 0;
+  for (let i = 0; i < octaves; i++) {
+    s += a * vnoise(x * f, y * f);
+    n += a;
+    a *= 0.5;
+    f *= 2;
+  }
+  return s / n;
+}
+const smooth = (e0: number, e1: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+// --- The map ------------------------------------------------------------------------------
+
+/** The world goes from -HALF to +HALF on both x and z. North is -z. */
+export const HALF = 500;
+export const WATER_Y = 0;
+export const SNOW_Y = 40;
+
+export const LAKE = { x: 40, z: 40, r: 75 };
+export const START = { x: 0, z: 210 };
+export const OLD_GATE = { x: -28, z: 160 };
+export const VILLAGE = { x: -130, z: 95, name: "Kettleford" };
+
+export type Region = "meadow" | "woods" | "ember" | "frost" | "shore";
+
+export function regionAt(x: number, z: number): Region {
+  if (z < -190) return "frost";
+  if (z > 330) return "shore";
+  if (x < -190) return "woods";
+  if (x > 190) return "ember";
+  return "meadow";
+}
+export const REGION_NAMES: Record<Region, string> = {
+  meadow: "Greenmeadow Vale",
+  woods: "Whisper Woods",
+  ember: "Ember Hills",
+  frost: "Frostpeaks",
+  shore: "Sunsand Shore",
+};
+
+/** Flat places for towns, towers and Trial Stones. */
+interface FlatSpot { x: number; z: number; r: number; h?: number }
+const FLATS: FlatSpot[] = [];
+
+export interface Spire { id: string; name: string; x: number; z: number; height: number }
+export const SPIRES: Spire[] = [
+  { id: "spire-vale", name: "Vale Spire", x: 70, z: 170, height: 30 },
+  { id: "spire-woods", name: "Woods Spire", x: -300, z: 20, height: 34 },
+  { id: "spire-ember", name: "Ember Spire", x: 310, z: -10, height: 32 },
+  { id: "spire-frost", name: "Frost Spire", x: -20, z: -260, height: 30 },
+];
+
+export type TrialKind = "battle" | "rings" | "climb";
+export interface TrialStone { id: string; name: string; x: number; z: number; kind: TrialKind }
+export const TRIALS: TrialStone[] = [
+  { id: "trial-gate", name: "Gatekeeper Trial", x: -60, z: 200, kind: "battle" },
+  { id: "trial-lake", name: "Lakewind Trial", x: 140, z: 90, kind: "rings" },
+  { id: "trial-kettle", name: "Kettle Hill Trial", x: -170, z: 150, kind: "climb" },
+  { id: "trial-whisper", name: "Whisper Trial", x: -360, z: -110, kind: "battle" },
+  { id: "trial-ember", name: "Cinder Trial", x: 380, z: 120, kind: "climb" },
+  { id: "trial-ash", name: "Ashwind Trial", x: 250, z: -160, kind: "rings" },
+  { id: "trial-frost", name: "Icebound Trial", x: 140, z: -330, kind: "battle" },
+  { id: "trial-shore", name: "Tidepool Trial", x: -90, z: 380, kind: "rings" },
+];
+
+export interface Camp { x: number; z: number; kind: "thornling" | "rockmite"; count: number }
+export const CAMPS: Camp[] = [
+  { x: 30, z: 120, kind: "thornling", count: 3 },
+  { x: -80, z: 20, kind: "thornling", count: 3 },
+  { x: -250, z: 140, kind: "thornling", count: 4 },
+  { x: -330, z: -200, kind: "thornling", count: 4 },
+  { x: 250, z: 60, kind: "rockmite", count: 3 },
+  { x: 330, z: -120, kind: "rockmite", count: 4 },
+  { x: 160, z: -60, kind: "rockmite", count: 3 },
+  { x: -120, z: -300, kind: "rockmite", count: 3 },
+  { x: 60, z: -220, kind: "thornling", count: 3 },
+  { x: 120, z: 360, kind: "thornling", count: 3 },
+];
+
+export interface Campfire { x: number; z: number }
+export const CAMPFIRES: Campfire[] = [
+  { x: START.x + 4, z: START.z - 3 },
+  { x: VILLAGE.x, z: VILLAGE.z },
+  { x: -280, z: -60 },
+  { x: 280, z: 40 },
+  { x: 40, z: -180 },
+  { x: 20, z: 380 },
+];
+
+for (const s of SPIRES) FLATS.push({ x: s.x, z: s.z, r: 16 });
+for (const t of TRIALS) FLATS.push({ x: t.x, z: t.z, r: 14 });
+for (const c of CAMPFIRES) FLATS.push({ x: c.x, z: c.z, r: 10 });
+FLATS.push({ x: VILLAGE.x, z: VILLAGE.z, r: 42 });
+FLATS.push({ x: START.x, z: START.z, r: 14 });
+FLATS.push({ x: OLD_GATE.x, z: OLD_GATE.z, r: 16 });
+
+/** The raw shape of the land, before towns and towers flatten it. */
+function rawHeight(x: number, z: number): number {
+  let h = (fbm(x * 0.006 + 3, z * 0.006 + 7) - 0.42) * 34;
+  h += (fbm(x * 0.025, z * 0.025, 3) - 0.5) * 6;
+  // The starting hill, looking north over the Old Gate and the lake.
+  h += 10 * Math.exp(-((x - START.x) ** 2 + (z - START.z) ** 2) / 1800);
+  // Lake Mirra.
+  const dl = Math.hypot((x - LAKE.x) / 1.3, z - LAKE.z);
+  h -= 22 * smooth(LAKE.r, LAKE.r * 0.35, dl);
+  // Frostpeaks in the north: tall jagged mountains.
+  const north = smooth(-150, -300, z);
+  const ridge = 1 - Math.abs(fbm(x * 0.012 + 11, z * 0.012 + 5) * 2 - 1);
+  h += north * (ridge * ridge * 95 + 10);
+  // Ember Hills: big round hills.
+  h += smooth(150, 260, x) * fbm(x * 0.015 + 40, z * 0.015) * 40;
+  // Whisper Woods: gentle hollows.
+  h += smooth(-150, -260, x) * (fbm(x * 0.02, z * 0.02 + 9) - 0.4) * 14;
+  // Sunsand Shore: slopes down into the sea.
+  h = h * (1 - smooth(320, 400, z)) + smooth(330, 470, z) * -14 + (1 - smooth(330, 470, z)) * 0;
+  if (z > 330) h = Math.min(h, 6 - (z - 330) * 0.12);
+  // Mountain walls round the edge of the world (not the sea side).
+  const edge = Math.max(Math.abs(x), z < 0 ? -z : 0);
+  h += smooth(420, 495, edge) * (60 + ridge * 40);
+  return h;
+}
+
+const flatHeights = new Map<FlatSpot, number>();
+/** How high the ground is here. */
+export function terrainHeight(x: number, z: number): number {
+  let h = rawHeight(x, z);
+  for (const f of FLATS) {
+    const d = Math.hypot(x - f.x, z - f.z);
+    if (d > f.r) continue;
+    let target = flatHeights.get(f);
+    if (target === undefined) {
+      target = Math.max(2, rawHeight(f.x, f.z));
+      flatHeights.set(f, target);
+    }
+    h += (target - h) * smooth(f.r, f.r * 0.55, d);
+  }
+  return h;
+}
+
+// --- The ground mesh, and exact heights that match it --------------------------------------
+
+const N = 340;
+const STEP = (HALF * 2) / N;
+const grid = new Float32Array((N + 1) * (N + 1));
+
+/** Height of the drawn ground (the same triangles you see), so you never float or sink. */
+export function groundY(x: number, z: number): number {
+  const gx = (x + HALF) / STEP, gz = (z + HALF) / STEP;
+  const ix = Math.max(0, Math.min(N - 1, Math.floor(gx)));
+  const iz = Math.max(0, Math.min(N - 1, Math.floor(gz)));
+  const fx = Math.min(1, Math.max(0, gx - ix)), fz = Math.min(1, Math.max(0, gz - iz));
+  const a = grid[iz * (N + 1) + ix];
+  const b = grid[(iz + 1) * (N + 1) + ix];
+  const c = grid[(iz + 1) * (N + 1) + ix + 1];
+  const d = grid[iz * (N + 1) + ix + 1];
+  if (fx + fz <= 1) return a + (d - a) * fx + (b - a) * fz;
+  return c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
+}
+
+/** How steep the ground is here (0 = flat, 1 = 45 degrees). */
+export function slopeAt(x: number, z: number): number {
+  const e = 0.8;
+  const dx = groundY(x + e, z) - groundY(x - e, z);
+  const dz = groundY(x, z + e) - groundY(x, z - e);
+  return Math.hypot(dx, dz) / (2 * e);
+}
+
+// --- Toon materials ------------------------------------------------------------------------
+
+export const RAMP = (() => {
+  const t = new THREE.DataTexture(new Uint8Array([105, 105, 105, 255, 185, 185, 185, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
+  t.minFilter = t.magFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+})();
+const toonCache = new Map<string, THREE.MeshToonMaterial>();
+/** A cel-shaded material (flat bands of light and shadow). */
+export function toon(color: number | string, opts: THREE.MeshToonMaterialParameters = {}): THREE.MeshToonMaterial {
+  const key = `${color}|${JSON.stringify(opts)}`;
+  let m = toonCache.get(key);
+  if (!m) {
+    m = new THREE.MeshToonMaterial({ color, gradientMap: RAMP, ...opts });
+    toonCache.set(key, m);
+  }
+  return m;
+}
+export const INK = new THREE.MeshBasicMaterial({ color: 0x2c3a34, side: THREE.BackSide });
+
+/** A mesh with a dark outline round it. */
+export function inked(geo: THREE.BufferGeometry, material: THREE.Material, s = 1.06): THREE.Mesh {
+  const m = new THREE.Mesh(geo, material);
+  m.castShadow = true;
+  const o = new THREE.Mesh(geo, INK);
+  o.scale.setScalar(s);
+  m.add(o);
+  return m;
+}
+
+// --- Things you bump into (trees, towers, houses) ------------------------------------------
+
+export interface Obstacle {
+  x: number;
+  z: number;
+  r: number;
+  /** Height of the top above the ground under it. You can climb up and stand on top. */
+  top: number;
+  base: number;
+}
+const CELL = 16;
+const obstacleGrid = new Map<number, Obstacle[]>();
+const cellKey = (cx: number, cz: number) => cx * 10007 + cz;
+export function addObstacle(o: Obstacle) {
+  const x0 = Math.floor((o.x - o.r) / CELL), x1 = Math.floor((o.x + o.r) / CELL);
+  const z0 = Math.floor((o.z - o.r) / CELL), z1 = Math.floor((o.z + o.r) / CELL);
+  for (let cx = x0; cx <= x1; cx++)
+    for (let cz = z0; cz <= z1; cz++) {
+      const k = cellKey(cx, cz);
+      let list = obstacleGrid.get(k);
+      if (!list) obstacleGrid.set(k, (list = []));
+      list.push(o);
+    }
+}
+export function obstaclesNear(x: number, z: number): Obstacle[] {
+  return obstacleGrid.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL))) ?? [];
+}
+
+// --- Building the world ---------------------------------------------------------------------
+
+export interface AppleTree { x: number; z: number; y: number; apples: THREE.Mesh[]; regrowAt: number }
+export interface Pickup { id: "puffcap" | "emberPepper" | "frostmint" | "crystal"; mesh: THREE.Object3D; x: number; z: number; y: number; takenUntil: number }
+
+export interface BuiltWorld {
+  water: THREE.Mesh;
+  appleTrees: AppleTree[];
+  pickups: Pickup[];
+  fires: THREE.Mesh[];
+  spireTops: Map<string, THREE.Mesh>;
+  trialGlows: Map<string, THREE.Mesh>;
+}
+
+const rng = (() => {
+  let seed = 12345;
+  return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+})();
+
+export function buildWorld(scene: THREE.Scene): BuiltWorld {
+  // Ground heights.
+  for (let iz = 0; iz <= N; iz++)
+    for (let ix = 0; ix <= N; ix++) grid[iz * (N + 1) + ix] = terrainHeight(-HALF + ix * STEP, -HALF + iz * STEP);
+
+  // Ground mesh with soft colors: meadow greens, golden Ember grass, sand, rock and snow.
+  const geo = new THREE.PlaneGeometry(HALF * 2, HALF * 2, N, N);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const cols: number[] = [];
+  const grass = new THREE.Color(0x8cb960), grassD = new THREE.Color(0x5f914a), dry = new THREE.Color(0xb4c36a);
+  const ember = new THREE.Color(0xc9a85a), emberD = new THREE.Color(0xa4703e);
+  const woods = new THREE.Color(0x4f8040);
+  const sand = new THREE.Color(0xe2cf96), rock = new THREE.Color(0x9b9a8a), snow = new THREE.Color(0xf2f6f8), lakeBed = new THREE.Color(0x8a9a6a);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const ix = Math.round((x + HALF) / STEP), iz = Math.round((z + HALF) / STEP);
+    const y = grid[iz * (N + 1) + ix];
+    pos.setY(i, y);
+    const n = fbm(x * 0.06, z * 0.06, 3);
+    c.copy(grassD).lerp(grass, n).lerp(dry, Math.max(0, n - 0.62) * 1.6);
+    const em = smooth(150, 230, x);
+    if (em > 0) c.lerp(new THREE.Color().copy(emberD).lerp(ember, n), em);
+    const wd = smooth(-150, -240, x) * (1 - smooth(-150, -230, -z) * 0);
+    if (wd > 0) c.lerp(woods, wd * 0.6);
+    if (y < 1.6) c.lerp(sand, smooth(1.6, 0.6, y));
+    if (y < -1.5) c.copy(lakeBed);
+    const sl = slopeAtGrid(ix, iz);
+    if (sl > 0.75) c.lerp(rock, Math.min(1, (sl - 0.75) * 2.5));
+    if (y > SNOW_Y + n * 12 || (z < -200 && y > 22 + n * 10)) c.copy(snow);
+    cols.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+  const ground = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }));
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Water: the sea, and Lake Mirra (one big sheet at sea level).
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(HALF * 2.6, HALF * 2.6),
+    new THREE.MeshToonMaterial({ color: 0x6fb8d4, gradientMap: RAMP, transparent: true, opacity: 0.82 }),
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = WATER_Y;
+  scene.add(water);
+
+  const built: BuiltWorld = { water, appleTrees: [], pickups: [], fires: [], spireTops: new Map(), trialGlows: new Map() };
+  buildTrees(scene, built);
+  buildOldGate(scene);
+  buildVillage(scene);
+  buildSpires(scene, built);
+  buildTrials(scene, built);
+  buildCampfires(scene, built);
+  buildPickups(scene, built);
+  buildRocks(scene);
+  return built;
+}
+
+function slopeAtGrid(ix: number, iz: number) {
+  const g = (a: number, b: number) => grid[Math.max(0, Math.min(N, b)) * (N + 1) + Math.max(0, Math.min(N, a))];
+  const dx = g(ix + 1, iz) - g(ix - 1, iz);
+  const dz = g(ix, iz + 1) - g(ix, iz - 1);
+  return Math.hypot(dx, dz) / (2 * STEP);
+}
+
+/** Is this a good spot for a tree (dry, not too steep, not in a town)? */
+function treeSpot(x: number, z: number) {
+  const y = groundY(x, z);
+  if (y < 1.5 || y > SNOW_Y + 4 || slopeAt(x, z) > 0.7) return false;
+  if (Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < 45) return false;
+  if (Math.hypot(x - START.x, z - START.z) < 16) return false;
+  for (const f of [...SPIRES, ...TRIALS, ...CAMPFIRES]) if (Math.hypot(x - f.x, z - f.z) < 14) return false;
+  return true;
+}
+
+function buildTrees(scene: THREE.Scene, built: BuiltWorld) {
+  const MAX = 3200;
+  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff), MAX);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.3, 1, 7), toon(0x7a5a3e), MAX);
+  const pines = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 8), toon(0xffffff), MAX);
+  crowns.castShadow = trunks.castShadow = pines.castShadow = true;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  const col = new THREE.Color();
+  let nc = 0, np = 0, nt = 0;
+  const appleGeo = new THREE.SphereGeometry(0.22, 8, 6);
+  const appleMat = toon(0xd8402c);
+  for (let tries = 0; tries < 26000 && nt < MAX; tries++) {
+    const x = (rng() - 0.5) * (HALF * 2 - 80), z = (rng() - 0.5) * (HALF * 2 - 80);
+    const reg = regionAt(x, z);
+    const density = reg === "woods" ? 0.32 : reg === "frost" ? 0.55 : reg === "ember" ? 0.62 : reg === "shore" ? 0.7 : 0.52;
+    if (fbm(x * 0.02 + 9, z * 0.02) < density) continue;
+    if (!treeSpot(x, z)) continue;
+    const y = groundY(x, z);
+    const r = 1.6 + rng() * 1.7;
+    const pine = reg === "frost" || (reg === "woods" && rng() < 0.4) || y > 26;
+    if (pine) {
+      m4.compose(v.set(x, y + r * 1.9, z), q.identity(), s.set(r * 0.9, r * 2.8, r * 0.9));
+      pines.setMatrixAt(np, m4);
+      pines.setColorAt(np, col.setHex(reg === "frost" ? 0x4c7a62 : 0x3f7a4c).offsetHSL(0, 0, (rng() - 0.5) * 0.06));
+      np++;
+    } else {
+      m4.compose(v.set(x, y + r * 1.35, z), q.identity(), s.set(r, r * 1.1, r));
+      crowns.setMatrixAt(nc, m4);
+      const base = reg === "ember" ? 0xc8902e : reg === "woods" ? 0x4a8a48 : 0x5f9a52;
+      crowns.setColorAt(nc, col.setHex(base).offsetHSL((rng() - 0.5) * 0.03, 0, (rng() - 0.5) * 0.08));
+      nc++;
+      // Some meadow trees have apples you can pick.
+      if (reg === "meadow" && rng() < 0.22) {
+        const apples: THREE.Mesh[] = [];
+        for (let k = 0; k < 3; k++) {
+          const a = new THREE.Mesh(appleGeo, appleMat);
+          const ang = rng() * Math.PI * 2;
+          a.position.set(x + Math.cos(ang) * r * 0.85, y + r * (1.0 + rng() * 0.5), z + Math.sin(ang) * r * 0.85);
+          scene.add(a);
+          apples.push(a);
+        }
+        built.appleTrees.push({ x, z, y, apples, regrowAt: 0 });
+      }
+    }
+    m4.compose(v.set(x, y + r * 0.55, z), q.identity(), s.set(1, r * 1.1, 1));
+    trunks.setMatrixAt(nt, m4);
+    nt++;
+    addObstacle({ x, z, r: 0.45, top: pine ? r * 3 : r * 2.2, base: y });
+  }
+  crowns.count = nc;
+  pines.count = np;
+  trunks.count = nt;
+  scene.add(crowns, trunks, pines);
+}
+
+function buildRocks(scene: THREE.Scene) {
+  const MAX = 500;
+  const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), toon(0xa8a598), MAX);
+  rocks.castShadow = true;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  let n = 0;
+  for (let t = 0; t < 4000 && n < MAX; t++) {
+    const x = (rng() - 0.5) * 900, z = (rng() - 0.5) * 900;
+    if (!treeSpot(x, z) || fbm(x * 0.03 + 50, z * 0.03) < 0.6) continue;
+    const y = groundY(x, z), r = 0.6 + rng() * 1.6;
+    q.setFromEuler(new THREE.Euler(rng(), rng() * 6, rng()));
+    m4.compose(v.set(x, y + r * 0.3, z), q, s.set(r * 1.2, r * 0.8, r));
+    rocks.setMatrixAt(n++, m4);
+    addObstacle({ x, z, r: r * 0.9, top: r * 1.0, base: y });
+  }
+  rocks.count = n;
+  scene.add(rocks);
+}
+
+/** The Old Gate: ancient stone ruins on the hill below the start (from picture #5). */
+function buildOldGate(scene: THREE.Scene) {
+  const stone = toon(0xc3bcaa), moss = toon(0x78a85a);
+  const gate = new THREE.Group();
+  const gx = OLD_GATE.x, gz = OLD_GATE.z, gy = groundY(gx, gz);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, rz = 0, m: THREE.Material = stone) => {
+    const b = inked(new THREE.BoxGeometry(w, h, d), m, 1.03);
+    b.position.set(x, y, z);
+    b.rotation.z = rz;
+    gate.add(b);
+  };
+  box(1.6, 9, 1.6, -3.2, 4.5, 0);
+  box(1.6, 7, 1.6, 3.2, 3.5, 0);
+  box(8.4, 1.4, 1.8, 0.2, 9.4, 0, -0.06);
+  box(1.8, 0.5, 2, -3.2, 9.4, 0, 0, moss);
+  box(1.3, 4, 1.3, 8, 2, 3);
+  box(1.3, 2.4, 1.3, -8, 1.2, -2.5);
+  box(3, 1, 1.4, 6, 0.4, -4, 0.3);
+  gate.position.set(gx, gy - 0.3, gz);
+  gate.rotation.y = 0.35;
+  scene.add(gate);
+  const rot = (x: number, z: number) => ({ x: gx + x * Math.cos(0.35) + z * Math.sin(0.35), z: gz - x * Math.sin(0.35) + z * Math.cos(0.35) });
+  for (const [x, z, h] of [[-3.2, 0, 9.5], [3.2, 0, 7.5], [8, 3, 4], [-8, -2.5, 2.4]]) {
+    const p = rot(x, z);
+    addObstacle({ x: p.x, z: p.z, r: 1.0, top: h, base: gy });
+  }
+}
+
+/** Kettleford: round cottages with cone roofs round a campfire. */
+function buildVillage(scene: THREE.Scene) {
+  const walls = [0xf0e2c4, 0xe8d0a8, 0xf4ead8, 0xdcc49a];
+  const roofs = [0xc4583a, 0x5a7ab8, 0x8a5a9a, 0xd89a3a];
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.3;
+    const x = VILLAGE.x + Math.cos(a) * 24, z = VILLAGE.z + Math.sin(a) * 24;
+    const y = groundY(x, z);
+    const g = new THREE.Group();
+    const wall = inked(new THREE.CylinderGeometry(3.2, 3.4, 4, 16), toon(walls[i % 4]), 1.03);
+    wall.position.y = 2;
+    const roof = inked(new THREE.ConeGeometry(4.2, 3.4, 16), toon(roofs[i % 4]), 1.03);
+    roof.position.y = 5.6;
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.2, 0.3), toon(0x6a4a2e));
+    door.position.set(0, 1.1, 3.25);
+    const win = new THREE.Mesh(new THREE.CircleGeometry(0.45, 12), new THREE.MeshBasicMaterial({ color: 0xffe9a0 }));
+    win.position.set(1.8, 2.6, 2.75);
+    win.rotation.y = 0.55;
+    g.add(wall, roof, door, win);
+    g.position.set(x, y - 0.1, z);
+    g.lookAt(VILLAGE.x, y, VILLAGE.z);
+    scene.add(g);
+    addObstacle({ x, z, r: 3.5, top: 4, base: y });
+  }
+  // A signpost.
+  const post = inked(new THREE.BoxGeometry(0.25, 2.2, 0.25), toon(0x7a5a3e));
+  const sign = inked(new THREE.BoxGeometry(1.8, 0.7, 0.12), toon(0xc8a070));
+  const sx = VILLAGE.x + 10, sz = VILLAGE.z + 10, sy = groundY(sx, sz);
+  post.position.set(sx, sy + 1.1, sz);
+  sign.position.set(sx, sy + 1.9, sz);
+  scene.add(post, sign);
+}
+
+/** Lookout Spires: tall stone towers. Climb to the top to fill in the map. */
+function buildSpires(scene: THREE.Scene, built: BuiltWorld) {
+  for (const s of SPIRES) {
+    const y = groundY(s.x, s.z);
+    const g = new THREE.Group();
+    const tower = inked(new THREE.CylinderGeometry(2.4, 3.6, s.height, 10), toon(0xb8b0a0), 1.03);
+    tower.position.y = s.height / 2;
+    g.add(tower);
+    for (let k = 1; k < 5; k++) {
+      const ring = inked(new THREE.TorusGeometry(3.6 - k * 0.24, 0.25, 6, 20), toon(0x8a8478), 1.05);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = (s.height / 5) * k;
+      g.add(ring);
+    }
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 2.6, 0.8, 12), toon(0x9a9284));
+    top.position.y = s.height + 0.4;
+    g.add(top);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), new THREE.MeshBasicMaterial({ color: 0x7fd8ff }));
+    gem.position.y = s.height + 2.6;
+    g.add(gem);
+    g.position.set(s.x, y, s.z);
+    scene.add(g);
+    built.spireTops.set(s.id, gem);
+    addObstacle({ x: s.x, z: s.z, r: 3.3, top: s.height + 0.8, base: y });
+  }
+}
+
+/** Trial Stones: glowing stone arches. Each holds a challenge and a Spirit Orb. */
+function buildTrials(scene: THREE.Scene, built: BuiltWorld) {
+  for (const t of TRIALS) {
+    const y = groundY(t.x, t.z);
+    const g = new THREE.Group();
+    const stone = toon(0x5a6470);
+    const l = inked(new THREE.BoxGeometry(0.9, 4.2, 0.9), stone, 1.04);
+    l.position.set(-1.6, 2.1, 0);
+    const r = inked(new THREE.BoxGeometry(0.9, 4.2, 0.9), stone, 1.04);
+    r.position.set(1.6, 2.1, 0);
+    const top = inked(new THREE.BoxGeometry(4.4, 0.8, 1.1), stone, 1.04);
+    top.position.set(0, 4.5, 0);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 3.6), new THREE.MeshBasicMaterial({ color: 0x6ff0e0, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
+    glow.position.set(0, 2.0, 0);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(4, 4.4, 0.4, 20), toon(0x8a92a0));
+    base.position.y = 0.1;
+    g.add(base, l, r, top, glow);
+    g.position.set(t.x, y, t.z);
+    g.rotation.y = Math.atan2(START.x - t.x, START.z - t.z);
+    scene.add(g);
+    built.trialGlows.set(t.id, glow);
+  }
+}
+
+function buildCampfires(scene: THREE.Scene, built: BuiltWorld) {
+  for (const c of CAMPFIRES) {
+    const y = groundY(c.x, c.z);
+    const g = new THREE.Group();
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), toon(0x8a8a82));
+      st.position.set(Math.cos(a) * 0.9, 0.15, Math.sin(a) * 0.9);
+      g.add(st);
+    }
+    for (let k = 0; k < 3; k++) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 6), toon(0x6a4a2e));
+      log.rotation.z = Math.PI / 2;
+      log.rotation.y = (k / 3) * Math.PI;
+      log.position.y = 0.2;
+      g.add(log);
+    }
+    const fire = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 8), new THREE.MeshBasicMaterial({ color: 0xffa03a, transparent: true, opacity: 0.9 }));
+    fire.position.y = 0.75;
+    g.add(fire);
+    g.position.set(c.x, y, c.z);
+    scene.add(g);
+    built.fires.push(fire);
+  }
+}
+
+/** Mushrooms, peppers, mint and crystals scattered round the land. */
+function buildPickups(scene: THREE.Scene, built: BuiltWorld) {
+  const make = (id: Pickup["id"]): THREE.Object3D => {
+    const g = new THREE.Group();
+    if (id === "puffcap") {
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.3, 6), toon(0xf4ead8));
+      stem.position.y = 0.15;
+      const cap = inked(new THREE.SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), toon(0xe06a4a), 1.1);
+      cap.position.y = 0.28;
+      g.add(stem, cap);
+    } else if (id === "emberPepper") {
+      const p = inked(new THREE.ConeGeometry(0.12, 0.45, 8), toon(0xe8402a), 1.1);
+      p.rotation.z = Math.PI;
+      p.position.y = 0.3;
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 4), toon(0x4f8a3a));
+      leaf.scale.set(1, 0.4, 1);
+      leaf.position.y = 0.06;
+      g.add(p, leaf);
+    } else if (id === "frostmint") {
+      for (let k = 0; k < 5; k++) {
+        const l = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 4), toon(0x8ae0d0, { emissive: 0x2a6a6a }));
+        l.scale.set(0.6, 1.4, 0.3);
+        l.position.set(Math.cos(k * 1.3) * 0.12, 0.18, Math.sin(k * 1.3) * 0.12);
+        l.rotation.z = Math.cos(k) * 0.5;
+        g.add(l);
+      }
+    } else {
+      const c = inked(new THREE.OctahedronGeometry(0.35, 0), toon(0x9a7aff, { emissive: 0x4a2aa0 }), 1.08);
+      c.position.y = 0.4;
+      c.scale.y = 1.6;
+      g.add(c);
+    }
+    return g;
+  };
+  for (let t = 0; t < 6000 && built.pickups.length < 420; t++) {
+    const x = (rng() - 0.5) * 900, z = (rng() - 0.5) * 900;
+    const y = groundY(x, z);
+    if (y < 1 || slopeAt(x, z) > 0.8) continue;
+    const reg = regionAt(x, z);
+    const id: Pickup["id"] | undefined =
+      reg === "frost" ? (rng() < 0.75 ? "frostmint" : "crystal") :
+      reg === "ember" ? (rng() < 0.7 ? "emberPepper" : "crystal") :
+      reg === "woods" ? "puffcap" :
+      rng() < 0.6 ? "puffcap" : rng() < 0.5 ? "crystal" : undefined;
+    if (!id || (id === "crystal" && slopeAt(x, z) < 0.3 && rng() < 0.6)) continue;
+    const mesh = make(id);
+    mesh.position.set(x, y, z);
+    scene.add(mesh);
+    built.pickups.push({ id, mesh, x, z, y, takenUntil: 0 });
+  }
+}
