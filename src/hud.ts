@@ -82,6 +82,7 @@ const HOW_TO_USE = [
   "📜 STARFALL QUESTS: 16 new quests on the Starfall Isles, 2 on each island. Some want the new northern materials!",
   "💎 DIAMOND SWORD: at the Star Forge. Sword hits do 8 times the damage! Costs 800 coins + 5 Diamonds + 6 Mithril.",
   "👑 BOSSES live in dungeons, each with 2 little helpers: the Goblin King (GOBLIN KING'S THRONE, Greenmeadow), Orc Warlord (DRAGON'S LAIR), Volcano Wraith (MAGMA DEPTHS) and Frost Giant (FROZEN TOMB, Glacier Gate). Beat one for 300 coins, Diamonds and an extra heart!",
+  "🆕 NEW UPGRADES: Gold Finder (2× chest gold) and Heart Locket (+2 hearts) at the Grand Bazaar; Boss Slayer Medal (2× damage to bosses) at Dragon Village; Gem Sense (3× Diamonds when mining) at the Star Forge. Gold is rare: only some chests have any.",
   "❄️ It's always snowing on Glacier Gate! Some other islands have things falling that match their names: snow on Frostpeak, stars on Starfall Isle, meteors at Meteor Crater, rain on Cloud Peak, sprinkles on Candy Isle, confetti on Rainbow Isle, and more.",
   "🗺 The map (M) shows just the place you're in: the home islands, Starter Isle, or the far island you warped to.",
   "🌀 WARP STONES: Every island has a glowing purple warp stone. Press J anywhere outside (or press E at a warp stone), then pick any island to warp there. The eight FAR islands (Frostpeak, Whale Rock, Sunstone Isle, Mushroom Marsh, Coral Reef, Lantern Isle, Pebble Cove and Dragon's Rest) are far, far away with no bridges: warping is the only way to get there!",

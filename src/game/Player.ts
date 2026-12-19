@@ -152,21 +152,102 @@ export class Player {
     this.updateShieldVisibility();
   }
 
-  /** Show armor: plain grey, or an armor set's colors. */
-  setWearingArmor(wearing: boolean, colors?: { body: number; shoulder: number; trim: number }) {
+  /** Show armor: a full suit (chest, shoulders, belt, arm and leg guards), in plain steel or an armor set's own look. */
+  setWearingArmor(wearing: boolean, suit?: { id: string; colors: { body: number; shoulder: number; trim: number } }) {
+    const key = suit ? suit.id : "plain";
+    if (this.armorKey !== key) {
+      this.armorKey = key;
+      this.buildArmor(key, suit?.colors ?? { body: 0x9aa3ab, shoulder: 0xb9c3c9, trim: 0xd6a832 });
+    }
     this.rig.armor.visible = wearing;
-    const c = colors ?? { body: 0x9aa3ab, shoulder: 0xb9c3c9, trim: 0xd6a832 };
-    const key = `${c.body}-${c.shoulder}-${c.trim}`;
-    if (this.armorColors === key) return;
-    this.armorColors = key;
-    const [body, shoulderL, shoulderR, trim] = this.rig.armor.children as THREE.Mesh[];
-    body.material = new THREE.MeshStandardMaterial({ color: c.body, roughness: 0.6, metalness: 0.2, flatShading: true });
-    const shoulder = new THREE.MeshStandardMaterial({ color: c.shoulder, roughness: 0.6, metalness: 0.2, flatShading: true });
-    shoulderL.material = shoulder;
-    shoulderR.material = shoulder;
-    trim.material = new THREE.MeshStandardMaterial({ color: c.trim, roughness: 0.5, metalness: 0.3, flatShading: true });
+    for (const g of this.armorLimbs) g.visible = wearing;
   }
-  private armorColors = "";
+  private armorKey = "";
+  private armorLimbs: THREE.Group[] = [];
+
+  private buildArmor(id: string, c: { body: number; shoulder: number; trim: number }) {
+    // Clear the old armor.
+    this.rig.armor.clear();
+    for (const g of this.armorLimbs) g.parent?.remove(g);
+    this.armorLimbs = [];
+    const cloth = id === "leather" || id === "pirateSuit" || id === "featherSuit";
+    const shiny = !cloth;
+    const glow = id === "lavaSuit" || id === "auroraSuit" || id === "starSuit" || id === "crystalSuit" || id === "shadowSuit";
+    const m = (color: number, emissive = false) =>
+      new THREE.MeshStandardMaterial({
+        color,
+        roughness: shiny ? 0.35 : 0.85,
+        metalness: shiny ? (id === "mithrilSuit" || id === "goldSuit" || id === "plain" ? 0.7 : 0.4) : 0,
+        flatShading: true,
+        ...(emissive ? { emissive: color, emissiveIntensity: 0.6 } : {}),
+      });
+    const body = m(c.body);
+    const shoulder = m(c.shoulder);
+    const trim = m(c.trim, glow);
+    const box = (parent: THREE.Object3D, w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number, rz = 0) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+      mesh.position.set(x, y, z);
+      mesh.rotation.z = rz;
+      mesh.castShadow = true;
+      parent.add(mesh);
+      return mesh;
+    };
+    const a = this.rig.armor;
+    // Chest plate, with a raised middle and a belt with a buckle.
+    box(a, 0.72, 0.64, 0.5, body, 0, 0.86, 0);
+    box(a, 0.4, 0.4, 0.06, shoulder, 0, 0.86, 0.26);
+    box(a, 0.74, 0.1, 0.52, trim, 0, 0.56, 0);
+    box(a, 0.14, 0.12, 0.06, m(c.trim, true), 0, 0.56, 0.27);
+    // A skirt of plates over the hips (a long coat for the pirate).
+    if (id === "pirateSuit") {
+      box(a, 0.7, 0.5, 0.48, body, 0, 0.3, -0.02);
+      for (const y of [0.98, 0.84, 0.7]) box(a, 0.06, 0.06, 0.04, trim, 0.12, y, 0.27);
+    } else {
+      for (const x of [-0.22, 0, 0.22]) box(a, 0.22, 0.22, 0.5, cloth ? body : shoulder, x, 0.4, 0);
+    }
+    // Big shoulder pads.
+    for (const s of [-1, 1]) {
+      box(a, 0.3, 0.16, 0.36, shoulder, s * 0.43, 1.16, 0);
+      box(a, 0.32, 0.05, 0.38, trim, s * 0.43, 1.08, 0);
+    }
+    // The emblem on the chest.
+    if (id === "starSuit") {
+      box(a, 0.22, 0.06, 0.04, trim, 0, 0.88, 0.3);
+      box(a, 0.06, 0.22, 0.04, trim, 0, 0.88, 0.3);
+      box(a, 0.16, 0.06, 0.04, trim, 0, 0.88, 0.3, Math.PI / 4);
+      box(a, 0.16, 0.06, 0.04, trim, 0, 0.88, 0.3, -Math.PI / 4);
+    } else if (id === "rainbowSuit") {
+      [0xff4a4a, 0xff9a3a, 0xffe84a, 0x4ad96a, 0x4aa0ff, 0xa06aff].forEach((col, k) => box(a, 0.72, 0.06, 0.04, m(col), 0, 1.04 - k * 0.07, 0.26));
+    } else {
+      box(a, 0.16, 0.16, 0.04, trim, 0, 0.9, 0.3, Math.PI / 4);
+    }
+    // Special touches for some suits.
+    if (id === "dragonSuit" || id === "lavaSuit") {
+      // Spikes down the back and on the shoulders.
+      for (const y of [1.05, 0.85, 0.65]) box(a, 0.08, 0.16, 0.12, trim, 0, y, -0.3).rotation.x = -0.4;
+      for (const s of [-1, 1]) box(a, 0.08, 0.2, 0.08, trim, s * 0.5, 1.26, 0);
+    }
+    if (id === "featherSuit") for (const s of [-1, 1]) for (const k of [0, 1, 2]) box(a, 0.06, 0.32, 0.12, m(k === 1 ? c.trim : 0xffffff), s * (0.38 + k * 0.08), 1.3, -0.05, s * (0.3 + k * 0.25));
+    if (id === "crystalSuit" || id === "frostSuit" || id === "auroraSuit") for (const s of [-1, 1]) for (const k of [0, 1]) box(a, 0.08, 0.26 - k * 0.08, 0.08, trim, s * (0.38 + k * 0.1), 1.28 - k * 0.04, 0, s * 0.25);
+    if (id === "shadowSuit" || id === "starSuit" || id === "goldSuit") box(a, 0.66, 0.9, 0.04, m(id === "goldSuit" ? 0xc0392b : c.shoulder), 0, 0.62, -0.28); // a cape
+    if (id === "chainmail") for (let y = 0.62; y < 1.05; y += 0.1) box(a, 0.74, 0.02, 0.52, shoulder, 0, y, 0);
+    // Arm guards (they swing with your arms): a sleeve and a bracer at the wrist.
+    for (const arm of [this.rig.armL, this.rig.armR]) {
+      const g = new THREE.Group();
+      box(g, 0.22, 0.3, 0.26, body, 0, -0.2, 0);
+      box(g, 0.2, 0.14, 0.24, trim, 0, -0.52, 0);
+      arm.add(g);
+      this.armorLimbs.push(g);
+    }
+    // Leg guards (they swing with your legs): a shin plate and a knee cap.
+    for (const leg of [this.rig.legL, this.rig.legR]) {
+      const g = new THREE.Group();
+      box(g, 0.25, 0.3, 0.28, cloth ? body : shoulder, 0, -0.25, 0.01);
+      box(g, 0.2, 0.1, 0.06, trim, 0, -0.08, 0.15);
+      leg.add(g);
+      this.armorLimbs.push(g);
+    }
+  }
 
   /** Armor stopped a hit: no damage, just a little push back. */
   shrugOff(fromX: number, fromZ: number, now: number) {

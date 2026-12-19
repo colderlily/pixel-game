@@ -363,7 +363,7 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
 const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyS", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyN", "KeyM", "KeyL"];
 const SHOP_PAGES: ShopPage[] = ["BUY", "SELL", "UPGRADES", "HATS"];
 /** Really rare finds when a boulder breaks (twice as likely down in the cave). */
-const GOLD_CHANCE = 0.015;
+const GOLD_CHANCE = 0.004; // gold is rare!
 const EMERALD_CHANCE = 0.005;
 /** Fool's gold looks like gold but is nearly worthless, and it's much easier to find. */
 const FOOLS_GOLD_CHANCE = 0.035;
@@ -1323,7 +1323,7 @@ export class Game {
       this.registry.set("armorEquipped", false);
     }
     const armor = this.registry.get("armorEquipped") === true;
-    this.player.setWearingArmor(armor || !!wornSuit(), wornSuit()?.colors);
+    this.player.setWearingArmor(armor || !!wornSuit(), wornSuit());
     this.registry.set("armorEquipped", armor);
     const shield = this.registry.get("shieldRaised") === true && (inventory.shield > 0 || selected === "shield");
     this.player.setShieldRaised(shield);
@@ -2199,6 +2199,11 @@ export class Game {
     this.setMessage("Yum! You ate some food and got back 1 heart.");
   }
 
+  /** The Boss Slayer Medal: double damage to bosses. */
+  private bossBoost(enemy: Enemy): number {
+    return enemy.boss && upgradeActive("bossBane") ? 2 : 1;
+  }
+
   private swingSword() {
     const p = this.player;
     if (!p.canSlash(this.now)) return;
@@ -2211,7 +2216,7 @@ export class Game {
       const d = Math.hypot(dx, dz);
       if (d >= SLASH_RADIUS) continue;
       if (d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < SLASH_ARC_COS) continue;
-      enemy.takeDamage(this.swordBoost(), p.pos.x, p.pos.z, this.now);
+      enemy.takeDamage(this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
     this.hitDummies(false, this.swordBoost());
@@ -2706,7 +2711,7 @@ export class Game {
     this.floatText("SLAM!", p.pos.x, 2.2, p.pos.z, "#ffb347", 700);
     for (const enemy of this.fightEnemies) {
       if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
-      enemy.takeDamage(damage, p.pos.x, p.pos.z, this.now);
+      enemy.takeDamage(damage * this.bossBoost(enemy), p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
     this.hitDummies(true, damage);
@@ -2718,7 +2723,7 @@ export class Game {
     playSpin();
     for (const enemy of this.fightEnemies) {
       if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
-      enemy.takeDamage(SPIN_DAMAGE * this.swordBoost(), p.pos.x, p.pos.z, this.now);
+      enemy.takeDamage(SPIN_DAMAGE * this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z, this.now);
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
     this.hitDummies(true, SPIN_DAMAGE * this.swordBoost());
@@ -2949,7 +2954,7 @@ export class Game {
         ]
       : [];
     // Diamonds: the rarest ore of all, in any boulder (a bit more often up north).
-    const diamond: [InventoryItemId, number, number, number] = ["diamond", (north ? 0.025 : 0.008) * luck, 1, 1];
+    const diamond: [InventoryItemId, number, number, number] = ["diamond", (north ? 0.025 : 0.008) * luck * (upgradeActive("gemSense") ? 3 : 1), 1, 1];
     this.gainMaterials([coal, ["copper", 0.25 * deep, 1, 2], ["iron", 0.15 * deep, 1, 1], ["crystal", 0.03 * luck, 1, 1], ...northMats, diamond], boulder.x, boulder.z);
     inventory = this.inventory;
     const rocks = inventory.rock;
@@ -3530,7 +3535,7 @@ export class Game {
   private startTryOn(hat?: HatId, suit?: SuitId) {
     this.tryOn = { hat, suit };
     this.player.setHat(hat ?? wornHat());
-    if (suit) this.player.setWearingArmor(true, SUITS.find((x) => x.id === suit)?.colors);
+    if (suit) this.player.setWearingArmor(true, SUITS.find((x) => x.id === suit));
     else this.applyEquipment();
   }
 
@@ -3713,9 +3718,10 @@ export class Game {
     this.takeMats(u.mats);
     this.registry.set("coins", changeCoins(coins, -u.price));
     addUpgrade(u.id);
-    if (u.id === "heart") {
-      addBonusMaxHp(1);
-      this.player.maxHp += 1;
+    if (u.id === "heart" || u.id === "heartLocket") {
+      const hearts = u.id === "heartLocket" ? 2 : 1;
+      addBonusMaxHp(hearts);
+      this.player.maxHp += hearts;
       this.player.heal(this.player.maxHp);
     }
     this.applyUpgrades();
@@ -3986,7 +3992,7 @@ export class Game {
     this.player.canDoubleJump = hasPerk("doubleJump");
     this.player.jumpBoost = upgradeActive("springs") ? 1.45 : 1;
     this.player.setHat(wornHat());
-    this.player.setWearingArmor(this.registry.get("armorEquipped") === true || !!wornSuit(), wornSuit()?.colors);
+    this.player.setWearingArmor(this.registry.get("armorEquipped") === true || !!wornSuit(), wornSuit());
   }
 
   /** Tapped something to sell: open the "how many?" box. */
@@ -4442,13 +4448,15 @@ export class Game {
       const stacks = level ? 5 + level + (upgradeActive("treasureCompass") ? 2 : 0) : rng.pick([3, 4, 4, 5, 5, 6]);
       // Sometimes a house chest has something rare in it too.
       if (!level && rng.frac() < 0.4) {
-        const [id, min, max] = rng.pick<[InventoryItemId, number, number]>([["gold", 1, 3], ["emerald", 1, 1], ["crystal", 1, 2], ["goldenApple", 1, 1], ["strengthPotion", 1, 1]]);
+        const [id, min, max] = rng.pick<[InventoryItemId, number, number]>([["emerald", 1, 1], ["crystal", 1, 2], ["goldenApple", 1, 1], ["strengthPotion", 1, 1]]);
         loot[rng.between(0, CHEST_SLOTS - 1)] = { id, count: rng.between(min, max) };
       }
-      // Every dungeon chest always has a big pile of gold, bigger for harder dungeons and higher levels.
-      if (level) {
-        const gold = rng.between(3 * level, 6 * level) + Math.floor(playerLevel() / 2);
-        loot[rng.between(0, CHEST_SLOTS - 1)] = { id: "gold", count: gold };
+      // Gold is rare: only some chests have any (dungeon chests more often), and just a little.
+      const goldBoost = upgradeActive("goldFinder") ? 2 : 1;
+      if (rng.frac() < (level ? 0.35 : 0.1)) {
+        let slot = rng.between(0, CHEST_SLOTS - 1);
+        while (loot[slot]) slot = (slot + 1) % CHEST_SLOTS;
+        loot[slot] = { id: "gold", count: (level ? rng.between(1, Math.max(1, level - 1)) : 1) * goldBoost };
       }
       for (let k = 0; k < stacks && pool.length; k++) {
         const [id, min, max] = pool.splice(rng.between(0, pool.length - 1), 1)[0];
