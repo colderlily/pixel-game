@@ -346,12 +346,50 @@ export function buildWorld(scene: THREE.Scene): BuiltWorld {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // Water: the sea, and Lake Mirra (one big sheet at sea level).
+  // Water: the sea, and Lake Mirra (one big sheet at sea level). Each corner knows how deep
+  // the water is there, so it's turquoise and foamy by the shore and deep blue far out.
+  const wgeo = new THREE.PlaneGeometry(HALF * 2.6, HALF * 2.6, 340, 340);
+  wgeo.rotateX(-Math.PI / 2);
+  const wp = wgeo.attributes.position as THREE.BufferAttribute;
+  const depth = new Float32Array(wp.count);
+  for (let i = 0; i < wp.count; i++) depth[i] = Math.max(-4, Math.min(30, WATER_Y - groundY(wp.getX(i), wp.getZ(i))));
+  wgeo.setAttribute("aDepth", new THREE.BufferAttribute(depth, 1));
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(HALF * 2.6, HALF * 2.6),
-    new THREE.MeshToonMaterial({ color: 0x6fb8d4, gradientMap: RAMP, transparent: true, opacity: 0.82 }),
+    wgeo,
+    new THREE.ShaderMaterial({
+      transparent: true, fog: true,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uLight: { value: 1 } }]),
+      vertexShader: "uniform float uTime; attribute float aDepth; varying float vD; varying vec3 vW;\n" + THREE.ShaderChunk.fog_pars_vertex + `
+        void main(){
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          float k = clamp(aDepth * 0.5, 0.0, 1.0);
+          w.y += (sin(w.x * 0.21 + uTime * 1.2) + sin(w.z * 0.17 + uTime * 0.9)) * 0.06 * k;
+          vD = aDepth; vW = w.xyz;
+          vec4 mvPosition = viewMatrix * w;
+          gl_Position = projectionMatrix * mvPosition;` + THREE.ShaderChunk.fog_vertex + "}",
+      fragmentShader: "uniform float uTime, uLight; varying float vD; varying vec3 vW;\n" + THREE.ShaderChunk.fog_pars_fragment + `
+        void main(){
+          vec3 shallow = vec3(0.42, 0.86, 0.80), mid = vec3(0.24, 0.64, 0.78), deep = vec3(0.12, 0.38, 0.60);
+          vec3 c = mix(shallow, mid, smoothstep(0.0, 3.0, vD));
+          c = mix(c, deep, smoothstep(3.0, 14.0, vD));
+          // Toon wave bands drifting across the water.
+          float w = sin(vW.x * 0.33 + uTime * 1.3) * sin(vW.z * 0.29 - uTime * 1.1) + 0.6 * sin((vW.x + vW.z) * 0.12 + uTime * 0.7);
+          c += vec3(0.07, 0.09, 0.09) * step(0.95, w);
+          c -= vec3(0.03, 0.04, 0.03) * step(w, -1.05);
+          // White foam that laps at the shore.
+          float lap = 0.45 + 0.2 * sin(uTime * 1.4 + vW.x * 0.15 + vW.z * 0.11);
+          float foam = 1.0 - smoothstep(lap, lap + 0.18, vD);
+          float rings = step(0.55, sin(vD * 5.0 - uTime * 2.2)) * (1.0 - smoothstep(0.3, 1.6, vD));
+          float f = max(foam, rings * 0.7);
+          c = mix(c, vec3(0.97, 0.99, 1.0), f);
+          // Sun sparkles.
+          vec2 cell = floor(vW.xz * 1.3);
+          float r = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+          c += vec3(1.0, 0.96, 0.82) * step(0.986, r) * step(0.7, sin(uTime * 3.0 + r * 50.0)) * uLight;
+          c *= uLight;
+          gl_FragColor = vec4(c, mix(0.72, 0.93, smoothstep(0.0, 5.0, vD)) + f * 0.2);` + THREE.ShaderChunk.fog_fragment + "}",
+    }),
   );
-  water.rotation.x = -Math.PI / 2;
   water.position.y = WATER_Y;
   scene.add(water);
 

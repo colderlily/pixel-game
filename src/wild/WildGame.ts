@@ -8,6 +8,7 @@ import {
   featherSpots, LAIRS, slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, type Lair, type WardenId, VILLAGE, WATER_Y, type BuiltWorld, type Obstacle, type Region, type TrialKind, type TrialStone,
 } from "./world";
 import { Wildlife } from "./wildlife";
+import { Atmosphere, type AirKind } from "./atmosphere";
 import { ARMORS, ARROWS, BOWS, CHESTS, WEAPONS, WIND_WALL, type ArmorId, type ArrowId, type BowId, type GearId, type WeaponId } from "./gear";
 
 // --- Items ----------------------------------------------------------------------------------
@@ -364,7 +365,10 @@ export class WildGame {
     hor: { value: new THREE.Color(0xd3e6e8) },
     warm: { value: new THREE.Color(0xfff1cf) },
     sd: { value: new THREE.Vector3(0, 1, 0) },
+    md: { value: new THREE.Vector3(0, 1, 0) },
+    night: { value: 0 },
   };
+  private air!: Atmosphere;
   private sky: THREE.Mesh;
   private clouds: THREE.Group[] = [];
   private world: BuiltWorld;
@@ -496,7 +500,20 @@ export class WildGame {
       new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false, uniforms: this.skyUniforms,
         vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-        fragmentShader: "uniform vec3 top,mid,hor,warm,sd; varying vec3 vP; void main(){ float y=max(vP.y,0.0); vec3 c=mix(hor,mid,smoothstep(0.0,0.18,y)); c=mix(c,top,smoothstep(0.18,0.7,y)); float s=max(dot(vP,sd),0.0); c=mix(c,warm,pow(s,6.0)*0.55); c+=vec3(1.0,0.97,0.88)*smoothstep(0.9975,0.999,s); gl_FragColor=vec4(c,1.0); }",
+        fragmentShader: `uniform vec3 top,mid,hor,warm,sd,md; uniform float night; varying vec3 vP;
+          void main(){
+            float y=max(vP.y,0.0); vec3 c=mix(hor,mid,smoothstep(0.0,0.18,y)); c=mix(c,top,smoothstep(0.18,0.7,y));
+            float s=max(dot(vP,sd),0.0); c=mix(c,warm,pow(s,6.0)*0.55);
+            c+=vec3(1.0,0.97,0.88)*smoothstep(0.9975,0.999,s)*(1.0-night);
+            // Twinkling stars at night.
+            vec3 p=vP*260.0; vec3 cell=floor(p); float h=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
+            float star=step(0.993,h)*smoothstep(0.32,0.0,length(fract(p)-0.5))*(0.6+0.4*sin(h*500.0));
+            c+=vec3(star)*night*smoothstep(0.02,0.2,vP.y);
+            // The moon, with a soft glow.
+            float m=max(dot(vP,md),0.0);
+            c+=vec3(0.95,0.96,1.0)*smoothstep(0.9988,0.9992,m)*night + vec3(0.3,0.35,0.5)*pow(m,60.0)*night*0.5;
+            gl_FragColor=vec4(c,1.0);
+          }`,
       }),
     );
     this.sky.renderOrder = -10;
@@ -518,6 +535,7 @@ export class WildGame {
     this.buildWanda();
     this.buildPip();
     this.wildlife = new Wildlife(this.scene);
+    this.air = new Atmosphere(this.scene);
 
     this.hero = buildHero();
     this.scene.add(this.hero.root);
@@ -2227,6 +2245,17 @@ export class WildGame {
     const beam = new THREE.CylinderGeometry(0.12, 0.12, 14, 6, 1, true);
     const gold = new THREE.MeshBasicMaterial({ color: 0xfff0a0 });
     const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff6c0, transparent: true, opacity: 0.25, depthWrite: false });
+    // A soft golden glow round each feather.
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 64;
+    const cx = cv.getContext("2d")!;
+    const grad = cx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, "rgba(255,240,170,0.9)");
+    grad.addColorStop(0.4, "rgba(255,220,120,0.35)");
+    grad.addColorStop(1, "rgba(255,220,120,0)");
+    cx.fillStyle = grad;
+    cx.fillRect(0, 0, 64, 64);
+    const haloMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), blending: THREE.AdditiveBlending, depthWrite: false });
     featherSpots().forEach((p, i) => {
       const g = new THREE.Group();
       const v = new THREE.Mesh(vane, gold);
@@ -2236,7 +2265,10 @@ export class WildGame {
       const b = new THREE.Mesh(beam, beamMat);
       b.position.y = 7;
       b.name = "beam";
-      g.add(v, q, b);
+      const halo = new THREE.Sprite(haloMat);
+      halo.scale.setScalar(2.2);
+      halo.position.y = 0.1;
+      g.add(v, q, b, halo);
       g.position.set(p.x, groundY(p.x, p.z) + 1.3, p.z);
       g.visible = !this.feathers.has(i);
       this.scene.add(g);
@@ -3019,12 +3051,16 @@ export class WildGame {
     const sunDir = new THREE.Vector3(Math.sin(a) * 0.7, Math.cos(a), -0.55).normalize();
     if (sunDir.y < 0.05) sunDir.y = 0.05;
     this.skyUniforms.sd.value.copy(sunDir);
+    this.skyUniforms.md.value.set(-sunDir.x, Math.max(0.35, Math.abs(Math.cos(a))), -sunDir.z).normalize();
+    this.skyUniforms.night.value = night;
+    // Orange sunsets and sunrises when the sun is low.
+    const sunset = clamp(1 - (Math.cos(a) - 0.05) / 0.4, 0, 1) * (1 - night);
     const nightTop = new THREE.Color(0x0a1030), nightHor = new THREE.Color(0x2a3458);
-    const hor = new THREE.Color(0xd3e6e8).lerp(nightHor, night);
+    const hor = new THREE.Color(0xd3e6e8).lerp(new THREE.Color(0xffb88a), sunset * 0.75).lerp(nightHor, night);
     this.skyUniforms.top.value.set(0x3f86c8).lerp(nightTop, night);
     this.skyUniforms.mid.value.set(0x8cc1e2).lerp(nightTop, night * 0.9);
     this.skyUniforms.hor.value.copy(hor);
-    this.skyUniforms.warm.value.set(0xfff1cf).lerp(hor, night);
+    this.skyUniforms.warm.value.set(0xfff1cf).lerp(new THREE.Color(0xff8a4a), sunset * 0.8).lerp(hor, night);
     const fog = this.scene.fog as THREE.Fog;
     if (this.room?.stone.kind === "tiles") {
       // Underground: dark and close.
@@ -3037,7 +3073,14 @@ export class WildGame {
       fog.far = 700;
     }
     this.sun.intensity = 1.7 * (1 - night) + 0.25;
-    this.sun.color.set(0xfff1d2).lerp(new THREE.Color(0x9fb4ff), night);
+    this.sun.color.set(0xfff1d2).lerp(new THREE.Color(0xffa870), sunset * 0.6).lerp(new THREE.Color(0x9fb4ff), night);
+    const wu = (this.world.water.material as THREE.ShaderMaterial).uniforms;
+    wu.uTime.value = this.now;
+    wu.uLight.value = 1 - night * 0.6;
+    // Floating pollen, leaves, embers, snow, sparkles or fireflies, depending on where you are.
+    const reg = regionAt(this.pos.x, this.pos.z);
+    const airKind: AirKind = this.bossFight ? "storm" : this.room ? "none" : night > 0.5 && reg !== "frost" && reg !== "ember" ? "night" : reg;
+    this.air.update(dt, this.now, this.camera.position, airKind);
     this.hemi.intensity = 0.9 - night * 0.55;
     this.sun.position.copy(this.pos).addScaledVector(sunDir, 150);
     this.sun.target.position.copy(this.pos);
