@@ -1338,7 +1338,8 @@ export class DragonGame {
       // Gliders go for your FACE: they fly straight at your head from the front.
       // If one ends up behind you, it speeds up and swoops around to get in front again.
       const fwd = this.forward(), face = this.pos.clone().addScaledVector(fwd, 1.8).add(new THREE.Vector3(0, 0.9, 0));
-      const inFront = p.clone().sub(this.pos).dot(fwd) > 4;
+      // Close up, always go straight for your face (no swerving away at the last second!).
+      const inFront = p.distanceTo(this.pos) < 14 || p.clone().sub(this.pos).dot(fwd) > 0;
       const angry = this.boss && this.boss.hp <= BOSS_HP / 2 ? 5 : 0;
       const target = inFront ? face : this.pos.clone().addScaledVector(fwd, 60 + this.speed).add(new THREE.Vector3(0, 6, 0));
       const want = target.sub(p).normalize().multiplyScalar((inFront ? 36 : this.speed + 22) + angry);
@@ -1348,7 +1349,7 @@ export class DragonGame {
       gl.g.lookAt(p.clone().add(gl.vel));
       gl.g.visible = p.distanceTo(this.camera.position) > 6;
       const d = p.distanceTo(this.pos);
-      if (d < 3) {
+      if (d < 3.8) {
         this.hurt("🪁 SMACK! A goblin glider hit you right in the face!");
         this.killGlider(i, false);
       } else if (d > 420) {
