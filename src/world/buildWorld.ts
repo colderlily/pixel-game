@@ -21,6 +21,7 @@ import {
   isCoastTile,
   isIslandTile,
   ISLANDS,
+  islandAt,
   isOpenGround,
   isOverWaterBridge,
   isPondWater,
@@ -141,6 +142,10 @@ export interface WorldObjects {
 const GRASS = [0x7cc35a, 0x76bd54, 0x82c960, 0x72b852];
 const PATH = [0x8a6142, 0x805a3b, 0x936a48];
 const SAND = [0xd8bd7f, 0xcfb274];
+/** Snowy islands (Glacier Gate): white snow instead of grass, and icy shores instead of sand. */
+const SNOW = [0xf4f8fc, 0xeaf1f8, 0xffffff, 0xe2ecf5];
+const ICE_SHORE = [0xcfe4f0, 0xbfd9ea];
+const SNOW_ISLAND_IDS = ["glacier"];
 
 const Tile = { Land: 0, Ocean: 1, Pond: 2 } as const;
 
@@ -154,6 +159,9 @@ function buildGround(group: THREE.Group, rng: Rng) {
   const fieldTile = (x: number, y: number) =>
     FIELD_PLOTS.some((p) => x >= p.x && x < p.x + p.width && y >= p.y && y < p.y + p.height);
 
+  const snowIslands = ISLANDS.filter((island) => SNOW_ISLAND_IDS.includes(island.id));
+  const snowy = (x: number, y: number) =>
+    snowIslands.some((s) => Math.abs(x - s.x) <= s.radiusX + 3 && Math.abs(y - s.y) <= s.radiusY + 3 && islandAt(x + 0.5, y + 0.5)?.id === s.id);
   for (let y = 0; y < WORLD_ROWS; y++) {
     for (let x = 0; x < WORLD_COLS; x++) {
       const i = y * WORLD_COLS + x;
@@ -169,10 +177,11 @@ function buildGround(group: THREE.Group, rng: Rng) {
       if (isOverWaterBridge(x, y)) color = (x + y) % 2 ? 0xa86f42 : 0x98633b;
       else if (pathTiles.has(i)) color = rng.pick(PATH);
       else if (fieldTile(x, y)) color = y % 2 ? 0x6b4a2e : 0x5c3f26;
-      else if (isCoastTile(x, y)) color = rng.pick(SAND);
+      else if (isCoastTile(x, y)) color = snowy(x, y) ? rng.pick(ICE_SHORE) : rng.pick(SAND);
       else {
         const roll = rng.frac();
-        color = roll < 0.55 ? GRASS[0] : roll < 0.75 ? GRASS[1] : roll < 0.9 ? GRASS[2] : GRASS[3];
+        const ground = snowy(x, y) ? SNOW : GRASS;
+        color = roll < 0.55 ? ground[0] : roll < 0.75 ? ground[1] : roll < 0.9 ? ground[2] : ground[3];
       }
       colors[i] = color;
     }

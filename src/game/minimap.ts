@@ -12,6 +12,7 @@ import {
   getVillagePaths,
   isCoastTile,
   isIslandTile,
+  islandAt,
   isOverWaterBridge,
   isPondWater,
   ISLANDS,
@@ -71,12 +72,13 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
     }
   }
   for (const island of ISLANDS) {
+   const snowy = island.id === "glacier";
    const y0 = Math.max(0, Math.floor(island.y - island.radiusY - 5)), y1 = Math.min(WORLD_ROWS - 1, island.y + island.radiusY + 5);
    const x0 = Math.max(0, Math.floor(island.x - island.radiusX - 5)), x1 = Math.min(WORLD_COLS - 1, island.x + island.radiusX + 5);
    for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       if (isLand(x, y)) {
-        ctx.fillStyle = isPondWater(x, y) ? "#3e91a4" : isCoastTile(x, y) ? "#e0c98a" : (x * 7 + y * 13) % 11 === 0 ? "#6fb44e" : "#78bf56";
+        ctx.fillStyle = isPondWater(x, y) ? "#3e91a4" : snowy && islandAt(x, y)?.id === "glacier" ? (isCoastTile(x, y) ? "#cfe4f0" : "#f4f8fc") : isCoastTile(x, y) ? "#e0c98a" : (x * 7 + y * 13) % 11 === 0 ? "#6fb44e" : "#78bf56";
       } else if (isOverWaterBridge(x, y)) {
         continue;
       } else {

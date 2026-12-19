@@ -769,6 +769,8 @@ export const DUNGEONS = ([
   { id: "sand-tomb", name: "SAND TOMB", x: -289, y: 297, level: 3 },
   { id: "pirate-cave", name: "PIRATE CAVE", x: -307, y: 425, level: 2 },
   { id: "moon-crypt", name: "MOON CRYPT", x: -150, y: 404, level: 4 },
+  // The Goblin King's own dungeon, on the east side of Greenmeadow: just him and two little goblins.
+  { id: "goblin-throne", name: "GOBLIN KING'S THRONE", x: 186, y: 150, level: 3 },
   // The Starfall Isles up north: one on every island
   { id: "star-vault", name: "STAR VAULT", x: 290, y: -106, level: 3 },
   { id: "meteor-pit", name: "METEOR PIT", x: 71, y: -93, level: 3 },

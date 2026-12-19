@@ -128,7 +128,7 @@ import { buildInterior, type InteriorRoom } from "./Interior";
 import { Npc } from "./Npc";
 import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
-import { addPlayerHouse, playerLevel, swordLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
+import { addPlayerHouse, removePlayerHouse, playerLevel, swordLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
 import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
 import { hideShop, showShop, type ShopPopup, type ShopSection, type ShopSlot, type ShopView } from "./shopUi";
 import { hideChest, showChest, type ChestView } from "./chestUi";
@@ -1363,7 +1363,12 @@ export class Game {
     for (let i = 0; i < this.inventory.bonfire; i++) this.addBonfire(i);
     this.placeBoulders();
     this.placeDummies();
-    getPlayerHouses().forEach((h, i) => this.raisePlayerHouse(h.x, h.y, i, h.wood === true));
+    // A house that ended up in the sea (from an older, smaller map) isn't built: it's left out of the world.
+    getPlayerHouses().forEach((h, i) => {
+      // Crown Isle only keeps its own house in the middle: houses built there are taken away.
+      if (islandAt(h.x + BUILDING_WIDTH / 2, h.y + BUILDING_DEPTH / 2)?.id === "crown") removePlayerHouse(i);
+      if (!this.houseInWater(h.x, h.y)) this.raisePlayerHouse(h.x, h.y, i, h.wood === true);
+    });
     for (const def of NPCS) this.npcs.push(new Npc(def, this.worldGroup, 0, (npc) => this.floatText("Caught one!", npc.pos.x, 2.1, npc.pos.z, "#fff6c8", 600)));
     this.spawnEnemies();
     this.placeBirds();
@@ -1691,38 +1696,97 @@ export class Game {
     const rng = new Rng("enemy-seed");
     this.spawnEnemyBatch(rng, BASIC_KINDS, 34);
     if (getElderQuest().completed) this.spawnEliteEnemies();
-    this.spawnWorldBosses();
   }
 
   /** The giant bosses: one for each group of islands. Beat one and it stays beaten. */
-  private static readonly WORLD_BOSSES: Array<{ id: string; name: string; island: string; kind: EnemyKind; hp: number; reward: Array<[InventoryItemId, number]> }> = [
-    { id: "boss-goblinKing", name: "👑 Goblin King", island: "crown", kind: "goblin", hp: 60, reward: [["goldenApple", 2], ["diamond", 1], ["iron", 5]] },
-    { id: "boss-orcWarlord", name: "🐉 Orc Warlord", island: "dragon", kind: "orc", hp: 110, reward: [["goldenApple", 2], ["diamond", 2], ["emerald", 3]] },
-    { id: "boss-volcanoWraith", name: "🌋 Volcano Wraith", island: "volcano", kind: "wraith", hp: 140, reward: [["goldenApple", 3], ["diamond", 2], ["crystal", 5]] },
-    { id: "boss-frostGiant", name: "❄️ Frost Giant", island: "glacier", kind: "orc", hp: 200, reward: [["goldenApple", 3], ["diamond", 3], ["starShard", 3], ["iceGem", 5]] },
+  private static readonly WORLD_BOSSES: Array<{ id: string; name: string; dungeon: string; kind: EnemyKind; hp: number; reward: Array<[InventoryItemId, number]> }> = [
+    // Every boss lives deep in a dungeon, with two little helpers.
+    { id: "boss-goblinKing", name: "👑 Goblin King", dungeon: "goblin-throne", kind: "goblin", hp: 150, reward: [["goldenApple", 3], ["diamond", 2], ["iron", 8]] },
+    { id: "boss-orcWarlord", name: "🐉 Orc Warlord", dungeon: "dragon-lair", kind: "orc", hp: 180, reward: [["goldenApple", 2], ["diamond", 2], ["emerald", 3]] },
+    { id: "boss-volcanoWraith", name: "🌋 Volcano Wraith", dungeon: "magma-depths", kind: "wraith", hp: 220, reward: [["goldenApple", 3], ["diamond", 2], ["crystal", 5]] },
+    { id: "boss-frostGiant", name: "❄️ Frost Giant", dungeon: "frozen-tomb", kind: "orc", hp: 280, reward: [["goldenApple", 3], ["diamond", 3], ["starShard", 3], ["iceGem", 5]] },
   ];
 
-  private spawnWorldBosses() {
-    const beaten = readClaimedChests(this.registry.get("claimedChests"));
-    for (const b of Game.WORLD_BOSSES) {
-      if (beaten.includes(b.id)) continue;
-      const island = ISLANDS.find((i) => i.id === b.island);
-      if (!island) continue;
-      // Find an open spot near the middle of the island (spiraling out until one is free).
-      let spot: { x: number; z: number } | undefined;
-      for (let r = 4; r < 16 && !spot; r++) {
-        for (let a = 0; a < 16 && !spot; a++) {
-          const x = Math.floor(island.x + Math.cos((a / 16) * Math.PI * 2) * r) + 0.5;
-          const z = Math.floor(island.y + Math.sin((a / 16) * Math.PI * 2) * r * 0.7) + 0.5;
-          if (!isWaterTile(Math.floor(x), Math.floor(z)) && !isBridgeTile(Math.floor(x), Math.floor(z)) && !this.collision.hits(x, z, 0.9) && islandAt(x, z)?.id === b.island) spot = { x, z };
-        }
-      }
-      if (!spot) continue;
-      const boss = new Enemy(spot.x, spot.z, b.kind);
-      boss.makeWorldBoss(b.id, b.name, Math.round(b.hp * (1 + 0.2 * (playerLevel() - 1))));
-      this.enemies.push(boss);
-      this.worldGroup.add(boss.root);
+  /** Things that fall from the sky on some islands, matching their names (not every island has one). */
+  private snow?: THREE.Points;
+  private snowKind = "";
+  private static readonly FALLING: Record<string, { what: string; colors: number[]; size: number; speed: number; drift: number; floor?: number }> = {
+    glacier: { what: "snow", colors: [0xffffff, 0xeef6ff], size: 0.18, speed: 1.4, drift: 0.4 },
+    frost: { what: "snow", colors: [0xffffff, 0xeef6ff], size: 0.16, speed: 1.2, drift: 0.5 },
+    frostfire: { what: "snow and embers", colors: [0xffffff, 0xffffff, 0xff8a3a, 0xffc04a], size: 0.16, speed: 1.3, drift: 0.5 },
+    starfall: { what: "falling stars", colors: [0xffe84a, 0xfff6b0, 0xffffff], size: 0.24, speed: 2.2, drift: 0.2, floor: 5 }, // high up in the sky: they never touch the ground
+    meteor: { what: "tiny meteors", colors: [0xff6a2a, 0xffa03a, 0xffd04a], size: 0.22, speed: 6, drift: 1.5 },
+    comet: { what: "comet sparkles", colors: [0x9fe6ff, 0xffffff, 0x6ab8ff], size: 0.2, speed: 4.5, drift: 2 },
+    aurora: { what: "aurora sparkles", colors: [0x4ad9a0, 0xa07aff, 0xbfefff], size: 0.18, speed: 0.6, drift: 0.8 },
+    cloud: { what: "rain", colors: [0x9fc8ff, 0xc8e0ff], size: 0.12, speed: 9, drift: 0.2 },
+    candy: { what: "candy sprinkles", colors: [0xff6ab0, 0x6ad0ff, 0xffe84a, 0x8aff8a, 0xffffff], size: 0.2, speed: 1.6, drift: 0.6 },
+    rainbow: { what: "rainbow confetti", colors: [0xff4a4a, 0xff9a3a, 0xffe84a, 0x4ad96a, 0x4aa0ff, 0xa06aff], size: 0.2, speed: 1.4, drift: 0.9 },
+    volcano: { what: "ash", colors: [0x6a6a6a, 0x8a8a8a, 0xff7a2a], size: 0.16, speed: 1.1, drift: 0.7 },
+    desert: { what: "blowing sand", colors: [0xe8d090, 0xd8bd7f], size: 0.12, speed: 1, drift: 5 },
+    marsh: { what: "mushroom spores", colors: [0xc8ff8a, 0xe8ffb0], size: 0.14, speed: 0.4, drift: 0.6 },
+    moon: { what: "moon dust", colors: [0xe8eeff, 0xc8d0ff], size: 0.14, speed: 0.8, drift: 0.4 },
+  };
+
+  private updateSnow(dt: number) {
+    const p = this.player;
+    const kind = islandAt(p.pos.x, p.pos.z)?.id ?? "";
+    const fall = Game.FALLING[kind];
+    if (!fall) {
+      if (this.snow) this.snow.visible = false;
+      return;
     }
+    const W = 40;
+    const H = 16;
+    const count = 900;
+    const floor = fall.floor ?? 0;
+    if (!this.snow) {
+      const pos = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * W;
+        pos[i * 3 + 1] = Math.random() * H;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * W;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+      const mat = new THREE.PointsMaterial({ size: 0.18, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false });
+      this.snow = new THREE.Points(geo, mat);
+      this.snow.frustumCulled = false;
+      this.worldScene.add(this.snow);
+    }
+    // A different island: color the pieces for what falls here.
+    if (this.snowKind !== kind) {
+      this.snowKind = kind;
+      const colors = this.snow.geometry.getAttribute("color") as THREE.BufferAttribute;
+      const c = new THREE.Color();
+      for (let i = 0; i < count; i++) {
+        c.setHex(fall.colors[i % fall.colors.length]);
+        colors.setXYZ(i, c.r, c.g, c.b);
+      }
+      colors.needsUpdate = true;
+      (this.snow.material as THREE.PointsMaterial).size = fall.size;
+      // Start everything at a height that fits (stars stay up in the sky).
+      const pos = this.snow.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < count; i++) pos.setY(i, floor + Math.random() * H);
+    }
+    this.snow.visible = true;
+    // It follows you around: pieces drift down and sideways, and wrap around when they leave the box.
+    this.snow.position.set(p.pos.x, 0, p.pos.z);
+    const attr = this.snow.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const a = attr.array as Float32Array;
+    const t = this.now / 1000;
+    for (let i = 0; i < a.length; i += 3) {
+      a[i + 1] -= dt * fall.speed * (0.85 + (i % 7) * 0.05);
+      a[i] += (Math.sin(t + i) * 0.4 + (fall.drift > 2 ? 1 : 0)) * dt * fall.drift;
+      if (a[i] > W / 2) a[i] -= W;
+      const floor = fall.floor ?? 0;
+      if (a[i + 1] < floor) {
+        a[i + 1] = H + floor - Math.random() * 2;
+        a[i] = (Math.random() - 0.5) * W;
+        a[i + 2] = (Math.random() - 0.5) * W;
+      }
+    }
+    attr.needsUpdate = true;
   }
 
   /** A boss was beaten: big rewards, an extra heart, and it never comes back. */
@@ -1996,6 +2060,7 @@ export class Game {
   private updateWorld(dt: number, attacking: boolean) {
     const now = this.now;
     const p = this.player;
+    this.updateSnow(dt);
 
     // Skeletons burn up in daylight and rise again after dark.
     const night = getNightAmount();
@@ -2241,12 +2306,40 @@ export class Game {
     room.group.add(boss.root);
   }
 
+  /**
+   * A boss's dungeon: the giant boss and two little helpers. Returns false if this dungeon has no boss,
+   * or its boss is already beaten (then it's an ordinary dungeon; the Goblin King's throne keeps just the two goblins).
+   */
+  private spawnBossRoom(dungeonId: string, room: InteriorRoom): boolean {
+    const b = Game.WORLD_BOSSES.find((x) => x.dungeon === dungeonId);
+    if (!b) return false;
+    const beaten = readClaimedChests(this.registry.get("claimedChests")).includes(b.id);
+    if (beaten && dungeonId !== "goblin-throne") return false;
+    this.dungeonEnemies = [];
+    for (const dx of [-3, 3]) {
+      const helper = new Enemy(room.cols / 2 + dx, 5.5, b.kind);
+      helper.root.scale.setScalar(0.75);
+      this.dungeonEnemies.push(helper);
+      room.group.add(helper.root);
+    }
+    if (beaten) return true;
+    const boss = new Enemy(room.cols / 2, 3.2, b.kind);
+    boss.makeWorldBoss(b.id, b.name, Math.round(b.hp * (1 + 0.2 * (playerLevel() - 1))));
+    boss.root.scale.setScalar(b.kind === "goblin" ? 2.4 : 2.1);
+    boss.reach = 1.8;
+    this.dungeonEnemies.push(boss);
+    room.group.add(boss.root);
+    this.toast(`⚠️ BOSS: the ${b.name}! Beat it for a big reward and an extra heart!`, 4500, "#ff9a8a");
+    return true;
+  }
+
   private updateDungeonMonsters(dt: number) {
     const p = this.player;
     const room = this.interior!.room;
     const now = this.now;
     for (const enemy of this.dungeonEnemies) {
       enemy.update(dt, now, p.isDead ? -999 : p.pos.x, p.isDead ? -999 : p.pos.z, room.collision);
+      if (enemy.worldBoss && !enemy.dead && Math.floor(now / 1500) !== Math.floor((now - dt * 1000) / 1500)) this.setMessage(`${enemy.bossName}: ${Math.max(0, enemy.hp)} health left`);
       if (enemy.dead || p.isDead || p.isInvulnerable(now)) continue;
       if (distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) < enemy.reach) {
         if (p.isShieldRaised) {
@@ -2901,6 +2994,10 @@ export class Game {
         }
       }
     }
+    if (islandAt(x + BUILDING_WIDTH / 2, y + BUILDING_DEPTH / 2)?.id === "crown") {
+      this.setMessage("Crown Isle belongs to the king: no building here. Try another island!");
+      return;
+    }
     if (this.world.doors.some((d) => Math.abs(d.x - (x + 4.5)) < 9 && Math.abs(d.z - (y + 5.5)) < 7)) {
       this.setMessage("Too close to another house. Try a little farther away.");
       return;
@@ -2911,6 +3008,13 @@ export class Game {
     playBuild();
     this.floatText("New house!", x + 4.5, 3.5, y + 6, "#fff2b3", 1500);
     this.setMessage(`You built a ${stone ? "stone" : "wooden"} house! Walk up to the door and press E to go inside.`);
+  }
+
+  /** True if more than a quarter of a house's ground is water. */
+  private houseInWater(x: number, y: number): boolean {
+    let water = 0;
+    for (let ty = y; ty < y + BUILDING_DEPTH; ty++) for (let tx = x; tx < x + BUILDING_WIDTH; tx++) if (!isIslandTile(tx, ty)) water++;
+    return water > (BUILDING_WIDTH * BUILDING_DEPTH) / 4;
   }
 
   private raisePlayerHouse(x: number, y: number, index: number, wood = false) {
@@ -4369,7 +4473,7 @@ export class Game {
         lootCoins: level ? Math.round(rng.between(50 * level, 90 * level) * (1 + 0.1 * (playerLevel() - 1))) : rng.between(6, 14),
         dungeonLevel: level || undefined,
       };
-      this.spawnDungeonMonsters(level, room, rng);
+      if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
       if (claimed) room.chest.lid.rotation.x = -1.2;
       this.area = "interior";
       if (fromBalcony && room.balconyDoor) {
@@ -4825,12 +4929,20 @@ export class Game {
       if (parts.length) return parts.join(" · ");
       return id === "starter" ? "The big village on Starter Isle" : id === "sunset" ? "The village of the Sunset Isles" : id === "starfall" ? "The village of the Starfall Isles (Star Forge!)" : starfallIsles(id) ? "Starfall Isles" : sunsetIsles(id) ? "Sunset Isles" : far.has(id) ? "Dragonvale" : "Meadowlands";
     };
+    // How many quests you still haven't done on each island (so you know where to go next).
+    const questsLeft = (id: string): number =>
+      this.npcs.filter((n) => n.questId && islandAt(n.pos.x, n.pos.z)?.id === id && !getSideQuest(n.questId).completed).length +
+      (id === "main" && !getElderQuest().completed ? 1 : 0);
+    const todoNote = (w: WarpSpot): string => {
+      const n = questsLeft(w.village ? "main" : w.island);
+      return n ? `📜 ${n} QUEST${n === 1 ? "" : "S"} LEFT · ` : "✅ All quests done · ";
+    };
     const slot = (w: WarpSpot, i: number): ShopSlot => ({
       key: i < 9 ? String(i + 1) : "",
-      label: w.village ? "Middle Village" : w.island === "starter" ? "Starter Village" : w.island === "sunset" ? "Sunset Village" : w.island === "starfall" ? "Starfall Village" : w.island === "dragon" ? "Dragon Village" : ISLANDS.find((isl) => isl.id === w.island)!.name,
+      label: (questsLeft(w.village ? "main" : w.island) ? "📜 " : "") + (w.village ? "Middle Village" : w.island === "starter" ? "Starter Village" : w.island === "sunset" ? "Sunset Village" : w.island === "starfall" ? "Starfall Village" : w.island === "dragon" ? "Dragon Village" : ISLANDS.find((isl) => isl.id === w.island)!.name),
       emoji: w.emoji,
       price: "Warp! 🌀",
-      note: (!w.village && w.island === hereId ? "📍 You're here · " : "") + (w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island)),
+      note: (!w.village && w.island === hereId ? "📍 You're here · " : "") + todoNote(w) + (w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island)),
       disabled: false,
       onPick: () => this.warpTo(w),
     });
@@ -4848,11 +4960,15 @@ export class Game {
     });
     if (!this.warpFrom) return true;
     const here = ISLANDS.find((isl) => isl.id === hereId)?.name;
+    // Where to go next: every island that still has quests for you (the Middle Village counts for Greenmeadow).
+    const todo = all.filter((w) => questsLeft(w.village ? "main" : w.island) > 0 && !(w.island === "main" && !w.village && middle.length));
+    const totalLeft = todo.reduce((t, w) => t + questsLeft(w.village ? "main" : w.island), 0);
     showShop({
       title: "🌀 WARP STONE",
       coins: getCoins(this.registry.get("coins")),
-      message: `${here ? `You're on ${here}.` : "You're out by the water."} Where do you want to go? Every island is on the list.`,
+      message: `${here ? `You're on ${here}.` : "You're out by the water."} ${todo.length ? `📜 You have ${totalLeft} quest${totalLeft === 1 ? "" : "s"} left on ${todo.length} island${todo.length === 1 ? "" : "s"}: they're at the top!` : "⭐ You've done every quest in the world!"}`,
       sections: [
+        ...(todo.length ? [{ title: "📜 GO HERE NEXT: ISLANDS WITH QUESTS LEFT", slots: todo.map((w) => ({ ...slot(w, all.indexOf(w)), key: "" })), color: "#ffe08a" }] : []),
         { title: "🏡 MIDDLE VILLAGE", slots: middle.map((w) => slot(w, all.indexOf(w))), color: "#9fe8a0" },
         ...(starter.length ? [{ title: "🏘 VILLAGES", slots: starter.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" }] : []),
         { title: "🌿 MEADOWLANDS", slots: near.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },

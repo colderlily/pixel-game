@@ -111,6 +111,15 @@ export function movePlayerHouses(dx: number, dy: number): void {
   }
 }
 
+/** Take a house you built out of the world for good (it's sent far off the map, so the others keep their numbers and their stored stuff). */
+export function removePlayerHouse(index: number): void {
+  const h = playerHouses[index];
+  if (h) {
+    h.x = -99999;
+    h.y = -99999;
+  }
+}
+
 export function addPlayerHouse(x: number, y: number, wood = false): void {
   playerHouses.push({ x, y, wood });
 }
