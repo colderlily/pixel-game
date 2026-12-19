@@ -154,6 +154,7 @@ export class DragonGame {
   private lookPitch = 0;
   private camDist = 14;
   private walking = false;
+  private stuckT = 0;
   private walkT = 0;
   private landCd = 0;
   private landedOnce = false;
@@ -601,7 +602,7 @@ export class DragonGame {
     // Land on flat ground (but not on steep slopes) when flying low and level.
     this.landCd -= dt;
     const ground = this.groundAt(this.pos.x, this.pos.z, this.pos.y);
-    if (ground && this.landCd <= 0 && !this.boosting && this.pitch < 0.08 && this.pos.y < ground.h + 2.6 && ground.slope < 0.32) {
+    if (ground && this.landCd <= 0 && !this.boosting && this.pitch < -0.03 && this.pos.y < ground.h + 2.6 && ground.slope < 0.32) {
       this.land(ground.h);
       this.lifeStuff(dt);
       return;
@@ -609,6 +610,11 @@ export class DragonGame {
 
     // Ground and sea.
     const g = terrainH(this.pos.x, this.pos.z);
+    if (this.pos.y < g - 0.3) {
+      // Somehow inside a mountain: pop out on top.
+      this.pos.y = g + 3;
+      this.pitch = 0.4;
+    }
     if (g < 0 && this.pos.y < 1.2 && this.kind().key === "water") {
       this.pos.y = 1.2;
       this.pitch = Math.max(this.pitch, 0);
@@ -633,9 +639,10 @@ export class DragonGame {
         this.pitch = Math.max(this.pitch, 0.05);
       } else {
         const rad = isle.r * (1 - below / (isle.r * 1.7)) + 1.5;
-        if (d < rad && d > 0.01) {
-          this.pos.x = isle.pos.x + (dx / d) * rad;
-          this.pos.z = isle.pos.z + (dz / d) * rad;
+        if (d < rad) {
+          const ux = d > 0.01 ? dx / d : 1, uz = d > 0.01 ? dz / d : 0;
+          this.pos.x = isle.pos.x + ux * rad;
+          this.pos.z = isle.pos.z + uz * rad;
         }
       }
     }
@@ -728,7 +735,15 @@ export class DragonGame {
         this.speed = 18;
       } else if (g.slope < 0.55 && g.h < feet + 1.2) {
         this.pos.set(nx, g.h + 0.9, nz);
-      }
+        this.stuckT = 0;
+      } else this.stuckT += dt;
+    } else if (v !== 0) this.stuckT += dt;
+    // Blocked by a steep wall? Fly up and over it!
+    if (this.stuckT > 0.5) {
+      this.stuckT = 0;
+      this.takeOff();
+      this.toast("🪽 Too steep to walk! Up we go!");
+      return;
     }
     this.walkT += Math.abs(v) * dt * 1.3;
     // Pick up the golden egg in your nest.
@@ -1064,10 +1079,15 @@ export class DragonGame {
   }
 
   private chatOpen = false;
+  private chatUnlock = false;
 
   /** Type a message to your dragons. */
   private openChat() {
     this.chatOpen = true;
+    if (document.pointerLockElement) {
+      this.chatUnlock = true;
+      document.exitPointerLock();
+    }
     this.keys.clear();
     this.mouseFire = false;
     this.ui.chat.style.display = "flex";
@@ -1091,13 +1111,14 @@ export class DragonGame {
     const named = this.buddies.filter((b) => has(...names[b.kind.key]));
     const who = named.length ? named : this.buddies;
     const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
-    if (has("come", "back", "here", "regather", "follow", "together", "return", "gather")) {
+    this.toast(`🗣️ You: "${msg}"`);
+    if (has("com*", "bac*", "here", "regat*", "regro*", "foll*", "folo*", "toget*", "retur*", "gath*", "stay", "stop", "help", "protect*", "defend*", "with")) {
       this.save.team = "together";
       this.writeSave();
       this.renderTeam();
       who.forEach((b) => this.say(b, pick(["Coming! 🤝", "On my way!", "Right behind you!", "Wait for me!"])));
       this.beep(500, 800, 0.3, "sine", 0.08);
-    } else if (has("split", "hunt", "go", "spread", "explore", "attack", "fight", "leave", "get")) {
+    } else if (has("spli*", "spil*", "hunt*", "go", "gone", "spread*", "expl*", "attac*", "atac*", "atak*", "fight*", "leave", "sep*", "scat*", "away", "get", "kill*", "find*", "search*")) {
       this.save.team = "split";
       this.writeSave();
       this.renderTeam();
@@ -1121,11 +1142,17 @@ export class DragonGame {
     g.fillStyle = "#fff";
     g.strokeStyle = "#2a2f3a";
     g.lineWidth = 6;
+    const x0 = (512 - w) / 2, x1 = x0 + w, rr = 30;
     g.beginPath();
-    g.roundRect((512 - w) / 2, 8, w, 90, 30);
-    g.moveTo(240, 98);
-    g.lineTo(256, 122);
+    g.moveTo(x0 + rr, 8);
+    g.arcTo(x1, 8, x1, 98, rr);
+    g.arcTo(x1, 98, x0, 98, rr);
     g.lineTo(272, 98);
+    g.lineTo(256, 122);
+    g.lineTo(240, 98);
+    g.arcTo(x0, 98, x0, 8, rr);
+    g.arcTo(x0, 8, x1, 8, rr);
+    g.closePath();
     g.fill();
     g.stroke();
     g.fillStyle = "#2a2f3a";
@@ -1689,7 +1716,8 @@ export class DragonGame {
     let wasLocked = false;
     document.addEventListener("pointerlockchange", () => {
       const locked = document.pointerLockElement === cv;
-      if (wasLocked && !locked && this.playing && !this.paused) this.setPaused(true);
+      if (wasLocked && !locked && this.playing && !this.paused && !this.chatUnlock) this.setPaused(true);
+      if (locked) this.chatUnlock = false;
       wasLocked = locked;
     });
   }
@@ -1752,6 +1780,7 @@ export class DragonGame {
         const msg = input.value.trim();
         this.closeChat();
         if (msg) this.talk(msg);
+        if (this.chatUnlock) this.renderer.domElement.requestPointerLock?.();
       } else if (e.key === "Escape") this.closeChat();
     });
     input.addEventListener("keyup", (e) => e.stopPropagation());
