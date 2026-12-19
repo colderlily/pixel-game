@@ -1325,7 +1325,7 @@ export class DragonGame {
   }
 
   private updateGliders(dt: number) {
-    const far = Math.hypot(this.pos.x, this.pos.z) > 140;
+    const far = Math.hypot(this.pos.x, this.pos.z) > 60;
     const max = Math.min(3, 1 + Math.floor(this.save.eggs.length / 3));
     this.gliderT -= dt;
     if (far && this.gliderT <= 0 && this.gliders.length < max) {
@@ -1339,13 +1339,15 @@ export class DragonGame {
       const fwd = this.forward(), right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
       const myVel = fwd.clone().multiplyScalar(this.speed);
       const angry = this.boss && this.boss.hp <= BOSS_HP / 2 ? 6 : 0;
-      gl.t -= dt;
+      // Only count down to a dive once it's hovering in front of you.
+      if (gl.diving || p.distanceTo(this.pos) < 18) gl.t -= dt;
       if (!gl.diving) {
-        const spot = this.pos.clone().addScaledVector(fwd, 26).addScaledVector(right, gl.slot * 10).add(new THREE.Vector3(0, 3 + Math.abs(gl.slot) * 3, 0));
-        const want = myVel.clone().add(spot.sub(p).multiplyScalar(2.2));
-        if (want.length() > this.speed + 45) want.setLength(this.speed + 45);
-        gl.vel.lerp(want, Math.min(1, dt * 3));
-        if (gl.t <= 0 && p.clone().sub(this.pos).dot(fwd) > 10) {
+        // Right in front of your face, a little to the side so you can still see where you're going.
+        const spot = this.pos.clone().addScaledVector(fwd, 10).addScaledVector(right, gl.slot * 4).add(new THREE.Vector3(0, 1.5 + Math.abs(gl.slot) * 1.5, 0));
+        const want = myVel.clone().add(spot.sub(p).multiplyScalar(4));
+        if (want.length() > this.speed + 70) want.setLength(this.speed + 70);
+        gl.vel.lerp(want, Math.min(1, dt * 6));
+        if (gl.t <= 0 && p.clone().sub(this.pos).dot(fwd) > 6) {
           gl.diving = true;
           gl.t = 2.5;
         }
@@ -1355,7 +1357,7 @@ export class DragonGame {
         // Missed and flew past you? Go back out in front and try again.
         if (gl.t <= 0 || p.clone().sub(this.pos).dot(fwd) < -3) {
           gl.diving = false;
-          gl.t = 1.5 + Math.random() * 2.5;
+          gl.t = 2.5 + Math.random() * 2.5;
         }
       }
       p.addScaledVector(gl.vel, dt);
@@ -1380,6 +1382,7 @@ export class DragonGame {
     const p = this.pos.clone().addScaledVector(this.forward(), 150).addScaledVector(side, (Math.random() - 0.5) * 120);
     p.y = Math.max(p.y + 15, Math.max(terrainH(p.x, p.z), 0) + 10);
     const g = bake(buildGlider());
+    g.scale.setScalar(1.6);
     g.position.copy(p);
     this.scene.add(g);
     this.gliders.push({ g, vel: this.pos.clone().sub(p).normalize().multiplyScalar(30), diving: false, t: 2 + Math.random() * 2, slot: Math.random() * 2 - 1 });
