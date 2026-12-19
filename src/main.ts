@@ -1,13 +1,13 @@
 import "./style.css";
 
-// Pick a game: the island adventure, or Sprout's Sky Garden.
+// Pick a game: the island adventure, Dragon Sky, or Sprout's Sky Garden.
 const app = document.getElementById("app")!;
 const mode = new URLSearchParams(location.search).get("game");
 
 if (mode === "islands") {
   import("./game/Game").then(({ Game }) => new Game(app));
-} else if (mode === "isle") {
-  import("./isle/IsleGame").then(({ IsleGame }) => new IsleGame(app));
+} else if (mode === "dragon") {
+  import("./dragon/DragonGame").then(({ DragonGame }) => new DragonGame(app));
 } else if (mode === "sprout") {
   import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app));
 } else {
@@ -36,7 +36,7 @@ if (mode === "islands") {
     row.appendChild(b);
   };
   button("🏝️", "Greenmeadow", "The island adventure: quests, shops, bosses, pets and the Starfall Isles.", "islands", "#3a9a6a");
-  button("🏝️", "Dreamy Isle", "NEW! Build your own 3D island, make an avatar and explore with animal friends.", "isle", "#4a9ae8");
+  button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
   button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 5 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }
