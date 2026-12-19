@@ -228,6 +228,8 @@ export interface Obstacle {
   /** Height of the top above the ground under it. You can climb up and stand on top. */
   top: number;
   base: number;
+  /** Radius at the top, for things that get thinner going up (towers). Same as r if missing. */
+  rTop?: number;
 }
 const CELL = 16;
 const obstacleGrid = new Map<number, Obstacle[]>();
@@ -390,7 +392,7 @@ function buildTrees(scene: THREE.Scene, built: BuiltWorld) {
     m4.compose(v.set(x, y + r * 0.55, z), q.identity(), s.set(1, r * 1.1, 1));
     trunks.setMatrixAt(nt, m4);
     nt++;
-    addObstacle({ x, z, r: 0.45, top: pine ? r * 3 : r * 2.2, base: y });
+    addObstacle({ x, z, r: 0.38, rTop: 0.25, top: pine ? r * 3.2 : r * 2.4, base: y });
   }
   crowns.count = nc;
   pines.count = np;
@@ -501,7 +503,7 @@ function buildSpires(scene: THREE.Scene, built: BuiltWorld) {
     g.position.set(s.x, y, s.z);
     scene.add(g);
     built.spireTops.set(s.id, gem);
-    addObstacle({ x: s.x, z: s.z, r: 3.3, top: s.height + 0.8, base: y });
+    addObstacle({ x: s.x, z: s.z, r: 3.7, rTop: 2.5, top: s.height + 0.8, base: y });
   }
 }
 

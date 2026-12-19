@@ -1,4 +1,4 @@
-// WILDWIND: an open-world adventure. Climb anything (up, down and sideways), cook at
+// WILDWIND: an open-world adventure. Climb anything (up and down), cook at
 // campfires, clear Trial Stones and climb the Lookout Spires to fill in your map.
 
 import * as THREE from "three";
@@ -298,6 +298,9 @@ export class WildGame {
   /** The tree, tower or wall you're holding on to while climbing. */
   private hold?: { o: Obstacle; ang: number };
   private climbMoving = false;
+  /** Climbing up a steep hill or cliff (the keys go by the cliff, not the camera). */
+  private onCliff = false;
+  private gentleTime = 0;
   private gliding = false;
   private hasGlider = false;
   private swimming = false;
@@ -655,25 +658,59 @@ export class WildGame {
     if (k.has("KeyS") || k.has("ArrowDown")) iz += 1;
     if (k.has("KeyA")) ix -= 1;
     if (k.has("KeyD")) ix += 1;
-    // Holding on to a wall: climb up, down and sideways instead.
+    // Holding on to a wall: climb up and down instead.
     if (this.hold) {
       this.climbWall(dt);
       return;
     }
-    if (k.has("ArrowLeft")) this.yaw += dt * 2.2;
-    if (k.has("ArrowRight")) this.yaw -= dt * 2.2;
+    // On a steep cliff you walked up into, the keys go by the cliff, not the camera:
+    // up climbs up, down climbs down.
+    const e = 0.8;
+    let ux = groundY(this.pos.x + e, this.pos.z) - groundY(this.pos.x - e, this.pos.z);
+    let uz = groundY(this.pos.x, this.pos.z + e) - groundY(this.pos.x, this.pos.z - e);
+    const ul = Math.hypot(ux, uz);
+    const steepness = ul / (2 * e);
+    ux /= ul || 1;
+    uz /= ul || 1;
+    const onTerrain = this.onGround && !this.room && this.pos.y < groundY(this.pos.x, this.pos.z) + 0.3;
+    // Cliff mode only ends after the ground has been gentle for a moment (not on little bumps).
+    if (this.onCliff) {
+      this.gentleTime = steepness < 0.6 ? this.gentleTime + dt : 0;
+      if (!onTerrain || this.gentleTime > 0.35) this.onCliff = false;
+    }
+    const cliffArrows = this.onCliff;
+    if (!cliffArrows) {
+      if (k.has("ArrowLeft")) this.yaw += dt * 2.2;
+      if (k.has("ArrowRight")) this.yaw -= dt * 2.2;
+    }
+    if (cliffArrows) ix = 0;
     const len = Math.hypot(ix, iz);
-    // Turn the input round to match the camera.
-    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let dx = 0, dz = 0;
     if (len > 0) {
+      // Turn the input round to match the camera.
+      const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
       dx = (ix * cos + iz * sin) / len;
       dz = (-ix * sin + iz * cos) / len;
+    }
+    // Walking up into a steep slope starts cliff climbing.
+    if (!this.onCliff && onTerrain && steepness > 0.95 && len > 0 && dx * ux + dz * uz > 0.3) this.onCliff = true;
+    const cliff = this.onCliff;
+    if (cliff) {
+      // Face the cliff, and let the camera swing round behind.
+      this.facing = Math.atan2(ux, uz);
+      this.yaw += angleDiff(this.facing + Math.PI, this.yaw) * Math.min(1, dt * 4);
+      dx = dz = 0;
+      if (len > 0) {
+        // Only up and down the cliff.
+        const up = -iz / len;
+        dx = ux * up;
+        dz = uz * up;
+      }
     }
     const moving = len > 0;
     const ground = this.surfaceAt(this.pos.x, this.pos.z, this.pos.y);
     const inWater = ground < WATER_Y - 0.9 && this.pos.y <= WATER_Y - 0.5;
-    const sprint = (k.has("ShiftLeft") || k.has("ShiftRight")) && moving && this.onGround && !this.exhausted && !inWater;
+    const sprint = (k.has("ShiftLeft") || k.has("ShiftRight")) && moving && this.onGround && !this.exhausted && !inWater && !cliff;
 
     // Jump.
     if (this.justPressed("Space")) {
@@ -693,7 +730,7 @@ export class WildGame {
       }
     }
 
-    let speed = this.exhausted ? 3 : this.charge > 0 ? 2.6 : sprint ? 9 : 5.4;
+    let speed = this.exhausted ? 3 : this.charge > 0 ? 2.6 : cliff ? 2.4 : sprint ? 9 : 5.4;
     if (this.gliding) speed = 8.5;
     if (inWater) speed = this.exhausted ? 1.4 : 3.2;
     this.swimming = inWater;
@@ -709,6 +746,7 @@ export class WildGame {
     this.climbing = false;
 
     // Bumping into trees, towers and houses: climb them, or slide round.
+    let pushedInto = false;
     for (const o of obstaclesNear(nx, nz)) {
       const top = o.base + o.top;
       if (this.pos.y >= top - 0.3) continue;
@@ -718,9 +756,12 @@ export class WildGame {
       if (d >= minD || d === 0) continue;
       nx = o.x + (ox / d) * minD;
       nz = o.z + (oz / d) * minD;
-      // Pushing into it: grab on and start climbing!
-      if (moving && (dx * -ox + dz * -oz) / d > 0.4 && !this.exhausted && !inWater && top - this.pos.y > 0.9) {
+      // Pushing into it for a moment: grab on and start climbing!
+      const pushing = moving && (dx * -ox + dz * -oz) / d > 0.6 && !this.exhausted && !inWater && top - this.pos.y > 0.9;
+      if (pushing) pushedInto = true;
+      if (pushing && this.pushTime > 0.22) {
         this.hold = { o, ang: Math.atan2(oz, ox) };
+        this.pushTime = 0;
         this.gliding = false;
         this.climbing = true;
         this.vy = 0;
@@ -729,11 +770,13 @@ export class WildGame {
         this.facing = Math.atan2(-ox, -oz);
         if (this.climbTipAt < this.now) {
           this.climbTipAt = this.now + 60;
-          this.toast("🧗 Climbing! ↑ up · ↓ down · ← → sideways · SPACE leap up · SHIFT let go");
+          this.toast("🧗 Climbing! ↑ up · ↓ down · SPACE leap up · SHIFT let go");
         }
         return;
       }
     }
+
+    this.pushTime = pushedInto ? this.pushTime + dt : 0;
 
     // Steep ground: climb it slowly using stamina.
     const here = floorFor(this.pos.x, this.pos.z);
@@ -753,7 +796,7 @@ export class WildGame {
             nx = this.pos.x + (nx - this.pos.x) * allowed;
             nz = this.pos.z + (nz - this.pos.z) * allowed;
           }
-          this.useStamina(0.07 * dt);
+          this.useStamina(0.04 * dt);
         }
       }
     }
@@ -769,7 +812,7 @@ export class WildGame {
       } else {
         this.climbing = true;
         this.climbMoving = false;
-        this.useStamina(0.03 * dt);
+        this.useStamina(0.01 * dt);
       }
     }
     nx = clamp(nx, -HALF + 4, HALF - 4);
@@ -892,11 +935,12 @@ export class WildGame {
     }
 
     // Model.
-    if (moving && !this.climbing) this.facing += angleDiff(Math.atan2(dx, dz), this.facing) * Math.min(1, dt * 12);
+    if (moving && !this.climbing && !cliff) this.facing += angleDiff(Math.atan2(dx, dz), this.facing) * Math.min(1, dt * 12);
     this.animateHero(dt, moving, speed);
   }
 
   private climbTipAt = 0;
+  private pushTime = 0;
   private swimPhase = 0;
   private ripples: Array<{ mesh: THREE.Mesh; age: number }> = [];
   private nextRippleAt = 0;
@@ -932,18 +976,20 @@ export class WildGame {
   }
   private climbPhase = 0;
 
-  /** Holding on to a tree, tower or wall: up/down/sideways with the arrow keys (or WASD). */
+  /** Holding on to a tree, tower or wall: up and down with the arrow keys (or W and S). */
   private climbWall(dt: number) {
     const k = this.keys;
     const h = this.hold!;
     const o = h.o;
     const top = o.base + o.top;
-    const R = o.r + 0.35;
-    let up = 0, side = 0;
+    // Hug the wall: towers get thinner going up, so the distance changes with height.
+    const t = clamp((this.pos.y - o.base) / Math.max(0.1, o.top), 0, 1);
+    const R = o.r + ((o.rTop ?? o.r) - o.r) * t + 0.32;
+    let up = 0;
+    const side = 0;
     if (k.has("KeyW") || k.has("ArrowUp")) up += 1;
     if (k.has("KeyS") || k.has("ArrowDown")) up -= 1;
-    if (k.has("KeyA") || k.has("ArrowLeft")) side -= 1;
-    if (k.has("KeyD") || k.has("ArrowRight")) side += 1;
+    // Climbing only goes up and down (no sideways).
     const letGo = () => {
       this.hold = undefined;
       this.climbing = false;
@@ -968,15 +1014,20 @@ export class WildGame {
       this.pos.y += 1.6;
     }
     this.pos.y += up * 2.4 * dt;
-    // Sideways: round the tree or tower. Facing the wall, "right" is clockwise seen from above.
-    h.ang -= (side * 2.0 * dt) / R;
-    this.useStamina((this.climbMoving ? 0.07 : 0.015) * dt);
+    // (No sideways climbing: side is always 0.)
+    h.ang -= (side * 1.6 * dt) / Math.max(1.2, R);
+    this.useStamina((this.climbMoving ? 0.04 : 0.008) * dt);
     this.pos.x = o.x + Math.cos(h.ang) * R;
     this.pos.z = o.z + Math.sin(h.ang) * R;
     this.facing = Math.atan2(-Math.cos(h.ang), -Math.sin(h.ang));
+    // Swing the camera round behind you, so left and right always match the screen.
+    this.yaw += angleDiff(this.facing + Math.PI, this.yaw) * Math.min(1, dt * 5);
     const floor = floorFor(this.pos.x, this.pos.z);
-    if (this.pos.y <= floor + 0.02) {
-      // Back on the ground.
+    if (this.pos.y < floor && up >= 0) {
+      // Going round on a slope: stay on the wall, just above the ground.
+      this.pos.y = floor;
+    } else if (this.pos.y <= floor + 0.02 && up < 0) {
+      // Climbed back down to the ground.
       this.pos.y = floor;
       this.hold = undefined;
       this.climbing = false;
@@ -1005,7 +1056,7 @@ export class WildGame {
     // Swimming: flat on the water for the front crawl, upright when treading water.
     const crawl = this.swimming && moving;
     if (this.swimming) this.swimPhase += dt * (crawl ? 5.5 : 2.5);
-    h.body.rotation.x = crawl ? 1.38 : this.swimming ? 0.18 : 0;
+    h.body.rotation.x = crawl ? 1.38 : this.swimming ? 0.18 : this.hold ? 0.14 : 0;
     h.body.position.y = crawl ? 0.62 + Math.sin(this.swimPhase * 2) * 0.04 : this.swimming ? 0.05 + Math.sin(this.swimPhase) * 0.08 : moving && this.onGround ? Math.abs(s) * 0.05 : 0;
     h.body.rotation.z = crawl ? Math.sin(this.swimPhase) * 0.18 : 0;
     h.head.rotation.x = crawl ? -1.05 : 0;
@@ -1350,6 +1401,31 @@ export class WildGame {
       add(portal, 0, y + 2.2, 17);
       const portalIn = new THREE.Mesh(new THREE.CircleGeometry(1.6, 24), new THREE.MeshBasicMaterial({ color: 0xbff8ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
       add(portalIn, 0, y + 2.2, 17);
+      if (kind === "tiles") {
+        // Deep underground: a cave of rock walls and a ceiling, with glowing crystals.
+        const rock = toon(0x5a4e44, { side: THREE.BackSide });
+        add(new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 1.5, ARENA_R + 3, 18, 40, 1, true), rock), 0, y + 8, 0);
+        const ceiling = new THREE.Mesh(new THREE.CircleGeometry(ARENA_R + 3, 40), toon(0x4a4038, { side: THREE.DoubleSide }));
+        ceiling.rotation.x = Math.PI / 2;
+        add(ceiling, 0, y + 17, 0);
+        const floorRock = new THREE.Mesh(new THREE.CircleGeometry(ARENA_R + 3, 40), toon(0x4a4038));
+        floorRock.rotation.x = -Math.PI / 2;
+        add(floorRock, 0, y - 0.05, 0);
+        for (let i = 0; i < 26; i++) {
+          const a = i * 2.4, r = 4 + ((i * 7) % 15);
+          const st = new THREE.Mesh(new THREE.ConeGeometry(0.5 + (i % 3) * 0.3, 2 + (i % 4), 6), toon(0x6a5e52));
+          st.rotation.x = Math.PI;
+          add(st, Math.cos(a) * r, y + 16 - (i % 4) * 0.5, Math.sin(a) * r);
+        }
+        const crystalColors = [0x7fd8ff, 0xa88aff, 0x8affc0];
+        for (let i = 0; i < 18; i++) {
+          const a = (i / 18) * Math.PI * 2;
+          const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.5 + (i % 3) * 0.25, 0), new THREE.MeshBasicMaterial({ color: crystalColors[i % 3] }));
+          c.scale.y = 2;
+          c.rotation.z = (i % 2 ? 0.4 : -0.4);
+          add(c, Math.cos(a) * (ARENA_R + 0.4), y + 0.8 + (i % 4) * 2.5, Math.sin(a) * (ARENA_R + 0.4));
+        }
+      } else
       // Clouds drifting below.
       for (let i = 0; i < 10; i++) {
         const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), toon(0xffffff, { emissive: 0x7b88a8, emissiveIntensity: 0.25 }));
@@ -1406,6 +1482,10 @@ export class WildGame {
     for (const t of a.tiles) (t.mesh.material as THREE.MeshBasicMaterial).color.set(0x3a6a70);
     a.orb.position.copy(a.goal);
     a.orb.visible = stone.kind === "climb";
+    if (stone.kind === "tiles") {
+      this.spawnMonster("rockmite", a.cx - 5, a.cz - 8, { trial: stone.id });
+      this.spawnMonster("rockmite", a.cx + 5, a.cz - 8, { trial: stone.id });
+    }
     if (stone.kind === "battle") {
       const reg = regionAt(stone.x, stone.z);
       const kinds: MonsterKind[] = reg === "frost" ? ["rockmite", "rockmite", "thornling", "rockmite"] : ["thornling", "thornling", "rockmite", "thornling"];
@@ -1418,7 +1498,7 @@ export class WildGame {
     this.grass.group.visible = false;
     const how: Record<TrialKind, string> = {
       switches: "💎 Hit all 3 glowing crystal switches with your sword (or an arrow)!",
-      tiles: "✨ Step on all 6 glow tiles. Some are up on platforms: jump or climb up!",
+      tiles: "⛏️ You dropped deep underground into a crystal cave! Step on all 6 glow tiles and beat the 2 Rockmites guarding them!",
       climb: "🧗 Climb the tall pillar and grab the Wind Pearl on top!",
       battle: "⚔️ Beat all the monsters!",
     };
@@ -1464,6 +1544,14 @@ export class WildGame {
     a.orb.rotation.y += dt * 2;
     a.orb.position.y = a.goal.y + Math.sin(this.now * 2) * 0.2;
     for (const sw of a.switches) sw.rotation.y += dt * (sw.userData.hit ? 0.5 : 2);
+    // The cave has walls: you can't walk out of it.
+    if (r.stone.kind === "tiles") {
+      const dx = this.pos.x - a.cx, dz = this.pos.z - a.cz, d = Math.hypot(dx, dz);
+      if (d > ARENA_R - 1) {
+        this.pos.x = a.cx + (dx / d) * (ARENA_R - 1);
+        this.pos.z = a.cz + (dz / d) * (ARENA_R - 1);
+      }
+    }
     // Fell off the temple: back to the start.
     if (this.pos.y < ARENA_Y - 25) {
       this.teleport(a.cx, a.cz + 13, ARENA_Y);
@@ -1483,7 +1571,7 @@ export class WildGame {
             this.toast(`✨ Tile ${r.lit} of 6!`);
           }
         }
-        if (r.lit >= 6) r.ready = true;
+        if (r.lit >= 6 && !this.monsters.some((m) => m.trial === r.stone.id && m.alive && m.dying <= 0)) r.ready = true;
       }
       if (r.stone.kind === "battle" && !this.monsters.some((m) => m.trial === r.stone.id && m.alive && m.dying <= 0)) r.ready = true;
       if (r.ready) {
@@ -1616,7 +1704,7 @@ export class WildGame {
     const tips = [
       "Old Bram: Welcome to Kettleford, Wren! Cook at any campfire. Mix apples and Puffcaps for a hearty Meadow Stew.",
       "Old Bram: Climb any cliff, tree or tower by walking into it. Watch your stamina wheel!",
-      "Old Bram: Grab on to a tree, tower or wall by walking into it. Then the arrow keys climb up, down and sideways!",
+      "Old Bram: Grab on to a tree, tower or wall by walking into it. Then ↑ and ↓ climb up and down!",
       "Old Bram: Wanda the Windkeeper waits by the Old Gate. Bring her 5 Wind Pearls and she'll give you her Wind Carrier!",
       "Old Bram: The Frostpeaks up north are freezing. An Ember Curry keeps you warm. Ember Peppers grow in the Ember Hills to the east.",
       "Old Bram: Climb the four Lookout Spires and your map fills in. Then you can fast travel to them.",
@@ -1628,7 +1716,7 @@ export class WildGame {
     this.bramTip++;
   }
 
-  private updateWorldBits(dt: number) {
+  private updateWorldBits(_dt: number) {
     // Only show apples and pickups that are near (faraway ones are too small to see anyway).
     if (this.now > this.cullAt) {
       this.cullAt = this.now + 0.4;
@@ -1643,7 +1731,6 @@ export class WildGame {
       const s = 1 + Math.sin(this.now * 10 + i) * 0.12;
       f.scale.set(s, 1 + Math.sin(this.now * 13 + i) * 0.2, s);
     });
-    for (const [, gem] of this.world.spireTops) gem.rotation.y += dt;
     for (const [id, glow] of this.world.trialGlows) {
       (glow.material as THREE.MeshBasicMaterial).opacity = this.trialsDone.has(id) ? 0.5 : 0.55 + Math.sin(this.now * 2) * 0.2;
     }
@@ -1821,14 +1908,16 @@ export class WildGame {
 
   private buildWindWall() {
     if (this.wallOpen) return;
+    // A faint, still glow (no stripes). It only shows when you walk up close to it.
     const mat = new THREE.ShaderMaterial({
       transparent: true, side: THREE.DoubleSide, depthWrite: false,
-      uniforms: { uTime: { value: 0 } },
+      uniforms: { uNear: { value: 0 } },
       vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-      fragmentShader: "uniform float uTime; varying vec2 vUv; void main(){ float s = sin(vUv.x*300.0 + vUv.y*40.0 - uTime*3.0)*0.5+0.5; float a = (0.10 + s*0.18) * (1.0 - smoothstep(0.6, 1.0, vUv.y)); gl_FragColor = vec4(0.75, 0.95, 1.0, a); }",
+      fragmentShader: "uniform float uNear; varying vec2 vUv; void main(){ float a = 0.22 * uNear * (1.0 - smoothstep(0.05, 0.35, vUv.y)); gl_FragColor = vec4(0.8, 0.96, 1.0, a); }",
     });
     this.wall = new THREE.Mesh(new THREE.CylinderGeometry(WIND_WALL.r, WIND_WALL.r, 140, 96, 1, true), mat);
     this.wall.position.set(WIND_WALL.x, 40, WIND_WALL.z);
+    this.wall.visible = false;
     this.scene.add(this.wall);
   }
 
@@ -1842,9 +1931,11 @@ export class WildGame {
       return;
     }
     if (this.room) return;
-    (this.wall.material as THREE.ShaderMaterial).uniforms.uTime.value = this.now;
     const dx = this.pos.x - WIND_WALL.x, dz = this.pos.z - WIND_WALL.z;
     const d = Math.hypot(dx, dz);
+    const near = clamp(1 - (WIND_WALL.r - d) / 25, 0, 1);
+    this.wall.visible = near > 0;
+    (this.wall.material as THREE.ShaderMaterial).uniforms.uNear.value = near;
     const max = WIND_WALL.r - 1.5;
     if (d > max) {
       this.gliding = false;
@@ -2003,7 +2094,7 @@ export class WildGame {
       row(`<b>Controls</b><br>
         WASD move · Mouse look (click the game first) · or ← → to turn<br>
         SHIFT sprint · SPACE jump (with the Wind Carrier: SPACE again in the air to glide)<br>
-        Climbing: walk into a tree, tower or wall to grab on · ↑ ↓ climb up and down · ← → climb sideways · SPACE leap up · SHIFT let go<br>
+        Climbing: walk into a tree, tower or wall to grab on · ↑ ↓ climb up and down · SPACE leap up · SHIFT let go<br>
         Walk into cliffs, trees and towers to climb · SPACE while climbing to leap<br>
         Click / F / J attack (sword or bow) · HOLD it to charge a spin attack, let go when it flashes<br>
         Swing at grass to cut it and find hidden things · X switch sword ⇄ bow · Z change arrows<br>
@@ -2186,7 +2277,17 @@ export class WildGame {
     this.skyUniforms.mid.value.set(0x8cc1e2).lerp(nightTop, night * 0.9);
     this.skyUniforms.hor.value.copy(hor);
     this.skyUniforms.warm.value.set(0xfff1cf).lerp(hor, night);
-    (this.scene.fog as THREE.Fog).color.copy(hor);
+    const fog = this.scene.fog as THREE.Fog;
+    if (this.room?.stone.kind === "tiles") {
+      // Underground: dark and close.
+      fog.color.set(0x1e1814);
+      fog.near = 10;
+      fog.far = 60;
+    } else {
+      fog.color.copy(hor);
+      fog.near = 90;
+      fog.far = 700;
+    }
     this.sun.intensity = 1.7 * (1 - night) + 0.25;
     this.sun.color.set(0xfff1d2).lerp(new THREE.Color(0x9fb4ff), night);
     this.hemi.intensity = 0.9 - night * 0.55;
@@ -2312,7 +2413,7 @@ export class WildGame {
       const k = tr.stone.kind;
       const goal = tr.ready ? "🔮 Grab the Wind Pearl!" :
         k === "switches" ? `💎 Hit the crystal switches: ${tr.hits}/3` :
-        k === "tiles" ? `✨ Step on the glow tiles: ${tr.lit}/6` :
+        k === "tiles" ? `✨ Glow tiles: ${tr.lit}/6 · ⚔️ Rockmites left: ${this.monsters.filter((m) => m.trial === tr.stone.id && m.alive && m.dying <= 0).length}` :
         k === "battle" ? `⚔️ Monsters left: ${this.monsters.filter((m) => m.trial === tr.stone.id && m.alive && m.dying <= 0).length}` : "🧗 Climb the pillar!";
       this.el.trial.textContent = `💠 ${tr.stone.name} · ${goal}`;
     }
