@@ -2419,6 +2419,13 @@ export class Game {
       this.strengthUntil = Math.max(this.strengthUntil, this.now + 60000);
       this.speedUntil = this.now + 60000;
     }
+    if (id === "appleSalad") { p.heal(2); }
+    if (id === "shellChowder") { p.heal(4); this.speedUntil = this.now + 30000; }
+    if (id === "troutFeast") { p.heal(p.maxHp); this.strengthUntil = Math.max(this.strengthUntil, this.now + 90000); }
+    if (id === "koiCurry") { p.heal(3); this.strengthUntil = Math.max(this.strengthUntil, this.now + 120000); }
+    if (id === "sunsetSkillet") { p.heal(p.maxHp); this.speedUntil = this.now + 90000; }
+    if (id === "starPudding") { p.heal(p.maxHp); this.strengthUntil = Math.max(this.strengthUntil, this.now + 120000); this.speedUntil = this.now + 120000; }
+    if (id === "rainbowSushi") { p.heal(p.maxHp); this.strengthUntil = Math.max(this.strengthUntil, this.now + 180000); this.speedUntil = this.now + 180000; }
     this.applyUpgrades();
     this.floatText(`${this.itemLabel(id)}!`, p.pos.x, 2.4, p.pos.z, "#9fe6ff", 1200);
     this.toast(`${this.itemLabel(id)}: ${info.what}.`, 3000);
@@ -2796,6 +2803,13 @@ export class Game {
     { id: "heartyStew", emoji: "🍲", needs: [["food", 2], ["fish", 1], ["apple", 1]] },
     { id: "fireGrill", emoji: "🔥", needs: [["fish", 2], ["coal", 1]] },
     { id: "frostSoup", emoji: "❄️", needs: [["fish", 1], ["iceGem", 1], ["apple", 1]] },
+    { id: "appleSalad", emoji: "🥗", needs: [["apple", 2]] },
+    { id: "shellChowder", emoji: "🐚", needs: [["fish", 2], ["shell", 1]] },
+    { id: "troutFeast", emoji: "✨", needs: [["goldTrout", 1], ["apple", 1]] },
+    { id: "koiCurry", emoji: "🌶️", needs: [["dragonKoi", 1], ["coal", 1]] },
+    { id: "sunsetSkillet", emoji: "🍳", needs: [["sunsetSnapper", 1], ["food", 1]] },
+    { id: "starPudding", emoji: "🌟", needs: [["starShard", 1], ["apple", 1], ["food", 1]] },
+    { id: "rainbowSushi", emoji: "🌈", needs: [["rainbowFish", 1], ["fish", 1]] },
   ];
 
   /** The cooking menu at a bonfire: pick a recipe, and if you have what it needs, it's cooked. */
@@ -2821,7 +2835,7 @@ export class Game {
       this.cookMessage = `${r.emoji} Sizzle! You cooked a ${this.itemLabel(r.id)}. Eat it from the ITEMS page.`;
     };
     Game.RECIPES.forEach((r, i) => {
-      if (input.justPressed(`Digit${i + 1}`)) cook(r);
+      if (i < 9 && input.justPressed(`Digit${i + 1}`)) cook(r);
     });
     showShop({
       title: "🍳 COOKING AT THE BONFIRE",
@@ -2831,7 +2845,7 @@ export class Game {
         {
           title: "RECIPES",
           slots: Game.RECIPES.map((r, i) => ({
-            key: String(i + 1),
+            key: i < 9 ? String(i + 1) : "",
             label: this.itemLabel(r.id),
             emoji: r.emoji,
             price: r.needs.map(([id, n]) => `${n} ${this.itemLabel(id)}`).join(" + "),

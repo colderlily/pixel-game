@@ -85,7 +85,7 @@ const HOW_TO_USE = [
   "🆕 NEW UPGRADES: Gold Finder (2× chest gold) and Heart Locket (+2 hearts) at the Grand Bazaar; Boss Slayer Medal (2× damage to bosses) at Dragon Village; Gem Sense (3× Diamonds when mining) at the Star Forge. Gold is rare: only some chests have any.",
   "🎨 GRAPHICS: the new Painterly look (cel-shading, haze, swaying grass, round trees). Switch back to Classic in Options.",
   "🧗 CLIMBING: keep walking into a house, wall or tree to climb it. 🪂 GLIDING: hold SHIFT while falling from up high to glide. Both use 💪 stamina (the green ring), which fills up again on the ground.",
-  "🍳 COOKING: stand by one of your bonfires and press E. Fish Skewer, Apple Pie, Hearty Stew, Fire Grill and Frost Soup! Eat meals from the ITEMS page.",
+  "🍳 COOKING: stand by one of your bonfires and press E. 12 recipes, from Crunchy Apple Salad to Rainbow Sushi Roll! Rare fish make the best meals. Eat meals from the ITEMS page.",
   "🐾 PETS: buy one on the PETS page of a shop (Market, Grand Bazaar, Dragon Village, Star Forge). Your strongest pet follows you and fights monsters: Parrot, Wolf, Snow Fox and Baby Dragon!",
   "⛵ ROWBOAT: buy it on the UPGRADES page of the Market, then just walk into the sea to sail!",
   "🏹 BOW: hold it and attack to shoot arrows. The 🪄 Magic Wand upgrade turns them into magic bolts (3× damage).",

@@ -344,8 +344,17 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       break;
     case "heartyStew":
     case "fireGrill":
-    case "frostSoup": {
-      const soup = id === "heartyStew" ? 0xb0703a : id === "fireGrill" ? 0xe8542a : 0x9fe6ff;
+    case "frostSoup":
+    case "appleSalad":
+    case "shellChowder":
+    case "troutFeast":
+    case "koiCurry":
+    case "sunsetSkillet":
+    case "starPudding":
+    case "rainbowSushi":
+    {
+      const SOUPS: Record<string, number> = { heartyStew: 0xb0703a, fireGrill: 0xe8542a, frostSoup: 0x9fe6ff, appleSalad: 0x8fd05a, shellChowder: 0xf3e2c0, troutFeast: 0xf5c542, koiCurry: 0xe0601c, sunsetSkillet: 0xff8a50, starPudding: 0xc8b8ff, rainbowSushi: 0xff7fd0 };
+      const soup = SOUPS[id] ?? 0xb0703a;
       add(0.44, 0.18, 0.44, 0x8a6446, 0, -0.06, 0);
       add(0.36, 0.04, 0.36, mat(soup, { emissive: id === "heartyStew" ? 0 : soup, emissiveIntensity: 0.3 }), 0, 0.05, 0);
       add(0.08, 0.06, 0.08, 0x4fae4f, 0.08, 0.08, 0.05);

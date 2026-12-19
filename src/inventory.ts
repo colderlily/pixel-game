@@ -48,6 +48,13 @@ export const INVENTORY_ITEMS = [
   { id: "heartyStew", label: "Hearty Stew" },
   { id: "fireGrill", label: "Fire Grill" },
   { id: "frostSoup", label: "Frost Soup" },
+  { id: "appleSalad", label: "Crunchy Apple Salad" },
+  { id: "shellChowder", label: "Seashell Chowder" },
+  { id: "troutFeast", label: "Golden Trout Feast" },
+  { id: "koiCurry", label: "Dragon Koi Curry" },
+  { id: "sunsetSkillet", label: "Sunset Skillet" },
+  { id: "starPudding", label: "Starlight Pudding" },
+  { id: "rainbowSushi", label: "Rainbow Sushi Roll" },
 ] as const;
 
 /** Things you can drink or eat for a boost, and their quick keys. */
@@ -62,6 +69,13 @@ export const POTIONS: Partial<Record<InventoryItemId, { key: string; code: strin
   heartyStew: { key: "", code: "", what: "Heals all your hearts" },
   fireGrill: { key: "", code: "", what: "Heals 2 hearts and doubles your damage for 60 seconds" },
   frostSoup: { key: "", code: "", what: "Heals all your hearts, and makes you stronger and faster for 60 seconds" },
+  appleSalad: { key: "", code: "", what: "Heals 2 hearts" },
+  shellChowder: { key: "", code: "", what: "Heals 4 hearts and makes you faster for 30 seconds" },
+  troutFeast: { key: "", code: "", what: "Heals all your hearts and doubles your damage for 90 seconds" },
+  koiCurry: { key: "", code: "", what: "Heals 3 hearts and doubles your damage for 2 minutes" },
+  sunsetSkillet: { key: "", code: "", what: "Heals all your hearts and makes you faster for 90 seconds" },
+  starPudding: { key: "", code: "", what: "Heals all your hearts, and makes you stronger and faster for 2 minutes" },
+  rainbowSushi: { key: "", code: "", what: "Heals all your hearts, and makes you stronger and faster for 3 minutes" },
 };
 
 /** The item bar shows the first this-many items; the materials after them live on the ITEMS page. */
@@ -134,6 +148,13 @@ export function readInventory(value: unknown): Inventory {
     heartyStew: 0,
     fireGrill: 0,
     frostSoup: 0,
+    appleSalad: 0,
+    shellChowder: 0,
+    troutFeast: 0,
+    koiCurry: 0,
+    sunsetSkillet: 0,
+    starPudding: 0,
+    rainbowSushi: 0,
   };
   if (typeof value !== "object" || value === null) return inventory;
 
