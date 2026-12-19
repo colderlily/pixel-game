@@ -12,7 +12,7 @@ const WORLD = 1100;
 const N = 220;
 const SAVE_KEY = "dragon-sky-v1";
 /** Shown on the title screen so you can tell if you have the newest version. */
-const VERSION = "Version 22";
+const VERSION = "Version 1";
 const EGGS_TOTAL = 8;
 const BALLOONS = 32;
 const BALLOON_EGG = 20;
@@ -157,6 +157,9 @@ export class DragonGame {
   private camDist = 14;
   private walking = false;
   private stuckT = 0;
+  private flipT = 0;
+  private flipDir = 1;
+  private flipCd = 0;
   private walkT = 0;
   private landCd = 0;
   private landedOnce = false;
@@ -795,6 +798,17 @@ export class DragonGame {
     this.roll += (-turn * 0.75 - this.roll) * Math.min(1, dt * 5);
     r.root.position.copy(this.pos);
     r.root.rotation.set(-this.pitch, this.yaw, this.roll);
+    this.flipCd -= dt;
+    if (this.flipT > 0) {
+      this.flipT = Math.max(0, this.flipT - dt);
+      const spin = (1 - this.flipT / 0.6) * Math.PI * 2;
+      if (this.walking) {
+        // On the ground: hop up and do a front flip.
+        r.root.rotation.x = -spin;
+        r.root.position.y += Math.sin((1 - this.flipT / 0.6) * Math.PI) * 2.5;
+      } else r.root.rotation.z = this.roll + this.flipDir * spin;
+      if (Math.random() < 0.6) this.spark(this.pos, new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6), this.kind().shotColor, 1.3, 0.5);
+    }
     const gliding = !this.boosting && this.pitch < -0.35;
     const rate = this.boosting ? 13 : climb > 0 ? 9 : gliding ? 0 : 5.5;
     this.flapT += dt * rate;
@@ -847,8 +861,22 @@ export class DragonGame {
     this.scene.getObjectByName("sky")!.position.copy(this.camera.position);
   }
 
+  /** Do a flip! While flipping, nothing can hurt you. */
+  private flip(dir: number) {
+    if (this.flipCd > 0) return;
+    this.flipT = 0.6;
+    this.flipCd = 0.9;
+    this.flipDir = dir;
+    this.beep(400, 1200, 0.25, "sine", 0.06);
+  }
+
   private hurt(msg: string) {
     if (this.hurtT > 0) return;
+    if (this.flipT > 0) {
+      this.toast("🤸 Dodged it with a flip!");
+      this.burst(this.pos, 0xffffff, 12, 8, 1);
+      return;
+    }
     if (Math.random() < this.kind().block) {
       this.hurtT = 0.8;
       this.burst(this.pos, 0xc8b89a, 14, 8, 1.2);
@@ -1711,6 +1739,7 @@ export class DragonGame {
       if (num >= 0 && this.playing && !this.paused) this.transform(num);
       if (e.code === "KeyG" && this.playing && !this.paused) this.setTeam(this.save.team === "together" ? "split" : "together");
       if (e.code === "KeyR" && this.playing && !this.paused) this.setTeam("together");
+      if ((e.code === "KeyQ" || e.code === "KeyE") && this.playing && !this.paused) this.flip(e.code === "KeyQ" ? 1 : -1);
       if (e.code === "KeyT" && this.playing && !this.paused) this.setTeam("split");
       if ((e.code === "KeyP" || e.code === "Escape") && this.playing && !this.ui.win.style.display.includes("flex")) this.setPaused(!this.paused);
     });
@@ -1879,7 +1908,7 @@ export class DragonGame {
       ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙 coins`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · 💬 <b>C</b> or <b>Enter</b> talk · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>Right mouse</b> look around · <b>Wheel</b> zoom · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost · 🤸 <b>Q/E</b> flip (dodges attacks!)<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · 📣 <b>R</b> call your team · <b>T</b> split up · 💬 <b>C</b> or <b>Enter</b> talk · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.gems ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Shop &amp; Upgrade Dragons", () => this.openShop(), "#c8783a").style.fontSize = "22px";
