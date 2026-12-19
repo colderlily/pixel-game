@@ -1,11 +1,11 @@
-// WILDWIND: an open-world adventure. Climb anything, glide with your windcloak, cook at
+// WILDWIND: an open-world adventure. Climb anything (up, down and sideways), cook at
 // campfires, clear Trial Stones and climb the Lookout Spires to fill in your map.
 
 import * as THREE from "three";
 import { buildHero, buildMonster, buildOrb, type HeroRig, type MonsterKind, type MonsterRig } from "./models";
 import {
   addObstacle, buildWorld, CAMPFIRES, CAMPS, fbm, groundY, HALF, inked, obstaclesNear, OLD_GATE, REGION_NAMES, regionAt,
-  slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, VILLAGE, WATER_Y, type BuiltWorld, type Region, type TrialKind, type TrialStone,
+  slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, VILLAGE, WATER_Y, type BuiltWorld, type Obstacle, type Region, type TrialKind, type TrialStone,
 } from "./world";
 import { ARMORS, ARROWS, BOWS, CHESTS, WEAPONS, WIND_WALL, type ArmorId, type ArrowId, type BowId, type GearId, type WeaponId } from "./gear";
 
@@ -99,6 +99,9 @@ const angleDiff = (a: number, b: number) => {
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
 };
+
+/** Where Wanda the Windkeeper stands (by the Old Gate). */
+const WANDA = { x: OLD_GATE.x + 9, z: OLD_GATE.z + 7 };
 
 // --- Sky temples (where trials happen) ----------------------------------------------------------
 
@@ -292,7 +295,11 @@ export class WildGame {
   private exhausted = false;
   private staminaRestAt = 0;
   private climbing = false;
+  /** The tree, tower or wall you're holding on to while climbing. */
+  private hold?: { o: Obstacle; ang: number };
+  private climbMoving = false;
   private gliding = false;
+  private hasGlider = false;
   private swimming = false;
   private fallStartY = 0;
   private walk = 0;
@@ -353,7 +360,6 @@ export class WildGame {
   /** The trial you're doing right now (in a floating sky temple far away). */
   private room?: { stone: TrialStone; ret: { x: number; z: number }; hits: number; lit: number; ready: boolean };
   private arenas = new Map<TrialKind, Arena>();
-  private hasGlider = false;
   private menu: "" | "cook" | "items" | "map" | "pause" | "orbs" = "";
   private bramTip = 0;
   private toastUntil = 0;
@@ -401,6 +407,7 @@ export class WildGame {
     this.buildClouds();
     this.buildArenas();
     this.buildBram();
+    this.buildWanda();
 
     this.hero = buildHero();
     this.scene.add(this.hero.root);
@@ -478,6 +485,44 @@ export class WildGame {
     g.position.set(x, groundY(x, z), z);
     g.rotation.y = 2.2;
     this.scene.add(g);
+  }
+
+  /** Wanda the Windkeeper stands by the Old Gate. Bring her 5 Wind Pearls for the Wind Carrier. */
+  private buildWanda() {
+    const g = new THREE.Group();
+    const cloak = inked(new THREE.ConeGeometry(0.55, 1.5, 14), toon(0x3a8aa0));
+    cloak.position.y = 0.75;
+    const scarf = inked(new THREE.CylinderGeometry(0.26, 0.3, 0.18, 12), toon(0xf4e6a0));
+    scarf.position.y = 1.35;
+    const head = inked(new THREE.SphereGeometry(0.26, 14, 10), toon(0xd8a07c));
+    head.position.y = 1.65;
+    const hair = inked(new THREE.SphereGeometry(0.28, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), toon(0xe8e8f0), 1.04);
+    hair.position.set(0, 1.68, -0.03);
+    hair.rotation.x = 0.3;
+    const hat = inked(new THREE.ConeGeometry(0.34, 0.8, 12), toon(0x2a6a80));
+    hat.position.y = 2.15;
+    const staff = inked(new THREE.CylinderGeometry(0.04, 0.05, 2.0, 6), toon(0x8a6440));
+    staff.position.set(0.45, 1.0, 0.1);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), new THREE.MeshBasicMaterial({ color: 0x9ff8ff }));
+    gem.position.set(0.45, 2.08, 0.1);
+    g.add(cloak, scarf, head, hair, hat, staff, gem);
+    g.position.set(WANDA.x, groundY(WANDA.x, WANDA.z), WANDA.z);
+    g.rotation.y = Math.atan2(START.x - WANDA.x, START.z - WANDA.z);
+    this.scene.add(g);
+    addObstacle({ x: WANDA.x, z: WANDA.z, r: 0.5, top: 2.2, base: groundY(WANDA.x, WANDA.z) });
+  }
+
+  private talkWanda() {
+    const earned = this.trialsDone.size;
+    if (this.hasGlider) {
+      this.toast("🧙‍♀️ Wanda: Fly well, Wren! Jump off something high, then press SPACE in the air to open the Wind Carrier. Gliding uses stamina!", 7000);
+    } else if (earned >= 5) {
+      this.hasGlider = true;
+      this.toast("🧙‍♀️ Wanda: Five Wind Pearls! The wind trusts you now. Take this WIND CARRIER 🪂 Jump off something high and press SPACE in the air to glide!", 9000);
+      this.save();
+    } else {
+      this.toast(`🧙‍♀️ Wanda the Windkeeper: Bring me 5 Wind Pearls from the Trial Stones and I'll give you my Wind Carrier 🪂 You've earned ${earned} of 5.`, 7000);
+    }
   }
 
   private spawnMonster(kind: MonsterKind, x: number, z: number, extra: Partial<Monster> = {}): Monster {
@@ -610,6 +655,11 @@ export class WildGame {
     if (k.has("KeyS") || k.has("ArrowDown")) iz += 1;
     if (k.has("KeyA")) ix -= 1;
     if (k.has("KeyD")) ix += 1;
+    // Holding on to a wall: climb up, down and sideways instead.
+    if (this.hold) {
+      this.climbWall(dt);
+      return;
+    }
     if (k.has("ArrowLeft")) this.yaw += dt * 2.2;
     if (k.has("ArrowRight")) this.yaw -= dt * 2.2;
     const len = Math.hypot(ix, iz);
@@ -625,7 +675,7 @@ export class WildGame {
     const inWater = ground < WATER_Y - 0.9 && this.pos.y <= WATER_Y - 0.5;
     const sprint = (k.has("ShiftLeft") || k.has("ShiftRight")) && moving && this.onGround && !this.exhausted && !inWater;
 
-    // Jump, or open the windcloak in the air.
+    // Jump.
     if (this.justPressed("Space")) {
       if (this.onGround && !inWater && !this.exhausted) {
         this.vy = 7.5;
@@ -638,6 +688,7 @@ export class WildGame {
         this.vy = 6;
         this.onGround = false;
       } else if (!this.onGround && !inWater && this.hasGlider) {
+        // Open (or close) the Wind Carrier in the air.
         this.gliding = !this.gliding && this.stamina > 0;
       }
     }
@@ -667,18 +718,20 @@ export class WildGame {
       if (d >= minD || d === 0) continue;
       nx = o.x + (ox / d) * minD;
       nz = o.z + (oz / d) * minD;
-      // Pushing into it: climb!
-      if (moving && (dx * -ox + dz * -oz) / d > 0.4 && !this.exhausted && !inWater) {
+      // Pushing into it: grab on and start climbing!
+      if (moving && (dx * -ox + dz * -oz) / d > 0.4 && !this.exhausted && !inWater && top - this.pos.y > 0.9) {
+        this.hold = { o, ang: Math.atan2(oz, ox) };
+        this.gliding = false;
         this.climbing = true;
-        this.facing = Math.atan2(-ox, -oz);
-        this.pos.y = Math.min(top + 0.05, this.pos.y + 2.6 * dt);
         this.vy = 0;
-        this.useStamina(0.07 * dt);
-        if (this.pos.y >= top) {
-          // Pull up onto the top.
-          nx = o.x + (ox / d) * (o.r * 0.5);
-          nz = o.z + (oz / d) * (o.r * 0.5);
+        this.pos.x = nx;
+        this.pos.z = nz;
+        this.facing = Math.atan2(-ox, -oz);
+        if (this.climbTipAt < this.now) {
+          this.climbTipAt = this.now + 60;
+          this.toast("🧗 Climbing! ↑ up · ↓ down · ← → sideways · SPACE leap up · SHIFT let go");
         }
+        return;
       }
     }
 
@@ -694,6 +747,7 @@ export class WildGame {
           nz = this.pos.z;
         } else {
           this.climbing = true;
+          this.climbMoving = true;
           const allowed = (2.6 * dt) / rise;
           if (allowed < 1) {
             nx = this.pos.x + (nx - this.pos.x) * allowed;
@@ -714,6 +768,7 @@ export class WildGame {
         nz -= (gz / gl) * 4 * dt;
       } else {
         this.climbing = true;
+        this.climbMoving = false;
         this.useStamina(0.03 * dt);
       }
     }
@@ -724,16 +779,15 @@ export class WildGame {
 
     // Up and down.
     const surf = this.surfaceAt(this.pos.x, this.pos.z, this.pos.y);
+    if (this.climbing || inWater) this.gliding = false;
     if (this.climbing) {
       this.onGround = true;
-      this.gliding = false;
       if (this.pos.y < surf) this.pos.y = surf;
       this.fallStartY = this.pos.y;
     } else if (inWater) {
       this.pos.y = WATER_Y - 0.6;
       this.vy = 0;
       this.onGround = false;
-      this.gliding = false;
       this.fallStartY = this.pos.y;
       if (moving) this.useStamina(0.1 * dt);
       if (this.exhausted && this.stamina <= 0) {
@@ -768,7 +822,7 @@ export class WildGame {
           if (!this.gliding && fell > 11) {
             const hurt = Math.min(this.maxHp, Math.ceil((fell - 11) / 3) + 1);
             this.damage(hurt, 0, 0, false);
-            this.toast(this.hasGlider ? "💥 Ouch! That was a long fall. Open your windcloak with SPACE in the air!" : "💥 Ouch! That was a long fall. Be careful up high!");
+            this.toast(this.hasGlider ? "💥 Ouch! That was a long fall. Press SPACE in the air to open your Wind Carrier!" : "💥 Ouch! That was a long fall. Climb down instead of jumping!");
           }
           this.gliding = false;
         }
@@ -842,6 +896,70 @@ export class WildGame {
     this.animateHero(dt, moving, speed);
   }
 
+  private climbTipAt = 0;
+  private climbPhase = 0;
+
+  /** Holding on to a tree, tower or wall: up/down/sideways with the arrow keys (or WASD). */
+  private climbWall(dt: number) {
+    const k = this.keys;
+    const h = this.hold!;
+    const o = h.o;
+    const top = o.base + o.top;
+    const R = o.r + 0.35;
+    let up = 0, side = 0;
+    if (k.has("KeyW") || k.has("ArrowUp")) up += 1;
+    if (k.has("KeyS") || k.has("ArrowDown")) up -= 1;
+    if (k.has("KeyA") || k.has("ArrowLeft")) side -= 1;
+    if (k.has("KeyD") || k.has("ArrowRight")) side += 1;
+    const letGo = () => {
+      this.hold = undefined;
+      this.climbing = false;
+      this.onGround = false;
+      this.vy = 0;
+      this.fallStartY = this.pos.y;
+      // Push off the wall a little.
+      this.pos.x += Math.cos(h.ang) * 0.3;
+      this.pos.z += Math.sin(h.ang) * 0.3;
+    };
+    this.climbing = true;
+    this.onGround = true;
+    this.climbMoving = up !== 0 || side !== 0;
+    if (this.justPressed("ShiftLeft") || this.justPressed("ShiftRight") || this.exhausted) {
+      if (this.exhausted) this.toast("😮‍💨 Out of stamina! You lost your grip.");
+      letGo();
+      this.animateHero(dt, false, 0);
+      return;
+    }
+    if (this.justPressed("Space") && this.stamina > 0.12) {
+      this.useStamina(0.12);
+      this.pos.y += 1.6;
+    }
+    this.pos.y += up * 2.4 * dt;
+    // Sideways: round the tree or tower. Facing the wall, "right" is clockwise seen from above.
+    h.ang -= (side * 2.0 * dt) / R;
+    this.useStamina((this.climbMoving ? 0.07 : 0.015) * dt);
+    this.pos.x = o.x + Math.cos(h.ang) * R;
+    this.pos.z = o.z + Math.sin(h.ang) * R;
+    this.facing = Math.atan2(-Math.cos(h.ang), -Math.sin(h.ang));
+    const floor = floorFor(this.pos.x, this.pos.z);
+    if (this.pos.y <= floor + 0.02) {
+      // Back on the ground.
+      this.pos.y = floor;
+      this.hold = undefined;
+      this.climbing = false;
+      if (up < 0) this.pos.x += Math.cos(h.ang) * 0.3, this.pos.z += Math.sin(h.ang) * 0.3;
+    } else if (this.pos.y >= top - 0.05) {
+      // Made it to the top: pull up and stand on it.
+      this.pos.y = top;
+      this.pos.x = o.x + Math.cos(h.ang) * o.r * 0.45;
+      this.pos.z = o.z + Math.sin(h.ang) * o.r * 0.45;
+      this.hold = undefined;
+      this.climbing = false;
+    }
+    this.fallStartY = this.pos.y;
+    this.animateHero(dt, false, 0);
+  }
+
   private animateHero(dt: number, moving: boolean, speed: number) {
     const h = this.hero;
     h.root.position.copy(this.pos);
@@ -853,7 +971,9 @@ export class WildGame {
     h.body.rotation.x = this.swimming ? 1.1 : 0;
     h.body.position.y = this.swimming ? 0.3 : moving && this.onGround ? Math.abs(s) * 0.05 : 0;
     if (this.climbing) {
-      const c = Math.sin(this.now * 8);
+      // Climbing hands and feet only move when you climb.
+      if (this.climbMoving) this.climbPhase += dt * 8;
+      const c = Math.sin(this.climbPhase);
       h.armL.rotation.set(-2.6 + c * 0.3, 0, 0);
       h.armR.rotation.set(-2.6 - c * 0.3, 0, 0);
       h.legL.rotation.x = -0.5 + c * 0.4;
@@ -919,7 +1039,7 @@ export class WildGame {
       h.armL.rotation.set(-1.5, 0, 0);
       h.armR.rotation.set(-1.4, 0.4, 0);
     }
-    h.sword.visible = !this.gliding && !this.swimming && !this.bowMode;
+    h.sword.visible = !this.swimming && !this.bowMode && !this.climbing && !this.gliding;
     h.bow.visible = this.bowMode && !this.swimming && !this.climbing;
     h.head.rotation.y = Math.sin(this.now * 0.5) * 0.15;
     h.tufts.forEach((t, i) => (t.rotation.y = Math.sin(this.now * 5 + i) * 0.12));
@@ -938,6 +1058,7 @@ export class WildGame {
     }
     if (this.hp <= 0) {
       this.fainted = 2.5;
+      this.hold = undefined;
       this.gliding = false;
       this.hero.root.rotation.z = Math.PI / 2;
       this.toast("💫 You fainted! Waking up at your last campfire...", 2500);
@@ -1262,8 +1383,9 @@ export class WildGame {
     this.pos.y = y ?? this.surfaceAt(x, z, 999);
     this.vy = 0;
     this.onGround = true;
-    this.gliding = false;
+    this.hold = undefined;
     this.climbing = false;
+    this.gliding = false;
     this.facing = Math.PI;
     this.yaw = 0;
     this.camPos.set(0, 0, 0);
@@ -1379,6 +1501,10 @@ export class WildGame {
         };
       }
     }
+    if (near(WANDA.x, WANDA.z, 3)) {
+      prompt = this.hasGlider ? "E  Talk to Wanda 🧙‍♀️" : `E  Talk to Wanda 🧙‍♀️ (${Math.min(5, this.trialsDone.size)}/5 Wind Pearls for the Wind Carrier)`;
+      act = () => this.talkWanda();
+    }
     if (near(VILLAGE.x + 3, VILLAGE.z + 2, 3)) {
       prompt = "E  Talk to Old Bram 👴";
       act = () => this.talkBram();
@@ -1442,7 +1568,8 @@ export class WildGame {
     const tips = [
       "Old Bram: Welcome to Kettleford, Wren! Cook at any campfire. Mix apples and Puffcaps for a hearty Meadow Stew.",
       "Old Bram: Climb any cliff, tree or tower by walking into it. Watch your stamina wheel!",
-      "Old Bram: Jump off something high and press SPACE in the air to open your windcloak.",
+      "Old Bram: Grab on to a tree, tower or wall by walking into it. Then the arrow keys climb up, down and sideways!",
+      "Old Bram: Wanda the Windkeeper waits by the Old Gate. Bring her 5 Wind Pearls and she'll give you her Wind Carrier!",
       "Old Bram: The Frostpeaks up north are freezing. An Ember Curry keeps you warm. Ember Peppers grow in the Ember Hills to the east.",
       "Old Bram: Climb the four Lookout Spires and your map fills in. Then you can fast travel to them.",
       "Old Bram: Trial Stones give Wind Pearls. Four orbs buy you an extra heart or more stamina!",
@@ -1662,8 +1789,7 @@ export class WildGame {
     if (this.wallOpen) {
       this.scene.remove(this.wall);
       this.wall = undefined;
-      this.hasGlider = true;
-      this.toast("🌪️ The wind wall fades away, and the wind turns into a cloak! You got the 🪂 WINDCLOAK: jump, then press SPACE in the air to glide. The whole land is open!", 9000);
+      this.toast("🌪️ The wind wall fades away! The whole land of Wildwind is open. Go explore!", 8000);
       this.save();
       return;
     }
@@ -1673,9 +1799,9 @@ export class WildGame {
     const d = Math.hypot(dx, dz);
     const max = WIND_WALL.r - 1.5;
     if (d > max) {
+      this.gliding = false;
       this.pos.x = WIND_WALL.x + (dx / d) * (max - 0.5);
       this.pos.z = WIND_WALL.z + (dz / d) * (max - 0.5);
-      if (this.gliding) this.gliding = false;
       if (performance.now() > this.toastUntil) this.toast(`🌪️ A strong wind pushes you back! Clear ${WIND_WALL.pearls - this.trialsDone.size} more Trial Stone(s) in this meadow to open the wind wall.`, 4000);
     }
   }
@@ -1737,7 +1863,7 @@ export class WildGame {
       if (!ids.length) info.textContent = t === "meals" ? "No food yet. Pick apples and cook at campfires!" : "No materials yet. Pick things up with E, and beat monsters!";
       for (const id of ids) box(ITEMS[id].emoji, ITEMS[id].name, ITEMS[id].eat ? `${ITEMS[id].eat} · click to eat` : "Used for cooking", `×${this.inv[id]}`, false, ITEMS[id].eat ? () => this.eat(id) : undefined);
     } else {
-      box("🪂", "Windcloak", "Press SPACE in the air to glide. You get it when the wind wall opens.", "", false, undefined, !this.hasGlider);
+      box("🪂", "Wind Carrier", "From Wanda the Windkeeper. Jump off something high, then press SPACE in the air to glide. Uses stamina.", "", false, undefined, !this.hasGlider);
       box("🔮", "Wind Pearls", `Win them at Trial Stones. Trade 4 at any Trial Stone for a heart or more stamina. Trials cleared: ${this.trialsDone.size}/${TRIALS.length}`, `×${this.orbs}`, false);
       box("📖", "Kettleford Cookbook", "Every recipe: " + RECIPES.map((r) => ITEMS[r.out].name).join(", "), "", false, undefined, !this.hasCookbook);
       for (const sp of SPIRES) box("🗼", `${sp.name.replace(" Spire", "")} Seal`, `Proof you climbed the ${sp.name}. Fast travel there from the map!`, "", false, undefined, !this.spiresDone.has(sp.id));
@@ -1828,7 +1954,8 @@ export class WildGame {
       title("⏸️ Wildwind");
       row(`<b>Controls</b><br>
         WASD move · Mouse look (click the game first) · or ← → to turn<br>
-        SHIFT sprint · SPACE jump, then SPACE in the air to glide<br>
+        SHIFT sprint · SPACE jump (with the Wind Carrier: SPACE again in the air to glide)<br>
+        Climbing: walk into a tree, tower or wall to grab on · ↑ ↓ climb up and down · ← → climb sideways · SPACE leap up · SHIFT let go<br>
         Walk into cliffs, trees and towers to climb · SPACE while climbing to leap<br>
         Click / F / J attack (sword or bow) · HOLD it to charge a spin attack, let go when it flashes<br>
         Swing at grass to cut it and find hidden things · X switch sword ⇄ bow · Z change arrows<br>
@@ -2186,7 +2313,7 @@ export class WildGame {
       this.arrowType = s.arrowType ?? this.arrowType;
       this.chestsOpened = new Set(s.chests ?? []);
       this.hasCookbook = !!s.cookbook;
-      this.hasGlider = !!s.glider || this.trialsDone.size >= WIND_WALL.pearls;
+      this.hasGlider = !!s.glider;
       for (const id of this.trialsDone) {
         const glow = this.world.trialGlows.get(id);
         if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);

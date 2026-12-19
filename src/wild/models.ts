@@ -129,7 +129,7 @@ export function buildHero(look: HeroLook = { tunic: 0xc4583a, trim: 0x9c4430, bl
   bow.add(string);
   bow.visible = false;
   armL.add(bow);
-  // The windcloak glider: a teal cloth wing held overhead.
+  // The Wind Carrier: a teal cloth wing held overhead (Wanda gives it to you).
   const glider = new THREE.Group();
   const wing = inked(new THREE.SphereGeometry(1.2, 20, 8, 0, Math.PI * 2, 0, 0.55), toon(0x3aa8a0, { side: THREE.DoubleSide }), 1.02);
   wing.scale.set(1.25, 0.6, 0.7);
