@@ -897,6 +897,39 @@ export class WildGame {
   }
 
   private climbTipAt = 0;
+  private swimPhase = 0;
+  private ripples: Array<{ mesh: THREE.Mesh; age: number }> = [];
+  private nextRippleAt = 0;
+
+  /** Rings that spread out on the water round you while you swim. */
+  private updateRipples(dt: number, moving: boolean) {
+    if (this.swimming && this.now > this.nextRippleAt) {
+      this.nextRippleAt = this.now + (moving ? 0.3 : 0.9);
+      let r = this.ripples.find((x) => x.age >= 1);
+      if (!r) {
+        const mesh = new THREE.Mesh(
+          new THREE.RingGeometry(0.75, 0.9, 32),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }),
+        );
+        mesh.rotation.x = -Math.PI / 2;
+        this.scene.add(mesh);
+        r = { mesh, age: 1 };
+        this.ripples.push(r);
+      }
+      r.age = 0;
+      r.mesh.position.set(this.pos.x, WATER_Y + 0.03, this.pos.z);
+    }
+    for (const r of this.ripples) {
+      if (r.age >= 1) {
+        r.mesh.visible = false;
+        continue;
+      }
+      r.age = Math.min(1, r.age + dt / 1.4);
+      r.mesh.visible = true;
+      r.mesh.scale.setScalar(0.8 + r.age * 2.6);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.55 * (1 - r.age);
+    }
+  }
   private climbPhase = 0;
 
   /** Holding on to a tree, tower or wall: up/down/sideways with the arrow keys (or WASD). */
@@ -962,14 +995,20 @@ export class WildGame {
 
   private animateHero(dt: number, moving: boolean, speed: number) {
     const h = this.hero;
+    this.updateRipples(dt, moving);
     h.root.position.copy(this.pos);
     h.root.rotation.y = this.facing;
     h.glider.visible = this.gliding;
     this.walk += dt * (moving ? speed * 1.7 : 0);
     const swing = this.now - this.swingAt < 0.3 ? (this.now - this.swingAt) / 0.3 : -1;
     const s = Math.sin(this.walk);
-    h.body.rotation.x = this.swimming ? 1.1 : 0;
-    h.body.position.y = this.swimming ? 0.3 : moving && this.onGround ? Math.abs(s) * 0.05 : 0;
+    // Swimming: flat on the water for the front crawl, upright when treading water.
+    const crawl = this.swimming && moving;
+    if (this.swimming) this.swimPhase += dt * (crawl ? 5.5 : 2.5);
+    h.body.rotation.x = crawl ? 1.38 : this.swimming ? 0.18 : 0;
+    h.body.position.y = crawl ? 0.62 + Math.sin(this.swimPhase * 2) * 0.04 : this.swimming ? 0.05 + Math.sin(this.swimPhase) * 0.08 : moving && this.onGround ? Math.abs(s) * 0.05 : 0;
+    h.body.rotation.z = crawl ? Math.sin(this.swimPhase) * 0.18 : 0;
+    h.head.rotation.x = crawl ? -1.05 : 0;
     if (this.climbing) {
       // Climbing hands and feet only move when you climb.
       if (this.climbMoving) this.climbPhase += dt * 8;
@@ -983,12 +1022,21 @@ export class WildGame {
       h.armR.rotation.set(-3.0, 0, 0.2);
       h.legL.rotation.x = 0.3;
       h.legR.rotation.x = 0.5;
+    } else if (crawl) {
+      // Front crawl: arms windmill over one after the other, legs flutter-kick.
+      const p = this.swimPhase;
+      h.armL.rotation.set(-(p % (Math.PI * 2)), 0, -0.15);
+      h.armR.rotation.set(-((p + Math.PI) % (Math.PI * 2)), 0, 0.15);
+      const kick = Math.sin(this.now * 15) * 0.32;
+      h.legL.rotation.x = kick;
+      h.legR.rotation.x = -kick;
     } else if (this.swimming) {
-      const c = Math.sin(this.now * 5);
-      h.armL.rotation.set(-2 + c, 0, 0);
-      h.armR.rotation.set(-2 - c, 0, 0);
-      h.legL.rotation.x = c * 0.5;
-      h.legR.rotation.x = -c * 0.5;
+      // Treading water: arms sweep side to side, slow kicks.
+      const c = Math.sin(this.swimPhase);
+      h.armL.rotation.set(-0.5 + c * 0.25, 0, -1.0 + c * 0.45);
+      h.armR.rotation.set(-0.5 - c * 0.25, 0, 1.0 - c * 0.45);
+      h.legL.rotation.x = c * 0.45;
+      h.legR.rotation.x = -c * 0.45;
     } else {
       const amt = moving ? Math.min(1, speed / 6) : 0;
       h.legL.rotation.x = s * 0.7 * amt;
