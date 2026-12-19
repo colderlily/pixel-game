@@ -2,6 +2,7 @@
 // Everything here is made from math, so the same place always looks the same.
 
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 // --- Noise -------------------------------------------------------------------------------
 
@@ -317,7 +318,7 @@ export function buildWorld(scene: THREE.Scene): BuiltWorld {
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const cols: number[] = [];
-  const grass = new THREE.Color(0x8cb960), grassD = new THREE.Color(0x5f914a), dry = new THREE.Color(0xb4c36a);
+  const grass = new THREE.Color(0x92c858), grassD = new THREE.Color(0x58a044), dry = new THREE.Color(0xc4d468), sunny = new THREE.Color(0xb0dc64);
   const ember = new THREE.Color(0xc9a85a), emberD = new THREE.Color(0xa4703e);
   const woods = new THREE.Color(0x4f8040);
   const sand = new THREE.Color(0xe2cf96), rock = new THREE.Color(0x9b9a8a), snow = new THREE.Color(0xf2f6f8), lakeBed = new THREE.Color(0x8a9a6a);
@@ -329,6 +330,10 @@ export function buildWorld(scene: THREE.Scene): BuiltWorld {
     pos.setY(i, y);
     const n = fbm(x * 0.06, z * 0.06, 3);
     c.copy(grassD).lerp(grass, n).lerp(dry, Math.max(0, n - 0.62) * 1.6);
+    // Big sunny patches and darker hollows, so the meadow isn't one flat green.
+    const patch = fbm(x * 0.012 + 21, z * 0.012 - 4, 3);
+    c.lerp(sunny, smooth(0.5, 0.72, patch) * 0.55);
+    c.multiplyScalar(0.9 + smooth(0.2, 0.45, patch) * 0.12);
     const em = smooth(150, 230, x);
     if (em > 0) c.lerp(new THREE.Color().copy(emberD).lerp(ember, n), em);
     const wd = smooth(-150, -240, x) * (1 - smooth(-150, -230, -z) * 0);
@@ -424,10 +429,15 @@ function treeSpot(x: number, z: number) {
 
 function buildTrees(scene: THREE.Scene, built: BuiltWorld) {
   const MAX = 3200;
-  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff), MAX);
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.3, 1, 7), toon(0x7a5a3e), MAX);
-  const pines = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 8), toon(0xffffff), MAX);
+  const crownGeo = puffyCrown(), pineGeo = tieredPine();
+  const leafMat = toon(0xffffff, { vertexColors: true });
+  const crowns = new THREE.InstancedMesh(crownGeo, leafMat, MAX);
+  const crownInk = new THREE.InstancedMesh(crownGeo, INK, MAX);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.32, 1, 7), toon(0x7a5a3e), MAX);
+  const pines = new THREE.InstancedMesh(pineGeo, leafMat, MAX);
+  const pineInk = new THREE.InstancedMesh(pineGeo, INK, MAX);
   crowns.castShadow = trunks.castShadow = pines.castShadow = true;
+  const ink = new THREE.Matrix4();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
   const col = new THREE.Color();
   let nc = 0, np = 0, nt = 0;
@@ -443,15 +453,27 @@ function buildTrees(scene: THREE.Scene, built: BuiltWorld) {
     const r = 1.6 + rng() * 1.7;
     const pine = reg === "frost" || (reg === "woods" && rng() < 0.4) || y > 26;
     if (pine) {
-      m4.compose(v.set(x, y + r * 1.9, z), q.identity(), s.set(r * 0.9, r * 2.8, r * 0.9));
+      q.setFromAxisAngle(v.set(0, 1, 0), rng() * 6.28);
+      m4.compose(v.set(x, y + r * 1.9, z), q, s.set(r * 0.9, r * 2.8, r * 0.9));
       pines.setMatrixAt(np, m4);
-      pines.setColorAt(np, col.setHex(reg === "frost" ? 0x4c7a62 : 0x3f7a4c).offsetHSL(0, 0, (rng() - 0.5) * 0.06));
+      pineInk.setMatrixAt(np, ink.compose(v, q, s.multiplyScalar(1.06)));
+      pines.setColorAt(np, col.setHex(reg === "frost" ? 0x4a8a6c : 0x3a8048).offsetHSL((rng() - 0.5) * 0.03, 0, (rng() - 0.5) * 0.07));
       np++;
     } else {
-      m4.compose(v.set(x, y + r * 1.35, z), q.identity(), s.set(r, r * 1.1, r));
+      q.setFromAxisAngle(v.set(0, 1, 0), rng() * 6.28);
+      m4.compose(v.set(x, y + r * 1.35, z), q, s.set(r, r * 1.1, r));
       crowns.setMatrixAt(nc, m4);
-      const base = reg === "ember" ? 0xc8902e : reg === "woods" ? 0x4a8a48 : 0x5f9a52;
-      crowns.setColorAt(nc, col.setHex(base).offsetHSL((rng() - 0.5) * 0.03, 0, (rng() - 0.5) * 0.08));
+      crownInk.setMatrixAt(nc, ink.compose(v, q, s.multiplyScalar(1.05)));
+      // Lots of kinds of trees: blossoms in the meadow, autumn colors in the Ember Hills.
+      const pick = rng();
+      const palette =
+        reg === "ember" ? [0xe8902a, 0xd8542a, 0xf0b83a, 0xc87a2a] :
+        reg === "woods" ? [0x3f8a44, 0x4e9a3e, 0x2f7a40, 0x5aa848] :
+        reg === "shore" ? [0x7cc050, 0x9ad060, 0x6ab048, 0xf0a8c8] :
+        [0x62ac48, 0x78bc44, 0x56a04c, 0x9cc84a];
+      let base = palette[Math.floor(pick * 4)];
+      if (reg === "meadow" && rng() < 0.16) base = rng() < 0.6 ? 0xf6a8c8 : 0xfad6e4;
+      crowns.setColorAt(nc, col.setHex(base).offsetHSL((rng() - 0.5) * 0.02, 0, (rng() - 0.5) * 0.06));
       nc++;
       // Some meadow trees have apples you can pick.
       if (reg === "meadow" && rng() < 0.22) {
@@ -471,10 +493,55 @@ function buildTrees(scene: THREE.Scene, built: BuiltWorld) {
     nt++;
     addObstacle({ x, z, r: 0.38, rTop: 0.25, top: pine ? r * 3.2 : r * 2.4, base: y });
   }
-  crowns.count = nc;
-  pines.count = np;
+  crowns.count = crownInk.count = nc;
+  pines.count = pineInk.count = np;
   trunks.count = nt;
-  scene.add(crowns, trunks, pines);
+  scene.add(crowns, crownInk, trunks, pines, pineInk);
+}
+
+/** Shade a shape darker at the bottom and brighter on top, like light through leaves. */
+function shadeByHeight(g: THREE.BufferGeometry, lo: number, hi: number) {
+  const p = g.attributes.position;
+  const cols = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const t = Math.min(1, Math.max(0, (p.getY(i) - lo) / (hi - lo)));
+    const b = 0.62 + t * 0.5;
+    cols[i * 3] = b;
+    cols[i * 3 + 1] = b;
+    cols[i * 3 + 2] = b * 0.97;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+
+/** A round tree top made of several puffs of leaves. */
+function puffyCrown() {
+  const puffs: Array<[number, number, number, number]> = [
+    [0, 0, 0, 0.78], [0.55, 0.12, 0.22, 0.55], [-0.52, 0.08, -0.22, 0.58], [0.12, 0.48, -0.28, 0.55],
+    [-0.18, 0.4, 0.42, 0.5], [0.22, -0.22, -0.52, 0.45], [-0.3, -0.18, 0.5, 0.42],
+  ];
+  const parts = puffs.map(([x, y, z, r]) => {
+    const g = new THREE.IcosahedronGeometry(r, 1);
+    g.translate(x, y, z);
+    return g;
+  });
+  const g = mergeGeometries(parts)!;
+  g.computeVertexNormals();
+  return shadeByHeight(g, -0.7, 0.95);
+}
+
+/** A pine tree made of three stacked layers of branches. */
+function tieredPine() {
+  const tiers: Array<[number, number, number]> = [[-0.22, 1.0, 0.55], [0.08, 0.78, 0.48], [0.34, 0.52, 0.4]];
+  const parts = tiers.map(([y, r, h]) => {
+    const g = new THREE.ConeGeometry(r, h, 9).toNonIndexed();
+    g.deleteAttribute("uv");
+    g.translate(0, y, 0);
+    return g;
+  });
+  const g = mergeGeometries(parts)!;
+  g.computeVertexNormals();
+  return shadeByHeight(g, -0.5, 0.6);
 }
 
 function buildRocks(scene: THREE.Scene) {

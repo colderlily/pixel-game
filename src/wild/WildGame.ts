@@ -9,6 +9,29 @@ import {
 } from "./world";
 import { Wildlife } from "./wildlife";
 import { Atmosphere, type AirKind } from "./atmosphere";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+
+/** The final color touch: richer colors, warm days, cool nights, and soft dark corners. */
+const GRADE_SHADER = {
+  uniforms: { tDiffuse: { value: null }, uNight: { value: 0 }, uDark: { value: 0 } },
+  vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uNight, uDark; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec3 col = c.rgb;
+      float l = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(vec3(l), col, 1.25);
+      col = (col - 0.5) * 1.07 + 0.5;
+      col *= mix(vec3(1.04, 1.0, 0.94), vec3(0.9, 0.97, 1.1), uNight);
+      float v = smoothstep(0.9, 0.3, length((vUv - 0.5) * vec2(1.15, 1.0)));
+      col *= mix(0.72 - uDark * 0.2, 1.0, v);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+    }`,
+};
 import { ARMORS, ARROWS, BOWS, CHESTS, WEAPONS, WIND_WALL, type ArmorId, type ArrowId, type BowId, type GearId, type WeaponId } from "./gear";
 
 // --- Items ----------------------------------------------------------------------------------
@@ -237,7 +260,7 @@ class WildGrass {
         THREE.ShaderChunk.fog_vertex + "\n}",
       fragmentShader:
         "uniform float uLight; varying vec3 vC; varying float vH;\n" + THREE.ShaderChunk.fog_pars_fragment +
-        "\nvoid main(){ vec3 c=mix(vC*0.85, vC*1.12+vec3(0.06,0.06,0.0), smoothstep(0.15,0.95,vH))*uLight; gl_FragColor=vec4(c,1.0);\n" +
+        "\nvoid main(){ vec3 c=mix(vC*0.62, vC*1.2+vec3(0.1,0.09,0.0), smoothstep(0.05,0.95,vH))*uLight; gl_FragColor=vec4(c,1.0);\n" +
         THREE.ShaderChunk.fog_fragment + "\n}",
     });
     this.time = mat.uniforms.uTime;
@@ -246,7 +269,7 @@ class WildGrass {
     this.blades.setColorAt(0, new THREE.Color());
     this.blades.frustumCulled = false;
     this.blades.count = 0;
-    this.flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: 0xffffff }), 1200);
+    this.flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: 0xffffff }), 2600);
     this.flowers.setColorAt(0, new THREE.Color());
     this.flowers.frustumCulled = false;
     this.flowers.count = 0;
@@ -295,10 +318,10 @@ class WildGrass {
     const R = 26;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
-    const greens = [0x79b456, 0x9ccb62, 0xb9da78, 0x6aa64e];
+    const greens = [0x74bc4c, 0x9cd25a, 0xbce26e, 0x5eaa44];
     const golds = [0xd8b45a, 0xc8a04a, 0xe8c86a, 0xb88a3a];
     const woods = [0x5a9a48, 0x4a8a40, 0x6aa850, 0x3f7a3a];
-    const petals = [0xfff6dc, 0xf6d65a, 0xb9c6f6, 0xf4a8c0];
+    const petals = [0xfff6dc, 0xffd84a, 0xa8b8ff, 0xff9ac0, 0xff7a6a, 0xd8a8ff];
     let n = 0, f = 0, seed = 1;
     const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
     const max = this.blades.instanceMatrix.count;
@@ -333,11 +356,11 @@ class WildGrass {
           n++;
         }
         this.ranges.set(key, [first, n - first]);
-        if (f < 1200 && reg !== "ember" && rand() < 0.08) {
+        if (f < 2600 && reg !== "ember" && rand() < 0.16) {
           const bx = gx + rand(), bz = gz + rand();
           m.compose(p.set(bx, groundY(bx, bz) + 0.6 + rand() * 0.3, bz), q.identity(), s.set(1, 1, 1));
           this.flowers.setMatrixAt(f, m);
-          this.flowers.setColorAt(f, c.setHex(petals[Math.floor(rand() * 4)]));
+          this.flowers.setColorAt(f, c.setHex(petals[Math.floor(rand() * petals.length)]));
           f++;
         }
       }
@@ -369,6 +392,9 @@ export class WildGame {
     night: { value: 0 },
   };
   private air!: Atmosphere;
+  private composer!: EffectComposer;
+  private bloom!: UnrealBloomPass;
+  private grade!: ShaderPass;
   private sky: THREE.Mesh;
   private clouds: THREE.Group[] = [];
   private world: BuiltWorld;
@@ -490,6 +516,14 @@ export class WildGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(this.renderer.domElement);
+    // Post effects: a soft glow on bright things, then the color touch.
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.32, 0.45, 0.9);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.grade = new ShaderPass(GRADE_SHADER);
+    this.composer.addPass(this.grade);
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh" });
     document.body.style.margin = "0";
     document.body.style.overflow = "hidden";
@@ -739,7 +773,7 @@ export class WildGame {
     this.updateLighting(dt);
     this.updateCamera(dt);
     this.updateHud();
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
     this.pressed.clear();
     this.mouseDX = this.mouseDY = 0;
     this.clicked = false;
@@ -3053,6 +3087,8 @@ export class WildGame {
     this.skyUniforms.sd.value.copy(sunDir);
     this.skyUniforms.md.value.set(-sunDir.x, Math.max(0.35, Math.abs(Math.cos(a))), -sunDir.z).normalize();
     this.skyUniforms.night.value = night;
+    this.grade.uniforms.uNight.value = night;
+    this.grade.uniforms.uDark.value = this.bossFight || this.room?.stone.kind === "tiles" ? 1 : 0;
     // Orange sunsets and sunrises when the sun is low.
     const sunset = clamp(1 - (Math.cos(a) - 0.05) / 0.4, 0, 1) * (1 - night);
     const nightTop = new THREE.Color(0x0a1030), nightHor = new THREE.Color(0x2a3458);
@@ -3113,6 +3149,7 @@ export class WildGame {
   private resize() {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
