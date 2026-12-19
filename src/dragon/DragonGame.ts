@@ -82,6 +82,7 @@ interface Save {
   dlv: Partial<Record<DragonKind["key"], number>>;
   upEggs: number;
   eggAt: number;
+  eggUsed: string[];
   owned: number[];
   popped: number[];
   taken: number[];
@@ -89,10 +90,10 @@ interface Save {
   won: boolean;
   pos?: [number, number, number, number];
 }
-const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, upEggs: 0, eggAt: 0, owned: [0], popped: [], taken: [], boss: false, won: false });
+const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, upEggs: 0, eggAt: 0, eggUsed: [], owned: [0], popped: [], taken: [], boss: false, won: false });
 
-/** Cost to level up a dragon: level 1 → 2, 2 → 3, and so on up to level 5. */
-const DRAGON_LV_COSTS = [40, 90, 160, 250];
+/** Cost to level up a dragon: it doubles every time (40, 80, 160, 320...) up to level 10. */
+const DRAGON_LV_COSTS = Array.from({ length: 9 }, (_, i) => 40 * 2 ** i);
 
 const EGG_NAMES: Record<string, string> = {
   ring0: "Meadow Ring Race", ring1: "Mountain Ring Race", ring2: "Storm Ring Race",
@@ -489,11 +490,11 @@ export class DragonGame {
   }
   private kindDmg(k: DragonKind) {
     const l = this.dlv(k);
-    return k.dmg + (l >= 2 ? 1 : 0) + (l >= 4 ? 1 : 0);
+    return k.dmg + Math.floor(l / 2);
   }
   private sprayFor(k: DragonKind) {
     const base = DragonGame.SPRAY[k.key];
-    return { range: base.range * (1 + 0.12 * this.dlv(k)), cone: base.cone };
+    return { range: base.range * (1 + 0.1 * this.dlv(k)), cone: base.cone };
   }
 
   private lv(id: UpId) {
@@ -737,7 +738,7 @@ export class DragonGame {
       this.save.eggAt = Date.now() + 120000;
       this.burst(this.pos, 0xffe070, 40, 12, 1.8);
       this.fanfare();
-      this.toast("✨🥚 You got a <b>Golden Upgrade Egg</b>! Use it in the shop for a FREE upgrade.<br><small>A new one appears in your nest every 2 minutes.</small>", 5000);
+      this.toast("✨🥚 You got a <b>Golden Upgrade Egg</b>! Use it in the shop to level up a dragon for FREE (once per dragon).<br><small>A new one appears in your nest every 2 minutes.</small>", 5000);
       this.writeSave();
     }
     this.animateDragon(dt, 0, 0);
@@ -1670,12 +1671,12 @@ export class DragonGame {
       }, "#4a7ae8");
     }
 
-    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🐉 Your Dragons <small style=\"font-size:15px\">(all free! press 1-5 while flying · level them up with coins)</small>", box);
+    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🐉 Your Dragons <small style=\"font-size:15px\">(all free! press 1-5 while flying · level up with coins, the price doubles each time)</small>", box);
     const kinds = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "10px" }, "", box);
     DRAGON_KINDS.forEach((k, i) => {
       const card = this.el("div", { display: "flex", flexDirection: "column", gap: "6px", padding: "10px", borderRadius: "14px", background: `#${k.colors.body.toString(16).padStart(6, "0")}`, border: this.save.kind === i ? "4px solid #ffe040" : "3px solid rgba(255,255,255,0.5)" }, "", kinds);
       const l = this.dlv(k), sp = this.sprayFor(k);
-      this.el("div", { fontWeight: "900", fontSize: "17px", textShadow: "0 1px 3px rgba(0,0,0,0.6)" }, `${i + 1}. ${k.emoji} ${k.name}<br><span style="font-size:14px">Level ${l + 1} ${"⭐".repeat(l + 1)}${"☆".repeat(4 - l)}</span><br><small style="font-weight:700">${k.what}<br>💥 Damage ${this.kindDmg(k)} · 📏 Reach ${Math.round(sp.range)} m</small>`, card);
+      this.el("div", { fontWeight: "900", fontSize: "17px", textShadow: "0 1px 3px rgba(0,0,0,0.6)" }, `${i + 1}. ${k.emoji} ${k.name}<br><span style="font-size:14px">Level ${l + 1}/10 ${"⭐".repeat(Math.ceil((l + 1) / 2))}</span><br><small style="font-weight:700">${k.what}<br>💥 Damage ${this.kindDmg(k)} · 📏 Reach ${Math.round(sp.range)} m</small>`, card);
       if (this.save.kind === i) this.el("div", { fontWeight: "900", fontSize: "14px" }, "✅ You are this dragon", card);
       else this.button(card, "🐉 Fly as this dragon", () => {
         this.transform(i);
@@ -1690,8 +1691,11 @@ export class DragonGame {
         this.writeSave();
         this.renderPause();
       }, "#e8a020", this.save.gems < cost).style.fontSize = "15px";
-      if (cost !== undefined && (this.save.upEggs ?? 0) > 0) this.button(card, "✨🥚 Level up FREE (golden egg)", () => {
+      const eggUsed = (this.save.eggUsed ?? []).includes(k.key);
+      if (cost !== undefined && eggUsed) this.el("div", { fontSize: "12px", opacity: "0.85" }, "✨🥚 Golden egg already used on this dragon", card);
+      else if (cost !== undefined && (this.save.upEggs ?? 0) > 0) this.button(card, "✨🥚 Level up FREE (golden egg, once per dragon)", () => {
         this.save.upEggs--;
+        this.save.eggUsed = [...(this.save.eggUsed ?? []), k.key];
         this.save.dlv = { ...this.save.dlv, [k.key]: l + 1 };
         this.fanfare();
         this.writeSave();
@@ -1704,17 +1708,15 @@ export class DragonGame {
       const lv = this.lv(u.id), max = lv >= u.costs.length, cost = u.costs[lv];
       const pips = "●".repeat(lv) + "○".repeat(u.costs.length - lv);
       const card = this.el("div", { display: "flex", flexDirection: "column", gap: "4px" }, "", ups);
-      const buy = (free: boolean) => {
-        if (free) this.save.upEggs--;
-        else this.save.gems -= cost;
+      const buy = () => {
+        this.save.gems -= cost;
         this.save.upg[u.id] = lv + 1;
         if (u.id === "hearts") this.hearts++;
         this.fanfare();
         this.writeSave();
         this.renderPause();
       };
-      this.button(card, `${u.emoji} ${u.name} <span style="opacity:0.8">${pips}</span><br><small>${u.what}</small><br>${max ? "✅ MAX" : `🪙 ${cost}`}`, () => buy(false), "#c8783a", max || this.save.gems < cost).style.fontSize = "15px";
-      if (!max && (this.save.upEggs ?? 0) > 0) this.button(card, "✨🥚 FREE (golden egg)", () => buy(true), "#d8a800").style.fontSize = "13px";
+      this.button(card, `${u.emoji} ${u.name} <span style="opacity:0.8">${pips}</span><br><small>${u.what}</small><br>${max ? "✅ MAX" : `🪙 ${cost}`}`, () => buy(), "#c8783a", max || this.save.gems < cost).style.fontSize = "15px";
     }
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🎨 Dragon colors <small style=\"font-size:15px\">(🌈 Natural = each dragon's own colors)</small>", box);
     const sk = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: "8px" }, "", box);
@@ -1734,7 +1736,7 @@ export class DragonGame {
       if (on) b.style.outline = "4px solid #ffe040";
     });
     this.el("div", { fontSize: "15px", opacity: "0.85", lineHeight: "1.6" },
-      "🐉 <b>Your dragon team:</b> the 4 dragons you are not fly next to you and shoot goblins by themselves!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest for a free upgrade!", box);
+      "🐉 <b>Your dragon team:</b> the 4 dragons you are not fly next to you and shoot goblins by themselves!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
   }
 
   private showWin() {
