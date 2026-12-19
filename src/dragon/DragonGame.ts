@@ -2,10 +2,10 @@
 // beat the Thunder Zeppelin and rescue all 8 dragon eggs. It's harder than the other games!
 
 import * as THREE from "three";
-import { glow, toon } from "../sprout/look";
+import { toon } from "../sprout/look";
 import {
-  bake, buildBalloon, buildDragon, buildEgg, buildGem, buildGlider, buildNest, buildRing, buildSkyIsland, buildZeppelin,
-  DRAGON_KINDS, DRAGON_SKINS, GEM_COLORS, SPARK_TEX, type DragonKind, type DragonRig, type ZeppelinRig,
+  bake, buildBalloon, buildDragon, buildCoin, buildEgg, buildGlider, buildNest, buildRing, buildSkyIsland, buildZeppelin,
+  DRAGON_KINDS, DRAGON_SKINS, SPARK_TEX, type DragonKind, type DragonRig, type ZeppelinRig,
 } from "./models";
 
 const WORLD = 1100;
@@ -15,7 +15,7 @@ const EGGS_TOTAL = 8;
 const BALLOONS = 32;
 const BALLOON_EGG = 20;
 const BOSS_EGGS = 4;
-const BOSS_HP = 40;
+const BOSS_HP = 200;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const smooth = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -68,7 +68,7 @@ const UPGRADES = [
   { id: "fire", name: "Hotter Fire", emoji: "🔥", what: "Fireballs do more damage", costs: [70, 150] },
   { id: "rate", name: "Quick Fire", emoji: "⚡", what: "Shoot fireballs faster", costs: [60, 130] },
   { id: "hearts", name: "Extra Heart", emoji: "❤️", what: "One more heart", costs: [60, 110, 170] },
-  { id: "magnet", name: "Gem Magnet", emoji: "🧲", what: "Pull in gems from farther away", costs: [40, 90] },
+  { id: "magnet", name: "Coin Magnet", emoji: "🧲", what: "Pull in coins from farther away", costs: [40, 90] },
   { id: "lungs", name: "Big Lungs", emoji: "💨", what: "Boost for longer", costs: [50, 110] },
 ] as const;
 type UpId = (typeof UPGRADES)[number]["id"];
@@ -97,7 +97,7 @@ const EGG_NAMES: Record<string, string> = {
 
 interface Balloon { id: number; g: THREE.Group; anchor: THREE.Vector3; hp: number; cd: number; phase: number; color: number; flash: number }
 interface Glider { g: THREE.Group; vel: THREE.Vector3 }
-interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number; enemy: boolean; dmg: number; splash?: number; target?: THREE.Object3D; off?: number }
+interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number }
 interface Buddy { kind: DragonKind; rig: DragonRig; cd: number; side: [number, number, number]; flap: number }
 interface Gem { id: number; m: THREE.Mesh; base: THREE.Vector3 }
 interface Loose { o: THREE.Object3D; vel: THREE.Vector3; life: number; heart: boolean }
@@ -164,7 +164,7 @@ export class DragonGame {
   private ballGeo = new THREE.SphereGeometry(0.7, 12, 8);
   private ballMat = toon(0x2a2a35);
   private heartGeo = new THREE.SphereGeometry(0.8, 12, 8);
-  private gemModels = GEM_COLORS.map((c) => buildGem(c));
+  private coinModel = buildCoin();
 
   // Controls and screens.
   private keys = new Set<string>();
@@ -372,26 +372,29 @@ export class DragonGame {
       const g = bake(buildBalloon(color));
       g.position.set(x, y, z);
       s.add(g);
-      this.balloons.push({ id, g, anchor: new THREE.Vector3(x, y, z), hp: 3, cd, phase: ph, color, flash: 0 });
+      this.balloons.push({ id, g, anchor: new THREE.Vector3(x, y, z), hp: 6, cd, phase: ph, color, flash: 0 });
     }
 
-    // Gems everywhere: low in valleys, up in the sky, and around the sky islands.
+    // Money in the air! Trails of gold coins all over the sky, and rings of coins around the sky islands.
     const gr = rng(7);
-    for (let id = 0; id < 120; id++) {
-      let p: THREE.Vector3;
-      if (id % 3 === 2) {
-        const isle = this.isles[id % this.isles.length], a = gr() * Math.PI * 2;
-        p = new THREE.Vector3(isle.pos.x + Math.cos(a) * (isle.r + 8), isle.pos.y - 6 + gr() * 14, isle.pos.z + Math.sin(a) * (isle.r + 8));
-      } else {
-        const a = gr() * Math.PI * 2, d = 30 + gr() * 450, x = Math.cos(a) * d, z = Math.sin(a) * d;
-        p = new THREE.Vector3(x, Math.max(terrainH(x, z), 0) + (id % 3 === 0 ? 4 + gr() * 4 : 25 + gr() * 45), z);
-      }
-      if (this.save.taken.includes(id)) continue;
-      const m = this.gemModels[id % this.gemModels.length].clone();
+    const coinAt: THREE.Vector3[] = [];
+    for (let t = 0; t < 45; t++) {
+      const a = gr() * Math.PI * 2, d = 30 + gr() * 450, x = Math.cos(a) * d, z = Math.sin(a) * d, dir = gr() * Math.PI * 2;
+      const y = Math.max(terrainH(x, z), 0) + 14 + gr() * 70;
+      for (let k = 0; k < 6; k++) coinAt.push(new THREE.Vector3(x + Math.sin(dir) * k * 5, y + Math.sin((k / 5) * Math.PI) * 4, z + Math.cos(dir) * k * 5));
+    }
+    for (const isle of this.isles) for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      coinAt.push(new THREE.Vector3(isle.pos.x + Math.cos(a) * (isle.r + 7), isle.pos.y + 3, isle.pos.z + Math.sin(a) * (isle.r + 7)));
+    }
+    coinAt.forEach((p, k) => {
+      const id = 1000 + k;
+      if (this.save.taken.includes(id)) return;
+      const m = this.coinModel.clone();
       m.position.copy(p);
       s.add(m);
       this.gems.push({ id, m, base: p });
-    }
+    });
 
     // Sparkles and fire.
     for (let i = 0; i < 700; i++) {
@@ -684,7 +687,7 @@ export class DragonGame {
   private faint() {
     const lost = Math.min(10, this.save.gems);
     this.save.gems -= lost;
-    this.toast(`😵 You fainted${lost ? ` and dropped ${lost} gems` : ""}! Back to the nest...`);
+    this.toast(`😵 You fainted${lost ? ` and dropped ${lost} coins` : ""}! Back to the nest...`);
     this.pos.set(0, terrainH(0, 0) + 12, 20);
     this.yaw = 0;
     this.pitch = 0.2;
@@ -695,7 +698,7 @@ export class DragonGame {
     if (this.race) this.endRace(false);
     for (const g of this.gliders) this.scene.remove(g.g);
     this.gliders = [];
-    for (const sh of this.shots) if (sh.enemy) sh.life = 0;
+    for (const sh of this.shots) sh.life = 0;
     this.camera.position.copy(this.pos).add(new THREE.Vector3(0, 6, -14));
   }
 
@@ -704,23 +707,37 @@ export class DragonGame {
   private updateFire(dt: number) {
     this.fireCd -= dt;
     const firing = this.keys.has("Space") || this.keys.has("KeyF") || this.keys.has("KeyJ") || this.mouseFire;
-    if (!firing) return;
-    const kind = this.kind();
+    if (!firing) {
+      this.sprayT = 0;
+      return;
+    }
+    const kind = this.kind(), sp = DragonGame.SPRAY[kind.key];
     const head = this.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
-    // A big stream of flames pours out while you hold the button, like a flamethrower!
+    const dir = this.forward();
+    // A big flamethrower spray pours out while you hold the button!
     this.jawT = 0.12;
-    this.flames(head, this.forward(), kind, this.speed, Math.round(dt * 220));
+    this.flames(head, dir, kind, sp, this.speed, Math.round(dt * 260));
+    this.sprayT -= dt;
+    if (this.sprayT <= 0) {
+      this.sprayT = 0.12;
+      this.beep(kind.key === "storm" ? 1600 : kind.key === "ice" ? 1200 : kind.key === "water" ? 400 : kind.key === "grass" ? 800 : 250, 100, 0.12, kind.key === "storm" ? "square" : "sawtooth", 0.02);
+    }
     if (this.fireCd > 0) return;
-    this.fireCd = [0.42, 0.3, 0.2][this.lv("rate")] * kind.rate;
-    const lock = this.findTarget(head);
-    const dir = lock ? lock.at.clone().sub(head).normalize() : this.forward();
-    this.shoot(head, dir, kind, this.speed, this.fireDamage(), lock);
-    if (kind.key === "storm") this.beep(1800, 300, 0.12, "square", 0.03);
-    else if (kind.key === "water") this.beep(500, 150, 0.2, "sine", 0.08);
-    else if (kind.key === "grass") this.beep(900, 600, 0.1, "triangle", 0.06);
-    else if (kind.key === "ice") this.beep(1400, 900, 0.15, "sine", 0.05);
-    else this.whoosh();
+    // Everything inside the spray gets hurt a little bit, many times a second.
+    this.fireCd = [0.25, 0.19, 0.14][this.lv("rate")] * kind.rate;
+    if (this.sprayHit(head, dir, sp, this.fireDamage())) this.hitMark();
   }
+
+  private sprayT = 0;
+
+  /** How far each dragon's spray reaches and how wide it spreads. */
+  private static SPRAY: Record<DragonKind["key"], { range: number; cone: number }> = {
+    fire: { range: 40, cone: 0.28 },
+    ice: { range: 34, cone: 0.45 },
+    storm: { range: 54, cone: 0.16 },
+    water: { range: 32, cone: 0.55 },
+    grass: { range: 36, cone: 0.3 },
+  };
 
   private static FLAME_COLORS: Record<DragonKind["key"], number[]> = {
     fire: [0xffe070, 0xffa030, 0xff6020, 0xff3a10],
@@ -730,38 +747,60 @@ export class DragonGame {
     grass: [0xe8ff90, 0xa8ff60, 0x5ad840, 0xff9ac8],
   };
 
-  /** Flamethrower sparks: they shoot forward, spread out and grow as they fade. */
-  private flames(at: THREE.Vector3, dir: THREE.Vector3, kind: DragonKind, carrier: number, n: number) {
+  /** Flamethrower sparks: they shoot forward, spread out into a cone and grow as they fade. */
+  private flames(at: THREE.Vector3, dir: THREE.Vector3, kind: DragonKind, sp: { range: number; cone: number }, carrier: number, n: number) {
     const cols = DragonGame.FLAME_COLORS[kind.key];
+    const life = 0.45, fast = sp.range / life;
     for (let i = 0; i < n; i++) {
-      const v = dir.clone().multiplyScalar(carrier + 40 + Math.random() * 25);
-      v.x += (Math.random() - 0.5) * 12;
-      v.y += (Math.random() - 0.5) * 12;
-      v.z += (Math.random() - 0.5) * 12;
+      const v = dir.clone().multiplyScalar(carrier + fast * (0.75 + Math.random() * 0.35));
+      const spread = fast * sp.cone * 0.8;
+      v.x += (Math.random() - 0.5) * spread;
+      v.y += (Math.random() - 0.5) * spread;
+      v.z += (Math.random() - 0.5) * spread;
       const p = at.clone().addScaledVector(dir, Math.random() * 1.5);
-      this.spark(p, v, cols[Math.floor(Math.random() * cols.length)], 0.9 + Math.random() * 0.8, 0.28 + Math.random() * 0.2, true);
+      this.spark(p, v, cols[Math.floor(Math.random() * cols.length)], 0.9 + Math.random() * 0.9, life * (0.8 + Math.random() * 0.3), true);
     }
   }
 
-  private shoot(head: THREE.Vector3, dir: THREE.Vector3, kind: DragonKind, carrier: number, dmg: number, lock?: { obj: THREE.Object3D; off: number }) {
-    const right = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
-    for (let n = 0; n < kind.shots; n++) {
-      const d = dir.clone().addScaledVector(right, (n - (kind.shots - 1) / 2) * 0.09).normalize();
-      const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fireTex, color: kind.shotColor, blending: THREE.AdditiveBlending, depthWrite: false }));
-      o.scale.setScalar(kind.shotSize);
-      o.position.copy(head);
-      const core = new THREE.Mesh(kind.key === "ice" ? new THREE.OctahedronGeometry(0.5) : new THREE.SphereGeometry(0.5, 10, 8), kind.key === "grass" ? toon(kind.core) : glow(kind.core));
-      core.scale.setScalar((kind.key === "grass" ? 1.3 : 1) / kind.shotSize);
-      if (kind.key === "ice") core.scale.y *= 2.2;
-      o.add(core);
-      this.scene.add(o);
-      this.shots.push({ o, vel: d.multiplyScalar(carrier + kind.shotSpeed), life: 1.9 * (95 / kind.shotSpeed) * (kind.key === "storm" ? 1.2 : 1), enemy: false, dmg, splash: kind.key === "water" ? 11 : 0, target: lock?.obj, off: lock?.off });
+  /** Is this point inside a spray cone? */
+  private inSpray(head: THREE.Vector3, dir: THREE.Vector3, sp: { range: number; cone: number }, at: THREE.Vector3, pad: number) {
+    const to = at.clone().sub(head), along = to.dot(dir);
+    if (along < -pad || along > sp.range + pad) return false;
+    const perp = to.addScaledVector(dir, -along).length();
+    return perp < 1.5 + Math.max(0, along) * sp.cone + pad;
+  }
+
+  /** Hurt everything inside the spray. Returns true if something got hit. */
+  private sprayHit(head: THREE.Vector3, dir: THREE.Vector3, sp: { range: number; cone: number }, dmg: number) {
+    let hit = false;
+    for (const b of [...this.balloons]) {
+      if (this.inSpray(head, dir, sp, b.g.position.clone().add(new THREE.Vector3(0, 5, 0)), 3.5) || this.inSpray(head, dir, sp, b.g.position, 1.5)) {
+        hit = true;
+        this.damageBalloon(b, dmg);
+      }
     }
+    for (let g = this.gliders.length - 1; g >= 0; g--) {
+      if (this.inSpray(head, dir, sp, this.gliders[g].g.position, 2)) {
+        hit = true;
+        this.killGlider(g, true);
+      }
+    }
+    if (this.boss) {
+      const root = this.boss.rig.root;
+      for (const z of [-15, -7, 0, 7, 15]) {
+        if (this.inSpray(head, dir, sp, root.localToWorld(new THREE.Vector3(0, 0, z)), 7.5)) {
+          hit = true;
+          this.hitBoss(dmg);
+          break;
+        }
+      }
+    }
+    return hit;
   }
 
   // --- Your dragon team ------------------------------------------------------------------------
 
-  /** The other 4 dragons fly next to you and fight too! */
+  /** The other 4 dragons fly next to you and spray goblins too! */
   private makeBuddies() {
     for (const b of this.buddies) this.scene.remove(b.rig.root);
     const sides: Array<[number, number, number]> = [[-7, 1, -3], [7, 1, -3], [-5, 5, -9], [5, 5, -9]];
@@ -781,22 +820,32 @@ export class DragonGame {
       const r = b.rig;
       const want = this.pos.clone().addScaledVector(right, -b.side[0]).add(new THREE.Vector3(0, b.side[1] + Math.sin(this.now * 2 + i) * 0.6, 0)).addScaledVector(fwd, b.side[2]);
       r.root.position.lerp(want, Math.min(1, dt * 3));
-      r.root.rotation.set(-this.pitch, this.yaw, this.roll * 0.8);
       b.flap += dt * (this.boosting ? 12 : 6);
       const w = Math.sin(b.flap) * 0.6 + 0.05;
       r.wingL.rotation.z = w;
       r.wingR.rotation.z = -w;
       r.tail.forEach((seg, k) => (seg.rotation.y = Math.sin(this.now * 3 - k * 0.7 + i) * 0.16));
-      if (!fight) return;
+      const sp = DragonGame.SPRAY[b.kind.key];
+      const head = r.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
+      const t = fight ? this.nearestEnemy(head, sp.range + 6) : undefined;
+      // Turn to face a goblin and spray it!
+      let yaw = this.yaw, pitch = this.pitch;
+      if (t) {
+        const to = t.at.clone().sub(head);
+        yaw = Math.atan2(to.x, to.z);
+        pitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
+      }
+      r.root.rotation.y += angleDiff(yaw, r.root.rotation.y) * Math.min(1, dt * 8);
+      r.root.rotation.x += (-pitch - r.root.rotation.x) * Math.min(1, dt * 8);
+      r.root.rotation.z = this.roll * 0.8;
+      r.jaw.rotation.x = t ? 0.55 : 0;
+      if (!t) return;
+      const dir = new THREE.Vector3(Math.sin(r.root.rotation.y) * Math.cos(-r.root.rotation.x), Math.sin(-r.root.rotation.x), Math.cos(r.root.rotation.y) * Math.cos(-r.root.rotation.x));
+      this.flames(head, dir, b.kind, sp, this.speed, Math.round(dt * 160));
       b.cd -= dt;
       if (b.cd > 0) return;
-      const head = r.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
-      const t = this.nearestEnemy(head, 160);
-      if (!t) return;
-      b.cd = 0.55 * b.kind.rate * 1.4 + Math.random() * 0.2;
-      const dir = t.at.clone().sub(head).normalize();
-      this.shoot(head, dir, b.kind, this.speed, b.kind.dmg, t);
-      this.flames(head, dir, b.kind, this.speed, 10);
+      b.cd = 0.3 * b.kind.rate;
+      this.sprayHit(head, dir, sp, b.kind.dmg);
     });
   }
 
@@ -815,28 +864,6 @@ export class DragonGame {
     return out;
   }
 
-  /** Aim help: the closest balloon, glider or zeppelin near the middle of the screen. */
-  private findTarget(from: THREE.Vector3): { obj: THREE.Object3D; off: number; at: THREE.Vector3 } | undefined {
-    const fwd = this.forward();
-    const list: Array<{ obj: THREE.Object3D; off: number }> = [
-      ...this.balloons.map((b) => ({ obj: b.g as THREE.Object3D, off: 3.5 })),
-      ...this.gliders.map((g) => ({ obj: g.g as THREE.Object3D, off: 0.5 })),
-      ...(this.boss ? [{ obj: this.boss.rig.root as THREE.Object3D, off: 0 }] : []),
-    ];
-    let best = 0.93, out: { obj: THREE.Object3D; off: number; at: THREE.Vector3 } | undefined;
-    for (const t of list) {
-      const at = t.obj.position.clone().add(new THREE.Vector3(0, t.off, 0));
-      const to = at.clone().sub(from), d = to.length();
-      if (d > 230) continue;
-      const dot = to.divideScalar(d).dot(fwd) + (1 - d / 230) * 0.02;
-      if (dot > best) {
-        best = dot;
-        out = { ...t, at };
-      }
-    }
-    return out;
-  }
-
   // --- Goblins ---------------------------------------------------------------------------------
 
   private updateBalloons(dt: number) {
@@ -851,7 +878,7 @@ export class DragonGame {
       }
       if (d < 5.5) {
         this.hurt("🎈 Bonk! You hit a balloon!");
-        this.damageBalloon(b, 3);
+        this.damageBalloon(b, 6);
         continue;
       }
       if (d > 150) continue;
@@ -874,7 +901,7 @@ export class DragonGame {
     const o = new THREE.Mesh(this.ballGeo, this.ballMat);
     o.position.copy(from);
     this.scene.add(o);
-    this.shots.push({ o, vel: aim.normalize().multiplyScalar(speed), life: 4, enemy: true, dmg: 1 });
+    this.shots.push({ o, vel: aim.normalize().multiplyScalar(speed), life: 4 });
     this.burst(from, 0xffc080, 5, 4, 0.6);
     if (from.distanceTo(this.pos) < 120) this.beep(120, 60, 0.12, "square", 0.04);
   }
@@ -1020,88 +1047,41 @@ export class DragonGame {
 
   // --- Shots ----------------------------------------------------------------------------------
 
+  /** Goblin cannonballs. */
   private updateShots(dt: number) {
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i], p = s.o.position, from = p.clone();
       s.life -= dt;
-      if (s.enemy) s.vel.y -= 3 * dt;
-      else if (s.target?.parent) {
-        // Fireballs chase the thing you aimed at.
-        const sp = s.vel.length();
-        const want = s.target.position.clone().add(new THREE.Vector3(0, s.off ?? 0, 0)).sub(p).normalize().multiplyScalar(sp);
-        s.vel.lerp(want, Math.min(1, dt * 6)).setLength(sp);
-      }
+      s.vel.y -= 3 * dt;
       p.addScaledVector(s.vel, dt);
-      // How close did the shot pass to a point during this frame? (So fast shots can't skip through things.)
-      const near = (c: THREE.Vector3) => segDist(from, p, c);
       let hit = s.life <= 0;
       if (!hit && p.y < Math.max(terrainH(p.x, p.z), 0)) {
         hit = true;
-        this.burst(p, s.enemy ? 0x888888 : 0xff8a30, 10, 8, 1.2);
+        this.burst(p, 0x888888, 10, 8, 1.2);
       }
-      if (!hit && s.enemy && near(this.pos) < 2.4) {
+      if (!hit && segDist(from, p, this.pos) < 2.4) {
         hit = true;
         this.burst(p, 0x555555, 14, 8, 1.4);
         this.hurt("💣 Ouch! A cannonball!");
-      }
-      if (!hit && !s.enemy) {
-        this.spark(p, new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3), this.kind().shotColor, 1.6, 0.3);
-        for (const b of this.balloons) {
-          const top = b.g.position.clone().add(new THREE.Vector3(0, 5, 0));
-          if (near(top) < 4.6 || near(b.g.position) < 2.8) {
-            hit = true;
-            this.burst(p, 0xffa030, 14, 10, 1.4);
-            this.damageBalloon(b, s.dmg);
-            break;
-          }
-        }
-        if (!hit) for (let g = 0; g < this.gliders.length; g++) {
-          if (near(this.gliders[g].g.position) < 3.8) {
-            hit = true;
-            this.killGlider(g, true);
-            break;
-          }
-        }
-        if (!hit && this.boss) {
-          for (const t of [0.25, 0.5, 0.75, 1]) {
-            const l = this.boss.rig.root.worldToLocal(from.clone().lerp(p, t));
-            if ((l.x / 9) ** 2 + (l.y / 9) ** 2 + (l.z / 23) ** 2 < 1 || (Math.abs(l.x) < 3.5 && Math.abs(l.y + 9.2) < 2.5 && Math.abs(l.z - 2) < 7)) {
-              hit = true;
-              this.burst(p, 0xffa030, 16, 10, 1.8);
-              this.hitBoss(s.dmg);
-              break;
-            }
-          }
-        }
-        if (hit && s.life > 0) {
-          this.hitMark();
-          if (s.splash) this.splash(p, s.splash, s.dmg);
-        }
       }
       if (hit) {
         this.scene.remove(s.o);
         this.shots.splice(i, 1);
       }
     }
-    // The aim mark turns into a red target when something is locked on.
+    // The aim mark turns into a red target when something is inside your spray.
     if (this.hitT > 0) this.hitT -= dt;
     else {
-      const locked = !!this.findTarget(this.pos);
+      const head = this.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0)), dir = this.forward(), sp = DragonGame.SPRAY[this.kind().key];
+      const locked = this.balloons.some((b) => this.inSpray(head, dir, sp, b.g.position.clone().add(new THREE.Vector3(0, 5, 0)), 3.5)) || this.gliders.some((g) => this.inSpray(head, dir, sp, g.g.position, 2));
       this.ui.aim.textContent = locked ? "🎯" : "⊹";
       this.ui.aim.style.opacity = locked ? "0.95" : "0.6";
     }
   }
 
-  /** Water Dragon splash: hurts every goblin close to where it hits. */
-  private splash(at: THREE.Vector3, r: number, dmg: number) {
-    this.burst(at, 0x7ad0ff, 36, 18, 2);
-    for (const b of [...this.balloons]) if (b.g.position.clone().add(new THREE.Vector3(0, 3, 0)).distanceTo(at) < r && b.hp > 0) this.damageBalloon(b, Math.ceil(dmg / 2));
-    for (let g = this.gliders.length - 1; g >= 0; g--) if (this.gliders[g].g.position.distanceTo(at) < r) this.killGlider(g, true);
-  }
-
   private hitT = 0;
   private hitMark() {
-    this.hitT = 0.2;
+    this.hitT = 0.15;
     this.ui.aim.textContent = "💥";
     this.ui.aim.style.opacity = "1";
   }
@@ -1109,7 +1089,7 @@ export class DragonGame {
   // --- Gems, hearts and eggs --------------------------------------------------------------------
 
   private dropLoose(at: THREE.Vector3, heart: boolean) {
-    const o = heart ? new THREE.Mesh(this.heartGeo, toon(0xff4a6a, { emissive: 0xff2040, emissiveIntensity: 0.4 })) : this.gemModels[Math.floor(Math.random() * this.gemModels.length)].clone();
+    const o = heart ? new THREE.Mesh(this.heartGeo, toon(0xff4a6a, { emissive: 0xff2040, emissiveIntensity: 0.4 })) : this.coinModel.clone();
     o.position.copy(at);
     this.scene.add(o);
     const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.6 + 0.2, Math.random() - 0.5).normalize().multiplyScalar(10 + Math.random() * 10);
@@ -1120,7 +1100,7 @@ export class DragonGame {
     const mag = this.magnet();
     for (let i = this.gems.length - 1; i >= 0; i--) {
       const g = this.gems[i];
-      g.m.rotation.y += dt * 2;
+      g.m.rotation.y += dt * 3;
       const d = g.m.position.distanceTo(this.pos);
       if (d < mag) g.m.position.lerp(this.pos, Math.min(1, dt * 6));
       else g.m.position.y = g.base.y + Math.sin(this.now * 2 + g.id) * 0.4;
@@ -1165,8 +1145,8 @@ export class DragonGame {
 
   private gotGem(at: THREE.Vector3) {
     this.save.gems++;
-    this.spark(at, new THREE.Vector3(0, 4, 0), 0x8af0ff, 3, 0.4);
-    this.beep(1200 + Math.random() * 300, 1800, 0.08, "sine", 0.05);
+    this.spark(at, new THREE.Vector3(0, 4, 0), 0xffe060, 3, 0.4);
+    this.beep(1400, 2100, 0.07, "square", 0.025);
   }
 
   private addEgg(id: string) {
@@ -1263,7 +1243,7 @@ export class DragonGame {
       if (!this.save.eggs.includes(c.egg)) this.addEgg(c.egg);
       else {
         this.save.gems += 15;
-        this.toast("🏁 You beat it again! +15 gems");
+        this.toast("🏁 You beat it again! +15 coins");
         this.fanfare();
       }
     } else this.toast("⏰ Too slow! Fly back to the green start ring to try again.");
@@ -1324,9 +1304,6 @@ export class DragonGame {
     } catch {
       /* no sound */
     }
-  }
-  private whoosh() {
-    this.beep(320, 80, 0.22, "sawtooth", 0.035);
   }
   private chime(k: number) {
     this.beep(523 * 2 ** (k / 12), 523 * 2 ** (k / 12) * 1.5, 0.25, "sine", 0.08);
@@ -1436,7 +1413,7 @@ export class DragonGame {
     this.el("div", { fontSize: "72px", fontWeight: "900", textShadow: "0 4px 10px rgba(0,0,0,0.5)" }, "🐉 Dragon Sky", this.ui.title);
     const n = this.save.eggs.length;
     this.el("div", { fontSize: "21px", maxWidth: "640px", textShadow: "0 2px 4px rgba(0,0,0,0.6)" }, n
-      ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 💎`
+      ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙`
       : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", this.ui.title);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
       "🖱️ <b>Mouse</b> steers (click to grab it) · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> breathe fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass: turn into a different dragon! · ⏸️ <b>Esc</b> or <b>P</b> pause &amp; shop", this.ui.title);
@@ -1461,7 +1438,7 @@ export class DragonGame {
     const p = this.ui.pause;
     p.innerHTML = "";
     const box = this.el("div", { width: "min(760px, 94vw)", maxHeight: "90vh", overflowY: "auto", padding: "20px", borderRadius: "22px", background: "rgba(30,40,80,0.95)", display: "flex", flexDirection: "column", gap: "12px" }, "", p);
-    this.el("div", { fontSize: "34px", fontWeight: "900", textAlign: "center" }, `⏸️ Paused · 💎 ${this.save.gems} gems · 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}`, box);
+    this.el("div", { fontSize: "34px", fontWeight: "900", textAlign: "center" }, `⏸️ Paused · 🪙 ${this.save.gems} coins · 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}`, box);
     const top = this.el("div", { display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }, "", box);
     this.button(top, "▶️ Keep flying", () => {
       this.setPaused(false);
@@ -1487,7 +1464,7 @@ export class DragonGame {
     for (const u of UPGRADES) {
       const lv = this.lv(u.id), max = lv >= u.costs.length, cost = u.costs[lv];
       const pips = "●".repeat(lv) + "○".repeat(u.costs.length - lv);
-      this.button(ups, `${u.emoji} ${u.name} <span style="opacity:0.8">${pips}</span><br><small>${u.what}</small><br>${max ? "✅ MAX" : `💎 ${cost}`}`, () => {
+      this.button(ups, `${u.emoji} ${u.name} <span style="opacity:0.8">${pips}</span><br><small>${u.what}</small><br>${max ? "✅ MAX" : `🪙 ${cost}`}`, () => {
         this.save.gems -= cost;
         this.save.upg[u.id] = lv + 1;
         if (u.id === "hearts") this.hearts++;
@@ -1499,7 +1476,7 @@ export class DragonGame {
     const sk = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: "8px" }, "", box);
     DRAGON_SKINS.forEach((s, i) => {
       const owned = this.save.owned.includes(i), on = this.save.skin === i;
-      const b = this.button(sk, `${s.emoji} ${s.name}<br><small>${on ? "✅ Wearing" : owned ? "Tap to wear" : `💎 ${s.cost}`}</small>`, () => {
+      const b = this.button(sk, `${s.emoji} ${s.name}<br><small>${on ? "✅ Wearing" : owned ? "Tap to wear" : `🪙 ${s.cost}`}</small>`, () => {
         if (!owned) {
           this.save.gems -= s.cost;
           this.save.owned.push(i);
@@ -1580,7 +1557,7 @@ export class DragonGame {
   private updateHud() {
     const max = this.maxHearts();
     const kd = this.kind();
-    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-5 to change)</small><br>❤️ ${Math.max(0, this.hearts)}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.45);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(Math.max(0, this.hearts) / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>💎 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG}`;
+    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-5 to change)</small><br>❤️ ${Math.max(0, this.hearts)}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.45);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(Math.max(0, this.hearts) / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🪙 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG}`;
     (this.ui.stam.firstChild as HTMLElement).style.width = `${(this.stamina / this.maxStamina()) * 100}%`;
     if (this.race) {
       const c = this.courses[this.race.c];

@@ -253,12 +253,11 @@ export function buildZeppelin(): ZeppelinRig {
 
 // --- Treasures --------------------------------------------------------------------------------
 
-export const GEM_COLORS = [0x4ae8ff, 0xff5ab0, 0x7aff6a, 0xffd040, 0xb06aff];
-
-export function buildGem(color: number): THREE.Mesh {
-  const m = inked(new THREE.OctahedronGeometry(0.9), toon(color, { emissive: color, emissiveIntensity: 0.35 }), 1.1);
-  m.scale.set(0.8, 1.2, 0.8);
-  return m;
+/** A shiny spinning gold coin. */
+export function buildCoin(): THREE.Mesh {
+  const geo = new THREE.CylinderGeometry(1, 1, 0.22, 20);
+  geo.rotateX(Math.PI / 2);
+  return inked(geo, toon(0xffc830, { emissive: 0xffa000, emissiveIntensity: 0.35 }), 1.1);
 }
 
 export function buildEgg(spots = 0xff7a4a): THREE.Group {
