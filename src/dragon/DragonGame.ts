@@ -79,6 +79,7 @@ interface Save {
   upg: Partial<Record<UpId, number>>;
   skin: number;
   kind: number;
+  dlv: Partial<Record<DragonKind["key"], number>>;
   owned: number[];
   popped: number[];
   taken: number[];
@@ -86,7 +87,10 @@ interface Save {
   won: boolean;
   pos?: [number, number, number, number];
 }
-const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, owned: [0], popped: [], taken: [], boss: false, won: false });
+const freshSave = (): Save => ({ gems: 0, eggs: [], upg: {}, skin: 0, kind: 0, dlv: {}, owned: [0], popped: [], taken: [], boss: false, won: false });
+
+/** Cost to level up a dragon: level 1 → 2, 2 → 3, and so on up to level 5. */
+const DRAGON_LV_COSTS = [40, 90, 160, 250];
 
 const EGG_NAMES: Record<string, string> = {
   ring0: "Meadow Ring Race", ring1: "Mountain Ring Race", ring2: "Storm Ring Race",
@@ -468,6 +472,19 @@ export class DragonGame {
     this.toast(`${k.emoji} You turned into the <b>${k.name}</b>!<br><small>${k.what}</small>`);
   }
 
+  /** Each dragon can be leveled up with coins: it sprays farther, and hits harder at levels 3 and 5. */
+  private dlv(k: DragonKind) {
+    return this.save.dlv?.[k.key] ?? 0;
+  }
+  private kindDmg(k: DragonKind) {
+    const l = this.dlv(k);
+    return k.dmg + (l >= 2 ? 1 : 0) + (l >= 4 ? 1 : 0);
+  }
+  private sprayFor(k: DragonKind) {
+    const base = DragonGame.SPRAY[k.key];
+    return { range: base.range * (1 + 0.12 * this.dlv(k)), cone: base.cone };
+  }
+
   private lv(id: UpId) {
     return this.save.upg[id] ?? 0;
   }
@@ -478,7 +495,7 @@ export class DragonGame {
     return [100, 150, 200][this.lv("lungs")];
   }
   private fireDamage() {
-    return this.kind().dmg + this.lv("fire");
+    return this.kindDmg(this.kind()) + this.lv("fire");
   }
   private magnet() {
     return [6, 14, 24][this.lv("magnet")];
@@ -644,7 +661,7 @@ export class DragonGame {
     this.jawT -= dt;
     r.jaw.rotation.x = this.jawT > 0 ? 0.55 : 0;
     // Blink while hurt.
-    r.root.visible = this.hurtT <= 0 || Math.floor(this.hurtT * 12) % 2 === 0;
+    r.root.visible = (this.hurtT <= 0 || Math.floor(this.hurtT * 12) % 2 === 0) && r.root.position.distanceTo(this.camera.position) > 3;
   }
 
   private placeCamera(dt: number) {
@@ -711,7 +728,7 @@ export class DragonGame {
       this.sprayT = 0;
       return;
     }
-    const kind = this.kind(), sp = DragonGame.SPRAY[kind.key];
+    const kind = this.kind(), sp = this.sprayFor(kind);
     const head = this.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
     const dir = this.forward();
     // A big flamethrower spray pours out while you hold the button!
@@ -803,7 +820,7 @@ export class DragonGame {
   /** The other 4 dragons fly next to you and spray goblins too! */
   private makeBuddies() {
     for (const b of this.buddies) this.scene.remove(b.rig.root);
-    const sides: Array<[number, number, number]> = [[-7, 1, -3], [7, 1, -3], [-5, 5, -9], [5, 5, -9]];
+    const sides: Array<[number, number, number]> = [[-8, 0, 2], [8, 0, 2], [-15, 2, -1], [15, 2, -1]];
     this.buddies = DRAGON_KINDS.filter((_, i) => i !== this.save.kind).map((kind, i) => {
       const rig = buildDragon(DRAGON_SKINS[0], kind);
       rig.root.rotation.order = "YXZ";
@@ -820,12 +837,14 @@ export class DragonGame {
       const r = b.rig;
       const want = this.pos.clone().addScaledVector(right, -b.side[0]).add(new THREE.Vector3(0, b.side[1] + Math.sin(this.now * 2 + i) * 0.6, 0)).addScaledVector(fwd, b.side[2]);
       r.root.position.lerp(want, Math.min(1, dt * 3));
+      // Never let the camera end up inside a dragon.
+      r.root.visible = r.root.position.distanceTo(this.camera.position) > 6;
       b.flap += dt * (this.boosting ? 12 : 6);
       const w = Math.sin(b.flap) * 0.6 + 0.05;
       r.wingL.rotation.z = w;
       r.wingR.rotation.z = -w;
       r.tail.forEach((seg, k) => (seg.rotation.y = Math.sin(this.now * 3 - k * 0.7 + i) * 0.16));
-      const sp = DragonGame.SPRAY[b.kind.key];
+      const sp = this.sprayFor(b.kind);
       const head = r.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0));
       const t = fight ? this.nearestEnemy(head, sp.range + 6) : undefined;
       // Turn to face a goblin and spray it!
@@ -845,7 +864,7 @@ export class DragonGame {
       b.cd -= dt;
       if (b.cd > 0) return;
       b.cd = 0.3 * b.kind.rate;
-      this.sprayHit(head, dir, sp, b.kind.dmg);
+      this.sprayHit(head, dir, sp, this.kindDmg(b.kind));
     });
   }
 
@@ -1072,7 +1091,7 @@ export class DragonGame {
     // The aim mark turns into a red target when something is inside your spray.
     if (this.hitT > 0) this.hitT -= dt;
     else {
-      const head = this.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0)), dir = this.forward(), sp = DragonGame.SPRAY[this.kind().key];
+      const head = this.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 1.0)), dir = this.forward(), sp = this.sprayFor(this.kind());
       const locked = this.balloons.some((b) => this.inSpray(head, dir, sp, b.g.position.clone().add(new THREE.Vector3(0, 5, 0)), 3.5)) || this.gliders.some((g) => this.inSpray(head, dir, sp, g.g.position, 2));
       this.ui.aim.textContent = locked ? "🎯" : "⊹";
       this.ui.aim.style.opacity = locked ? "0.95" : "0.6";
@@ -1177,6 +1196,7 @@ export class DragonGame {
         const fwd = this.forward(), right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
         const want = this.pos.clone().addScaledVector(fwd, -4 * row).addScaledVector(right, side * 3 * row).add(new THREE.Vector3(0, Math.sin(this.now * 3 + i) * 0.5, 0));
         b.position.lerp(want, Math.min(1, dt * 4));
+        b.visible = b.position.distanceTo(this.camera.position) > 4;
         b.rotation.set(-this.pitch, this.yaw, this.roll);
         b.rotation.order = "YXZ";
       } else {
@@ -1408,21 +1428,46 @@ export class DragonGame {
     }
     mc.putImageData(img, 0, 0);
 
-    // Title screen.
     this.ui.title = this.el("div", { position: "fixed", inset: "0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", background: "linear-gradient(rgba(20,40,90,0.35), rgba(20,40,90,0.6))", textAlign: "center" });
-    this.el("div", { fontSize: "72px", fontWeight: "900", textShadow: "0 4px 10px rgba(0,0,0,0.5)" }, "🐉 Dragon Sky", this.ui.title);
-    const n = this.save.eggs.length;
-    this.el("div", { fontSize: "21px", maxWidth: "640px", textShadow: "0 2px 4px rgba(0,0,0,0.6)" }, n
-      ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙`
-      : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", this.ui.title);
-    this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> breathe fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass: turn into a different dragon! · ⏸️ <b>Esc</b> or <b>P</b> pause &amp; shop", this.ui.title);
-    const row = this.el("div", { display: "flex", gap: "12px" }, "", this.ui.title);
-    this.button(row, n ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
-    this.button(row, "🏠 All games", () => (location.search = ""), "#4a7ae8");
+    this.renderTitle();
 
     this.ui.pause = this.el("div", { position: "fixed", inset: "0", display: "none", alignItems: "center", justifyContent: "center", background: "rgba(10,20,40,0.55)" });
     this.ui.win = this.el("div", { position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", background: "rgba(255,200,80,0.35)", textAlign: "center" });
+  }
+
+  /** The Dragon Sky title screen. */
+  private renderTitle() {
+    const t = this.ui.title;
+    t.innerHTML = "";
+    this.el("div", { fontSize: "72px", fontWeight: "900", textShadow: "0 4px 10px rgba(0,0,0,0.5)" }, "🐉 Dragon Sky", t);
+    const n = this.save.eggs.length;
+    this.el("div", { fontSize: "21px", maxWidth: "640px", textShadow: "0 2px 4px rgba(0,0,0,0.6)" }, n || this.save.gems
+      ? `Welcome back! You have rescued <b>${n}/${EGGS_TOTAL}</b> eggs and have <b>${this.save.gems}</b> 🪙 coins`
+      : "The goblins stole <b>8 dragon eggs</b>! Fly over mountains, pop goblin balloons, win ring races, find eggs on sky islands and beat the Thunder Zeppelin.<br><b>Warning: this is the hardest game yet!</b>", t);
+    this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.3)", padding: "10px 18px", borderRadius: "14px" },
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>W/S</b> up/down · <b>A/D</b> turn<br>🔥 <b>Space</b>, <b>Click</b> or <b>F</b> spray fire · 💨 <b>Shift</b> boost<br>🐉 <b>1</b> Fire · <b>2</b> Ice · <b>3</b> Lightning · <b>4</b> Water · <b>5</b> Grass · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+    const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
+    this.button(row, n || this.save.gems ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
+    this.button(row, "🛒 Shop &amp; Upgrade Dragons", () => this.openShop(), "#c8783a").style.fontSize = "22px";
+    this.button(row, "🏠 All games", () => (location.search = ""), "#4a7ae8");
+  }
+
+  /** Leave the sky and go back to the Dragon Sky title screen. */
+  private goTitle() {
+    this.writeSave();
+    this.paused = false;
+    this.playing = false;
+    this.ui.pause.style.display = "none";
+    for (const k of ["stats", "goal", "stam", "map", "aim", "race", "boss"]) this.ui[k].style.display = "none";
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.renderTitle();
+    this.ui.title.style.display = "flex";
+  }
+
+  private openShop() {
+    this.ui.title.style.display = "none";
+    this.ui.pause.style.display = "flex";
+    this.renderPause(true);
   }
 
   private start() {
@@ -1434,30 +1479,59 @@ export class DragonGame {
     this.toast(this.save.eggs.length ? "🐉 Welcome back! Let's find more eggs!" : "🐉 Follow the 🎯 arrow at the top to find your first egg!", 4500);
   }
 
-  private renderPause() {
+  private shopFromTitle = false;
+  private renderPause(fromTitle = this.shopFromTitle) {
+    this.shopFromTitle = fromTitle;
     const p = this.ui.pause;
     p.innerHTML = "";
     const box = this.el("div", { width: "min(760px, 94vw)", maxHeight: "90vh", overflowY: "auto", padding: "20px", borderRadius: "22px", background: "rgba(30,40,80,0.95)", display: "flex", flexDirection: "column", gap: "12px" }, "", p);
-    this.el("div", { fontSize: "34px", fontWeight: "900", textAlign: "center" }, `⏸️ Paused · 🪙 ${this.save.gems} coins · 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}`, box);
+    this.el("div", { fontSize: "34px", fontWeight: "900", textAlign: "center" }, `${fromTitle ? "🛒 Shop" : "⏸️ Paused"} · 🪙 ${this.save.gems} coins · 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}`, box);
     const top = this.el("div", { display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }, "", box);
-    this.button(top, "▶️ Keep flying", () => {
-      this.setPaused(false);
-      this.renderer.domElement.requestPointerLock?.();
-    }, "#3a9a6a");
-    this.button(top, "🏠 All games", () => {
-      this.writeSave();
-      location.search = "";
-    }, "#4a7ae8");
+    if (fromTitle) {
+      this.button(top, "⬅️ Back", () => {
+        this.ui.pause.style.display = "none";
+        this.shopFromTitle = false;
+        this.writeSave();
+        this.renderTitle();
+        this.ui.title.style.display = "flex";
+      }, "#3a9a6a");
+      this.button(top, "▶️ Play!", () => {
+        this.ui.pause.style.display = "none";
+        this.shopFromTitle = false;
+        this.start();
+      }, "#e8503a");
+    } else {
+      this.button(top, "▶️ Keep flying", () => {
+        this.setPaused(false);
+        this.renderer.domElement.requestPointerLock?.();
+      }, "#3a9a6a");
+      this.button(top, "🏠 Title screen", () => this.goTitle(), "#c86ae8");
+      this.button(top, "🚪 All games", () => {
+        this.writeSave();
+        location.search = "";
+      }, "#4a7ae8");
+    }
 
-    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🐉 Dragons (press 1, 2, 3, 4 or 5 while flying)", box);
-    const kinds = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "8px" }, "", box);
+    this.el("div", { fontSize: "24px", fontWeight: "900" }, "🐉 Your Dragons <small style=\"font-size:15px\">(all free! press 1-5 while flying · level them up with coins)</small>", box);
+    const kinds = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "10px" }, "", box);
     DRAGON_KINDS.forEach((k, i) => {
-      const b = this.button(kinds, `${i + 1}. ${k.emoji} ${k.name}<br><small>${k.what}</small>`, () => {
+      const card = this.el("div", { display: "flex", flexDirection: "column", gap: "6px", padding: "10px", borderRadius: "14px", background: `#${k.colors.body.toString(16).padStart(6, "0")}`, border: this.save.kind === i ? "4px solid #ffe040" : "3px solid rgba(255,255,255,0.5)" }, "", kinds);
+      const l = this.dlv(k), sp = this.sprayFor(k);
+      this.el("div", { fontWeight: "900", fontSize: "17px", textShadow: "0 1px 3px rgba(0,0,0,0.6)" }, `${i + 1}. ${k.emoji} ${k.name}<br><span style="font-size:14px">Level ${l + 1} ${"⭐".repeat(l + 1)}${"☆".repeat(4 - l)}</span><br><small style="font-weight:700">${k.what}<br>💥 Damage ${this.kindDmg(k)} · 📏 Reach ${Math.round(sp.range)} m</small>`, card);
+      if (this.save.kind === i) this.el("div", { fontWeight: "900", fontSize: "14px" }, "✅ You are this dragon", card);
+      else this.button(card, "🐉 Fly as this dragon", () => {
         this.transform(i);
         this.renderPause();
-      }, `#${k.colors.body.toString(16).padStart(6, "0")}`);
-      b.style.fontSize = "15px";
-      if (this.save.kind === i) b.style.outline = "4px solid #ffe040";
+      }, "#3a6a9a").style.fontSize = "14px";
+      const cost = DRAGON_LV_COSTS[l];
+      if (cost === undefined) this.el("div", { fontWeight: "900", fontSize: "14px" }, "🌟 MAX LEVEL!", card);
+      else this.button(card, `⬆️ Level up · 🪙 ${cost}`, () => {
+        this.save.gems -= cost;
+        this.save.dlv = { ...this.save.dlv, [k.key]: l + 1 };
+        this.fanfare();
+        this.writeSave();
+        this.renderPause();
+      }, "#e8a020", this.save.gems < cost).style.fontSize = "15px";
     });
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🛒 Upgrades", box);
     const ups = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "8px" }, "", box);
