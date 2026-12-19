@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import {
   buildAcorn, buildBaron, buildBee, buildBeetle, buildBush, buildCrate, buildCrystal, buildFlag, buildGoalFlower,
-  buildMushroom, buildPortal, buildSeed, buildSprout, buildTree, glow, inked, toon, type BaronRig, type SproutRig,
+  buildMushroom, buildPortal, buildSeed, buildSprout, buildTree, glow, inked, SKINS, toon, type BaronRig, type SproutRig,
 } from "./look";
 import { HUB, LEVELS, type Kit, type Level, type V3 } from "./levels";
 
@@ -20,6 +20,34 @@ const HEIGHT = 1.2;
 const MAX_HEARTS = 3;
 
 const PUFF_GEO = new THREE.SphereGeometry(0.12, 6, 4);
+/** A cartoon "POW!" bubble that pops up when a punch lands. */
+const POW_TEX = (() => {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d")!;
+  g.translate(128, 128);
+  g.fillStyle = "#ffe040";
+  g.strokeStyle = "#2a2f3a";
+  g.lineWidth = 10;
+  g.beginPath();
+  for (let i = 0; i < 24; i++) {
+    const r = i % 2 ? 70 : 118, a = (i / 24) * Math.PI * 2;
+    g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.font = "bold 72px Trebuchet MS, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineWidth = 12;
+  g.strokeText("POW!", 0, 4);
+  g.fillStyle = "#ff4a3a";
+  g.fillText("POW!", 0, 4);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
@@ -58,13 +86,15 @@ interface Enemy {
 
 interface Spinner { x: number; y: number; z: number; len: number; speed: number; group: THREE.Group }
 interface Pickup { mesh: THREE.Object3D; x: number; y: number; z: number; taken: boolean; index?: number }
-interface Particle { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; max: number }
+interface Particle { mesh: THREE.Object3D; vx: number; vy: number; vz: number; life: number; max: number; grow?: number }
 
 interface Save {
   acorns: Record<string, boolean[]>;
   best: Record<string, number>;
   done: Record<string, boolean>;
   won?: boolean;
+  skin?: number;
+  spot?: { level: string; x: number; y: number; z: number; seeds: number };
 }
 
 export class SproutGame {
@@ -171,16 +201,27 @@ export class SproutGame {
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target, this.hemi, this.world);
 
-    this.hero = buildSprout();
+    this.save = this.loadSave();
+    this.hero = buildSprout(SKINS[this.save.skin ?? 0] ?? SKINS[0]);
     this.scene.add(this.hero.root);
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.45, 20), glow(0x000000, 0.3));
     this.shadow.rotation.x = -Math.PI / 2;
     this.scene.add(this.shadow);
 
-    this.save = this.loadSave();
     this.buildHud();
     this.bindInput();
     this.loadLevel(HUB);
+    // Carry on from the last save.
+    const spot = this.save.spot;
+    const saved = spot && LEVELS.find((l) => l.id === spot.level);
+    if (spot && (saved || spot.level === HUB.id)) {
+      if (saved) this.loadLevel(saved);
+      this.pos.set(spot.x, spot.y, spot.z);
+      this.respawn.copy(this.pos);
+      this.safe.copy(this.pos);
+      this.camY = this.pos.y;
+      this.seedsGot = spot.seeds;
+    }
     window.addEventListener("resize", () => this.resize());
     this.resize();
     this.showTitle();
@@ -557,6 +598,7 @@ export class SproutGame {
 
   private setPaused(p: boolean) {
     this.paused = p;
+    if (p) this.renderSkins();
     this.el.pause.style.display = p ? "flex" : "none";
     if (p && document.pointerLockElement) document.exitPointerLock();
   }
@@ -1003,6 +1045,10 @@ export class SproutGame {
     this.punchT = 0.22;
     this.punchCool = 0.35;
     const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+    if (this.onGround) {
+      this.vel.x += fx * 4;
+      this.vel.z += fz * 4;
+    }
     const hx = this.pos.x + fx * 1.0, hy = this.pos.y + 0.6, hz = this.pos.z + fz * 1.0;
     this.beep(220, 120, 0.08, "square", 0.05);
     let hit = false;
@@ -1027,7 +1073,21 @@ export class SproutGame {
         hit = true;
       }
     }
-    this.puff(hx, hy, hz, 0xffffff, hit ? 8 : 3, hit ? 3 : 1);
+    this.puff(hx, hy, hz, hit ? 0xffe46a : 0xffffff, hit ? 12 : 5, hit ? 4 : 2);
+    // A whoosh ring in front of Sprout.
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.07, 6, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
+    ring.position.set(hx, hy, hz);
+    ring.lookAt(this.pos.x, hy, this.pos.z);
+    this.scene.add(ring);
+    this.particles.push({ mesh: ring, vx: fx * 3, vy: 0, vz: fz * 3, life: 0.25, max: 0.25, grow: 2 });
+    if (hit) {
+      // POW!
+      const pow = new THREE.Sprite(new THREE.SpriteMaterial({ map: POW_TEX, transparent: true, depthWrite: false, depthTest: false }));
+      pow.position.set(hx, hy + 1, hz);
+      this.scene.add(pow);
+      this.particles.push({ mesh: pow, vx: 0, vy: 2, vz: 0, life: 0.5, max: 0.5, grow: 1.6 });
+      this.beep(160, 60, 0.15, "square", 0.09);
+    }
   }
 
   private hitBaron() {
@@ -1293,10 +1353,17 @@ export class SproutGame {
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
-      p.mesh.scale.setScalar(Math.max(0.01, p.life / p.max));
+      if (p.grow) {
+        const k = 1 - p.life / p.max;
+        p.mesh.scale.setScalar(0.3 + k * p.grow);
+        p.mesh.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | THREE.SpriteMaterial | undefined;
+          if (m) m.opacity = 1 - k;
+        });
+      } else p.mesh.scale.setScalar(Math.max(0.01, p.life / p.max));
       if (p.life <= 0) {
         this.scene.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
+        p.mesh.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose());
         this.particles.splice(i, 1);
       }
     }
@@ -1373,21 +1440,28 @@ export class SproutGame {
       const s = Math.sin(this.walkT);
       h.footL.position.set(-0.18, 0.1 + Math.max(0, s) * 0.18, 0.04 + s * 0.22);
       h.footR.position.set(0.18, 0.1 + Math.max(0, -s) * 0.18, 0.04 - s * 0.22);
-      h.handL.position.set(-0.48, 0.55, 0.05 - s * 0.2);
-      h.handR.position.set(0.48, 0.55, 0.05 + s * 0.2);
+      h.handL.position.set(-0.53, 0.55, 0.05 - s * 0.2);
+      h.handR.position.set(0.53, 0.55, 0.05 + s * 0.2);
       h.body.position.y += Math.abs(Math.cos(this.walkT)) * 0.06;
     } else {
       const air = !this.onGround;
       h.footL.position.set(-0.18, air ? 0.2 : 0.1, air ? 0.12 : 0.04);
       h.footR.position.set(0.18, air ? 0.05 : 0.1, air ? -0.06 : 0.04);
-      h.handL.position.set(air ? -0.55 : -0.48, air ? 0.85 : 0.55 + Math.sin(this.now * 2) * 0.02, 0.05);
-      h.handR.position.set(air ? 0.55 : 0.48, air ? 0.85 : 0.55 + Math.sin(this.now * 2) * 0.02, 0.05);
+      h.handL.position.set(air ? -0.55 : -0.53, air ? 0.85 : 0.55 + Math.sin(this.now * 2) * 0.02, 0.05);
+      h.handR.position.set(air ? 0.55 : 0.53, air ? 0.85 : 0.55 + Math.sin(this.now * 2) * 0.02, 0.05);
     }
     if (this.punchT > 0) {
       const k = Math.sin((1 - this.punchT / 0.22) * Math.PI);
-      h.handR.position.set(0.3, 0.65, 0.05 + k * 0.75);
-      h.handR.scale.setScalar(1 + k * 0.5);
-    } else h.handR.scale.setScalar(1);
+      h.handR.position.set(0.25 - k * 0.15, 0.65, 0.05 + k * 1.0);
+      h.handR.scale.setScalar(1 + k * 1.3);
+      h.body.rotation.y = -k * 0.5;
+      h.body.rotation.x += k * 0.25;
+      h.body.position.z = k * 0.2;
+    } else {
+      h.handR.scale.setScalar(1);
+      h.body.rotation.y = 0;
+      h.body.position.z = 0;
+    }
     h.leaves.rotation.z = Math.sin(this.now * 3) * 0.1 + (this.onGround ? 0 : clamp(this.vel.y * -0.03, -0.3, 0.4));
     h.leaves.rotation.x = -speed * 0.03;
     // Blob shadow on whatever is underneath, to help you land.
@@ -1425,16 +1499,67 @@ export class SproutGame {
       <div style="font-size:20px;line-height:1.8;background:rgba(0,0,0,0.25);padding:16px 26px;border-radius:16px">
       🏃 <b>WASD</b> or arrows: move<br>🖱️ <b>Mouse</b> (click to grab it) or <b>Q / E</b>: turn the camera<br>
       ⬆️ <b>SPACE</b>: jump · press again in the air for a <b>double jump</b><br>💨 <b>SHIFT</b>: dash (once per jump)<br>
-      👊 <b>F</b> or <b>click</b>: punch enemies and crates<br>💥 <b>X</b> in the air: ground pound (smashes crates!)<br>
+      👊 <b>F</b> or <b>click</b>: punch enemies and crates<br>💥 <b>X</b> in the air: ground pound (smashes crates!)<br>👕 Pick a <b>skin</b> below! Golden Acorns unlock more<br>
       ❤️ Heal: every 20 seeds heals a heart, and so does smashing a crate<br>🌰 Find 3 Golden Acorns in each world to open new ones</div>
+      <div id="sprout-skins" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:720px"></div>
       <div style="font-size:22px;font-weight:900">Click to keep playing</div>
-      <div id="sprout-hub" style="font-size:18px;background:#3a9a6a;padding:8px 18px;border-radius:12px">🏡 Back to the Sky Garden</div>`;
+      <div style="display:flex;gap:14px"><div id="sprout-save" style="font-size:20px;font-weight:900;background:#4a7ae8;padding:10px 22px;border-radius:12px;border:3px solid #fff">💾 Save</div>
+      <div id="sprout-hub" style="font-size:20px;font-weight:900;background:#3a9a6a;padding:10px 22px;border-radius:12px;border:3px solid #fff">🏡 Back to the Sky Garden</div></div>`;
     pause.addEventListener("click", (e) => {
+      const skinEl = (e.target as HTMLElement).closest("[data-skin]") as HTMLElement | null;
+      if (skinEl) {
+        this.pickSkin(Number(skinEl.dataset.skin));
+        return;
+      }
+      if ((e.target as HTMLElement).id === "sprout-save") {
+        this.saveGame();
+        return;
+      }
       if ((e.target as HTMLElement).id === "sprout-hub") this.loadLevel(HUB);
       this.setPaused(false);
       this.renderer.domElement.requestPointerLock?.();
     });
     panel("title");
+  }
+
+  /** Save where you are (world, spot and seeds), plus your acorns and skin. */
+  private saveGame() {
+    const at = this.onGround ? this.pos : this.safe;
+    this.save.spot = { level: this.level.id, x: at.x, y: at.y + 0.01, z: at.z, seeds: this.seedsGot };
+    this.writeSave();
+    const b = this.el.pause.querySelector("#sprout-save") as HTMLDivElement;
+    b.textContent = "✅ Saved!";
+    setTimeout(() => (b.textContent = "💾 Save"), 1500);
+    this.beep(600, 900, 0.15, "triangle", 0.06);
+  }
+
+  /** The skin picker in the pause menu. */
+  private renderSkins() {
+    const box = this.el.pause.querySelector("#sprout-skins") as HTMLDivElement;
+    const have = this.totalAcorns(), cur = this.save.skin ?? 0;
+    box.innerHTML = `<div style="width:100%;font-size:22px;font-weight:900">👕 Skins</div>` + SKINS.map((sk, i) => {
+      const open = have >= sk.need;
+      const bg = `#${sk.body.toString(16).padStart(6, "0")}`;
+      return `<div data-skin="${i}" style="width:84px;padding:8px 4px;border-radius:14px;cursor:${open ? "pointer" : "default"};background:${open ? bg : "#666"};border:4px solid ${i === cur ? "#fff" : "transparent"};color:#2a2f3a;text-shadow:none;opacity:${open ? 1 : 0.6}">
+        <div style="font-size:30px">${open ? sk.emoji : "🔒"}</div><div style="font-size:12px;font-weight:900">${sk.name}</div>${open ? "" : `<div style="font-size:12px">🌰 ${sk.need}</div>`}</div>`;
+    }).join("");
+  }
+
+  private pickSkin(i: number) {
+    const sk = SKINS[i];
+    if (!sk) return;
+    if (this.totalAcorns() < sk.need) {
+      this.toast(`🔒 ${sk.name} unlocks with 🌰 ${sk.need} Golden Acorns. You have ${this.totalAcorns()}.`);
+      return;
+    }
+    this.save.skin = i;
+    this.writeSave();
+    this.scene.remove(this.hero.root);
+    this.hero = buildSprout(sk);
+    this.scene.add(this.hero.root);
+    this.animateHero(0);
+    this.renderSkins();
+    this.beep(700, 1200, 0.15, "triangle", 0.06);
   }
 
   private showTitle() {

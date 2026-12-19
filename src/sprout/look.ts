@@ -51,43 +51,124 @@ export interface SproutRig {
   leaves: THREE.Group;
 }
 
-/** Sprout: a round little seed sprite with a two-leaf sprout on its head and a cozy scarf. */
-export function buildSprout(): SproutRig {
+export interface Skin {
+  name: string;
+  emoji: string;
+  need: number; // Golden Acorns needed to unlock
+  body: number;
+  belly: number;
+  scarf: number;
+  boot: number;
+  top: "leaves" | "flower" | "sunflower" | "shell" | "pumpkin" | "snowflake" | "crystal" | "crown";
+  topColor: number;
+  eyes?: number;
+}
+
+export const SKINS: Skin[] = [
+  { name: "Classic Sprout", emoji: "🌱", need: 0, body: 0xbfe68a, belly: 0xf4f0c8, scarf: 0xff8a4a, boot: 0x8a5a3a, top: "leaves", topColor: 0x5ac04a },
+  { name: "Cherry Blossom", emoji: "🌸", need: 0, body: 0xffc8dc, belly: 0xfff0f4, scarf: 0xff6a9a, boot: 0xc8587a, top: "flower", topColor: 0xff8ab8 },
+  { name: "Sunny", emoji: "🌻", need: 2, body: 0xffe27a, belly: 0xfff6d0, scarf: 0x5aa8e0, boot: 0x8a5a2a, top: "sunflower", topColor: 0xffc020 },
+  { name: "Ocean Pal", emoji: "🐚", need: 4, body: 0x8ad4f4, belly: 0xe8f8ff, scarf: 0xf4e0a0, boot: 0x3a7ab8, top: "shell", topColor: 0xffd0c0, eyes: 0x1a3a6a },
+  { name: "Pumpkin", emoji: "🎃", need: 6, body: 0xffa84a, belly: 0xffe0b0, scarf: 0x6a4ac8, boot: 0x5a3a2a, top: "pumpkin", topColor: 0x4a9a3a },
+  { name: "Frosty", emoji: "❄️", need: 8, body: 0xf0f8ff, belly: 0xffffff, scarf: 0x4a8ae8, boot: 0x8aa8d8, top: "snowflake", topColor: 0x9fe6ff, eyes: 0x2a3a6a },
+  { name: "Crystal Sprite", emoji: "💎", need: 11, body: 0xc8a8ff, belly: 0xf0e8ff, scarf: 0x6ff0e0, boot: 0x6a4ab8, top: "crystal", topColor: 0x8ae8ff },
+  { name: "Golden Hero", emoji: "👑", need: 15, body: 0xffd84a, belly: 0xfff4c0, scarf: 0xd83a4a, boot: 0xa87a2a, top: "crown", topColor: 0xffc020 },
+];
+
+/** Sprout: a round little seed sprite with something cute on its head and a cozy scarf. */
+export function buildSprout(skin: Skin = SKINS[0]): SproutRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const skin = toon(0xbfe68a), belly = toon(0xf4f0c8), scarf = toon(0xff8a4a), boot = toon(0x8a5a3a), leaf = toon(0x5ac04a);
-  const torso = put(body, inked(new THREE.SphereGeometry(0.42, 20, 16), skin), 0, 0.62, 0);
-  torso.scale.set(1, 1.05, 0.95);
-  const tummy = put(body, new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), belly), 0, 0.56, 0.16);
-  tummy.scale.set(1, 1, 0.6);
-  put(body, inked(new THREE.TorusGeometry(0.3, 0.09, 8, 18), scarf), 0, 0.92, 0, Math.PI / 2);
-  const tail = put(body, inked(new THREE.BoxGeometry(0.14, 0.32, 0.05), scarf, 1.1), 0.14, 0.8, -0.3, 0.4, 0, 0.2);
+  const skinM = toon(skin.body), belly = toon(skin.belly), scarf = toon(skin.scarf), boot = toon(skin.boot), top = toon(skin.topColor);
+  // A big round chubby body (the head IS the body!).
+  const torso = put(body, inked(new THREE.SphereGeometry(0.46, 24, 18), skinM, 1.05), 0, 0.64, 0);
+  torso.scale.set(1.05, 1, 0.98);
+  const tummy = put(body, new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), belly), 0, 0.5, 0.2);
+  tummy.scale.set(1, 0.9, 0.55);
+  put(body, inked(new THREE.TorusGeometry(0.31, 0.085, 8, 20), scarf), 0, 0.84, 0, Math.PI / 2 + 0.08);
+  const tail = put(body, inked(new THREE.CapsuleGeometry(0.06, 0.24, 4, 8), scarf, 1.1), 0.16, 0.74, -0.32, 0.5, 0, 0.3);
   tail.name = "scarf";
-  // Face.
-  for (const ex of [-0.14, 0.14]) {
-    const eye = put(body, new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), glow(0x1d1d24)), ex, 0.72, 0.37);
-    eye.scale.set(0.85, 1.3, 0.5);
-    put(body, new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), glow(0xffffff)), ex + 0.025, 0.77, 0.405);
-    const blush = put(body, new THREE.Mesh(new THREE.CircleGeometry(0.06, 12), glow(0xff9a8a, 0.7)), ex * 1.7, 0.62, 0.36, 0, ex > 0 ? 0.55 : -0.55);
+  // Huge shiny eyes with two sparkles each, little eyelashes, rosy cheeks and a tiny smile.
+  const eyeColor = skin.eyes ?? 0x1d1d24;
+  for (const ex of [-0.16, 0.16]) {
+    const eye = put(body, new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), glow(eyeColor)), ex, 0.74, 0.38);
+    eye.scale.set(0.82, 1.18, 0.5);
+    put(body, new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), glow(0xffffff)), ex + 0.03, 0.8, 0.43);
+    put(body, new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 4), glow(0xffffff)), ex - 0.03, 0.7, 0.43);
+    const lash = put(body, new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.015, 0.02), glow(0x1d1d24)), ex + Math.sign(ex) * 0.085, 0.84, 0.39, 0, 0, Math.sign(ex) * 0.6);
+    lash.renderOrder = 2;
+    const blush = put(body, new THREE.Mesh(new THREE.CircleGeometry(0.075, 14), glow(0xff8aa0, 0.75)), ex * 1.65, 0.6, 0.385, 0, ex > 0 ? 0.5 : -0.5);
+    blush.scale.set(1.2, 0.8, 1);
     blush.renderOrder = 2;
   }
-  const smile = put(body, new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 4, 12, Math.PI), glow(0x5a2a1a)), 0, 0.64, 0.4, 0, 0, Math.PI);
-  smile.scale.set(1, 0.8, 1);
-  // The sprout on top: a little stem and two leaves.
+  const smile = put(body, new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.013, 4, 12, Math.PI), glow(0x5a2a1a)), 0, 0.63, 0.45, 0, 0, Math.PI);
+  smile.scale.set(1, 0.85, 1);
+  const tongue = put(body, new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), glow(0xff7a8a)), 0, 0.605, 0.45);
+  tongue.scale.set(1, 0.6, 0.5);
+  // Something cute on top.
   const leaves = new THREE.Group();
-  put(body, leaves, 0, 1.02, 0);
-  put(leaves, inked(new THREE.CylinderGeometry(0.03, 0.04, 0.24, 6), toon(0x4a9a3a), 1.15), 0, 0.1, 0);
-  for (const side of [-1, 1]) {
-    const l = put(leaves, inked(new THREE.SphereGeometry(0.16, 10, 8), leaf, 1.1), side * 0.15, 0.24, 0, 0, 0, side * -0.6);
-    l.scale.set(1.3, 0.3, 0.7);
+  put(body, leaves, 0, 1.06, 0);
+  const stem = (h: number, c = 0x4a9a3a) => put(leaves, inked(new THREE.CylinderGeometry(0.03, 0.04, h, 6), toon(c), 1.15), 0, h / 2 - 0.02, 0);
+  switch (skin.top) {
+    case "leaves":
+      stem(0.24);
+      for (const side of [-1, 1]) put(leaves, inked(new THREE.SphereGeometry(0.17, 12, 8), top, 1.1), side * 0.16, 0.24, 0, 0, 0, side * -0.6).scale.set(1.3, 0.3, 0.72);
+      break;
+    case "flower":
+      stem(0.2);
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        put(leaves, inked(new THREE.SphereGeometry(0.09, 10, 8), top, 1.1), Math.cos(a) * 0.1, 0.26, Math.sin(a) * 0.1).scale.set(1, 0.5, 1);
+      }
+      put(leaves, new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), toon(0xffe060)), 0, 0.29, 0);
+      break;
+    case "sunflower":
+      stem(0.26);
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        const p = put(leaves, new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), top), Math.cos(a) * 0.15, 0.32 + Math.sin(a) * 0.15, 0.02, 0, 0, a);
+        p.scale.set(1.5, 0.6, 0.4);
+      }
+      put(leaves, inked(new THREE.SphereGeometry(0.1, 10, 8), toon(0x7a4a2a), 1.1), 0, 0.32, 0.04).scale.set(1, 1, 0.5);
+      break;
+    case "shell": {
+      const shell = put(leaves, inked(new THREE.ConeGeometry(0.16, 0.32, 10), top, 1.1), 0, 0.14, 0, 0, 0, 0.3);
+      shell.scale.set(1, 1, 0.8);
+      for (let k = 0; k < 3; k++) put(leaves, new THREE.Mesh(new THREE.TorusGeometry(0.13 - k * 0.035, 0.012, 4, 14), toon(0xf0a890)), 0.02 * k, 0.06 + k * 0.08, 0, Math.PI / 2, 0, 0.3);
+      break;
+    }
+    case "pumpkin":
+      stem(0.18, 0x6a4a2a);
+      put(leaves, inked(new THREE.SphereGeometry(0.13, 10, 8), top, 1.1), 0.13, 0.12, 0, 0, 0, -0.5).scale.set(1.3, 0.3, 0.8);
+      put(leaves, inked(new THREE.TorusGeometry(0.06, 0.015, 4, 10, Math.PI * 1.5), toon(0x4a9a3a), 1.2), -0.08, 0.18, 0, 0, 0, 0.5);
+      break;
+    case "snowflake":
+      for (let k = 0; k < 3; k++) put(leaves, inked(new THREE.BoxGeometry(0.38, 0.04, 0.04), glow(skin.topColor), 1.15), 0, 0.2, 0, 0, 0, (k / 3) * Math.PI);
+      put(leaves, new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), glow(0xffffff)), 0, 0.2, 0.02);
+      break;
+    case "crystal":
+      for (let k = 0; k < 3; k++) {
+        const c = put(leaves, inked(new THREE.OctahedronGeometry(0.1, 0), toon(skin.topColor, { emissive: skin.topColor, emissiveIntensity: 0.4 }), 1.1), (k - 1) * 0.1, 0.16 + (k === 1 ? 0.06 : 0), 0, 0, 0, (k - 1) * 0.4);
+        c.scale.set(0.7, 1.7, 0.7);
+      }
+      break;
+    case "crown": {
+      put(leaves, inked(new THREE.CylinderGeometry(0.17, 0.19, 0.12, 12, 1, true), toon(skin.topColor, { side: THREE.DoubleSide }), 1.08), 0, 0.04, 0);
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        put(leaves, new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 4), top), Math.cos(a) * 0.17, 0.15, Math.sin(a) * 0.17);
+      }
+      put(leaves, new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), glow(0xff4a6a)), 0, 0.05, 0.19);
+      break;
+    }
   }
-  // Hands and feet float next to the body, cartoon style.
-  const handL = put(body, inked(new THREE.SphereGeometry(0.11, 10, 8), skin), -0.48, 0.55, 0.05);
-  const handR = put(body, inked(new THREE.SphereGeometry(0.11, 10, 8), skin), 0.48, 0.55, 0.05);
+  // Little round hands and chubby feet that float next to the body, cartoon style.
+  const handL = put(body, inked(new THREE.SphereGeometry(0.115, 12, 10), skinM), -0.52, 0.52, 0.06);
+  const handR = put(body, inked(new THREE.SphereGeometry(0.115, 12, 10), skinM), 0.52, 0.52, 0.06);
   const foot = () => {
-    const f = inked(new THREE.SphereGeometry(0.14, 10, 8), boot);
-    f.scale.set(1, 0.65, 1.35);
+    const f = inked(new THREE.SphereGeometry(0.15, 12, 10), boot);
+    f.scale.set(1.05, 0.7, 1.3);
     return f;
   };
   const footL = put(body, foot(), -0.18, 0.1, 0.04);
