@@ -10,7 +10,11 @@ import {
 } from "./models";
 
 const SAVE_KEY = "star-rangers-v1";
-const VERSION = "Version 1";
+const VERSION = "Version 1.1";
+/** How big your ship is. */
+const SHIP_SIZE = 1.8;
+const SAUCER_SIZE = 2.7;
+const FIGHTER_SIZE = 2.4;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 const rng = (seed: number) => () => {
@@ -87,11 +91,11 @@ const freshSave = (): Save => ({ crystals: 0, shards: [], upg: {}, paint: 0, kin
 interface Saucer { id: number; g: THREE.Group; center: THREE.Vector3; orbit: number; a: number; tilt: number; hp: number; cd: number; mission: boolean; flash: number }
 interface Fighter { g: THREE.Group; vel: THREE.Vector3; hp: number; cd: number; side: number }
 interface Rock { id: number; m: THREE.Mesh; center: THREE.Vector3; orbit: number; a: number; hp: number }
-interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number; dmg: number }
+interface Shot { o: THREE.Object3D; vel: THREE.Vector3; life: number; dmg: number; lock?: THREE.Object3D }
 interface Gem { id: number; m: THREE.Mesh; base: THREE.Vector3 }
 interface Loose { o: THREE.Object3D; vel: THREE.Vector3; life: number; heart: boolean }
 interface Spark { s: THREE.Sprite; vel: THREE.Vector3; life: number; max: number; size: number }
-interface Target { p: THREE.Vector3; r: number; hit: (dmg: number, at: THREE.Vector3) => void }
+interface Target { o: THREE.Object3D; name: string; p: THREE.Vector3; r: number; hit: (dmg: number, at: THREE.Vector3) => void }
 interface Boss { rig: BigShipRig; hp: number[]; a: number; cd: number; spawnT: number; kind: "warship" | "mother" }
 
 export class SpaceGame {
@@ -148,9 +152,10 @@ export class SpaceGame {
   private keys = new Set<string>();
   private mouseFire = false;
   private freeLook = false;
+  private lock?: THREE.Object3D;
   private lookYaw = 0;
   private lookPitch = 0;
-  private camDist = 16;
+  private camDist = 26;
   private playing = false;
   private paused = false;
   private now = 0;
@@ -370,7 +375,7 @@ export class SpaceGame {
 
   private addSaucer(id: number, center: THREE.Vector3, orbit: number, mission: boolean) {
     const g = bake(buildSaucer(mission ? 0xc87a5a : 0x9a8ac8));
-    g.scale.setScalar(1.6);
+    g.scale.setScalar(SAUCER_SIZE);
     this.scene.add(g);
     this.saucers.push({ id, g, center, orbit, a: Math.random() * Math.PI * 2, tilt: (Math.random() - 0.5) * 0.8, hp: 4, cd: 2 + Math.random() * 2, mission, flash: 0 });
   }
@@ -383,6 +388,7 @@ export class SpaceGame {
     if (this.rig) this.scene.remove(this.rig.root);
     this.rig = buildShip(SHIP_PAINTS[this.save.paint] ?? SHIP_PAINTS[0], this.kind());
     this.rig.root.rotation.order = "YXZ";
+    this.rig.root.scale.setScalar(SHIP_SIZE);
     this.scene.add(this.rig.root);
   }
 
@@ -505,12 +511,12 @@ export class SpaceGame {
 
     // Planets are solid: you bump off them (it doesn't hurt).
     for (const pl of this.planets) {
-      const d = this.pos.distanceTo(pl.pos), min = pl.def.r * 1.02 + 5;
+      const d = this.pos.distanceTo(pl.pos), min = pl.def.r * 1.02 + 9;
       if (d < min) this.pos.sub(pl.pos).setLength(min).add(pl.pos);
     }
     // Bump off asteroids and the station's middle.
     for (let i = 0; i < this.belt.length; i++) {
-      const b = this.belt[i], min = this.beltSize[i] + 3;
+      const b = this.belt[i], min = this.beltSize[i] + 5;
       if (Math.abs(b.x - this.pos.x) > min || Math.abs(b.z - this.pos.z) > min || Math.abs(b.y - this.pos.y) > min) continue;
       if (b.distanceTo(this.pos) < min) this.pos.sub(b).setLength(min).add(b);
     }
@@ -620,13 +626,13 @@ export class SpaceGame {
   /** Everything your lasers can hit. */
   private targets(): Target[] {
     const list: Target[] = [];
-    for (const s of this.saucers) list.push({ p: s.g.position, r: 5.5, hit: (d, at) => this.hitSaucer(s, d, at) });
-    for (const f of this.fighters) list.push({ p: f.g.position, r: 3.5, hit: (d, at) => this.hitFighter(f, d, at) });
-    for (const rk of this.rocks) list.push({ p: rk.m.position, r: 7, hit: (d, at) => this.hitRock(rk, d, at) });
+    for (const s of this.saucers) list.push({ o: s.g, name: s.mission ? "🛸 Blaze saucer" : "🛸 Saucer", p: s.g.position, r: 9, hit: (d, at) => this.hitSaucer(s, d, at) });
+    for (const f of this.fighters) list.push({ o: f.g, name: "👾 Alien fighter", p: f.g.position, r: 6, hit: (d, at) => this.hitFighter(f, d, at) });
+    for (const rk of this.rocks) list.push({ o: rk.m, name: "🌙 Moon rock", p: rk.m.position, r: 7, hit: (d, at) => this.hitRock(rk, d, at) });
     if (this.boss) {
       const b = this.boss;
       b.rig.cores.forEach((c, i) => {
-        if (b.hp[i] > 0) list.push({ p: c.getWorldPosition(new THREE.Vector3()), r: b.kind === "mother" ? 7 : 3.5, hit: (d, at) => this.hitCore(i, d, at) });
+        if (b.hp[i] > 0) list.push({ o: c, name: b.kind === "mother" ? "👾 Mothership core" : "⚔️ Warship core", p: c.getWorldPosition(new THREE.Vector3()), r: b.kind === "mother" ? 10 : 5.5, hit: (d, at) => this.hitCore(i, d, at) });
       });
     }
     return list;
@@ -639,9 +645,10 @@ export class SpaceGame {
     const k = this.kind();
     this.fireCd = k.rate * [1, 0.8, 0.62][this.lv("rapid")];
     const fwd = this.forward();
-    // Aim help: lock onto something near the middle of the screen.
-    let best = 0.975, aim: THREE.Vector3 | undefined;
-    for (const t of this.targets()) {
+    // Locked on? Every laser goes for that target.
+    const locked = this.lockTarget();
+    let best = 0.975, aim: THREE.Vector3 | undefined = locked?.p.clone();
+    if (!aim) for (const t of this.targets()) {
       const to = t.p.clone().sub(this.pos), d = to.length();
       if (d > 500) continue;
       const dot = to.divideScalar(d).dot(fwd);
@@ -655,7 +662,7 @@ export class SpaceGame {
     for (let n = 0; n < k.shots; n++) {
       this.gunSide = -this.gunSide;
       const side = k.shots > 1 ? n - 1 : k.key === "zoomer" || k.key === "tank" ? 0 : this.gunSide;
-      const from = this.pos.clone().addScaledVector(right, side * 2).addScaledVector(fwd, 3);
+      const from = this.pos.clone().addScaledVector(right, side * 2 * SHIP_SIZE).addScaledVector(fwd, 3 * SHIP_SIZE);
       let dir = aim ? aim.clone().sub(from).normalize() : fwd.clone();
       if (k.shots > 1) dir = dir.addScaledVector(right, (n - 1) * 0.06).normalize();
       const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: SPARK_TEX, color: k.laser, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -669,7 +676,7 @@ export class SpaceGame {
       o.position.set(0, 0, 0);
       holder.lookAt(from.clone().add(dir));
       this.scene.add(holder);
-      this.lasers.push({ o: holder, vel: dir.multiplyScalar(this.speed + 320), life: 1.4, dmg });
+      this.lasers.push({ o: holder, vel: dir.multiplyScalar(this.speed + 320), life: 1.6, dmg, lock: locked?.o });
     }
     this.beep(k.key === "tank" ? 220 : 1400, k.key === "tank" ? 80 : 500, 0.1, "square", 0.025);
   }
@@ -679,6 +686,13 @@ export class SpaceGame {
     for (let i = this.lasers.length - 1; i >= 0; i--) {
       const s = this.lasers[i], from = s.o.position.clone();
       s.life -= dt;
+      const lt = s.lock && targets.find((t) => t.o === s.lock);
+      if (lt) {
+        // Locked lasers curve toward their target.
+        const sp = s.vel.length();
+        s.vel.lerp(lt.p.clone().sub(s.o.position).setLength(sp), Math.min(1, dt * 8)).setLength(sp);
+        s.o.lookAt(s.o.position.clone().add(s.vel));
+      }
       s.o.position.addScaledVector(s.vel, dt);
       let hit = s.life <= 0;
       if (!hit) for (const t of targets) {
@@ -699,7 +713,7 @@ export class SpaceGame {
       s.life -= dt;
       s.o.position.addScaledVector(s.vel, dt);
       let hit = s.life <= 0;
-      if (!hit && segDist(from, s.o.position, this.pos) < 3.2) {
+      if (!hit && segDist(from, s.o.position, this.pos) < 3 * SHIP_SIZE) {
         hit = true;
         this.burst(s.o.position, 0xd040ff, 16, 10, 2);
         this.hurt("💜 Ouch! Alien plasma!");
@@ -726,6 +740,76 @@ export class SpaceGame {
     if (from.distanceTo(this.pos) < 200) this.beep(300, 120, 0.12, "sawtooth", 0.025);
   }
 
+  /** The thing you're locked onto, if it's still there. */
+  private lockTarget(): Target | undefined {
+    if (!this.lock) return undefined;
+    const t = this.targets().find((x) => x.o === this.lock);
+    if (!t || t.p.distanceTo(this.pos) > 1000) {
+      this.lock = undefined;
+      return undefined;
+    }
+    return t;
+  }
+
+  /** Lock onto the best target in front of you. Press again to pick the next one, and again to stop. */
+  private toggleLock() {
+    const fwd = this.forward();
+    const list = this.targets()
+      .map((t) => {
+        const to = t.p.clone().sub(this.pos), d = to.length();
+        return { t, d, score: to.divideScalar(d).dot(fwd) - d / 1500 };
+      })
+      .filter((x) => x.d < 800 && x.score > -0.2)
+      .sort((a, b) => b.score - a.score);
+    if (!list.length) {
+      this.lock = undefined;
+      this.toast("🎯 Nothing to lock onto nearby.");
+      return;
+    }
+    const at = list.findIndex((x) => x.t.o === this.lock);
+    const next = at < 0 ? list[0] : list[at + 1];
+    if (!next) {
+      this.lock = undefined;
+      this.toast("🎯 Lock off");
+      this.beep(600, 300, 0.12);
+      return;
+    }
+    this.lock = next.t.o;
+    this.beep(900, 1400, 0.1, "square", 0.04);
+    this.toast(`🎯 Locked on: <b>${next.t.name}</b>! Your lasers will go for it.`, 2000);
+  }
+
+  private drawLock() {
+    const t = this.lockTarget(), el = this.ui.lock;
+    if (!t) {
+      el.style.display = "none";
+      return;
+    }
+    const v = t.p.clone().project(this.camera);
+    let x = v.x, y = v.y;
+    const behind = v.z > 1;
+    if (behind) {
+      x = -x;
+      y = -y;
+    }
+    const edge = behind || Math.abs(x) > 0.95 || Math.abs(y) > 0.92;
+    if (edge) {
+      const s2 = Math.max(Math.abs(x) / 0.95, Math.abs(y) / 0.92, 0.0001);
+      x /= s2;
+      y /= s2;
+    }
+    const d = Math.round(t.p.distanceTo(this.pos));
+    const size = clamp(2400 / Math.max(d, 1), 40, 120);
+    el.style.display = "block";
+    el.style.left = `${(x * 0.5 + 0.5) * window.innerWidth}px`;
+    el.style.top = `${(-y * 0.5 + 0.5) * window.innerHeight}px`;
+    const spin = (this.now * 90) % 360;
+    el.innerHTML = edge
+      ? `<div style="font-size:34px;transform:rotate(${Math.atan2(-y, x)}rad)">➤</div>🎯 ${t.name}`
+      : `<div style="width:${size}px;height:${size}px;margin:auto;border:4px dashed #ff4a5a;border-radius:12px;transform:rotate(${spin}deg);box-shadow:0 0 10px #ff4a5a"></div>🎯 ${t.name}<br>${d} m`;
+    el.style.transform = edge ? "translate(-50%,-50%)" : `translate(-50%, -${size / 2 + 4}px)`;
+  }
+
   // --- Aliens ------------------------------------------------------------------------------------
 
   private updateSaucers(dt: number) {
@@ -735,10 +819,10 @@ export class SpaceGame {
       s.g.rotation.y += dt * 2;
       if (s.flash > 0) {
         s.flash -= dt;
-        s.g.scale.setScalar(1.6 * (1 + Math.max(0, s.flash)));
+        s.g.scale.setScalar(SAUCER_SIZE * (1 + Math.max(0, s.flash)));
       }
       const d = s.g.position.distanceTo(this.pos);
-      if (d < 7) this.hurt("🛸 Bonk! You hit a saucer!");
+      if (d < 11) this.hurt("🛸 Bonk! You hit a saucer!");
       if (d > 280) continue;
       s.cd -= dt;
       if (s.cd <= 0) {
@@ -795,7 +879,7 @@ export class SpaceGame {
         f.cd = 1.4 + Math.random();
         this.alienShoot(p.clone(), 130, 0.06);
       }
-      if (d < 4) {
+      if (d < 7) {
         this.hurt("👾 An alien fighter crashed into you!");
         this.hitFighter(f, 99, p.clone());
       } else if (d > 900) {
@@ -809,7 +893,7 @@ export class SpaceGame {
     const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const p = this.pos.clone().addScaledVector(this.forward(), -150).addScaledVector(side, (Math.random() - 0.5) * 200).add(new THREE.Vector3(0, 30, 0));
     const g = bake(buildFighter());
-    g.scale.setScalar(1.4);
+    g.scale.setScalar(FIGHTER_SIZE);
     g.position.copy(p);
     this.scene.add(g);
     this.fighters.push({ g, vel: new THREE.Vector3(), hp: 2, cd: 3, side: Math.random() * 6 });
@@ -855,6 +939,7 @@ export class SpaceGame {
 
   private spawnBoss(kind: "warship" | "mother") {
     const rig = kind === "warship" ? buildWarship() : buildMothership();
+    rig.root.scale.setScalar(kind === "warship" ? 1.7 : 1.5);
     this.scene.add(rig.root);
     const n = rig.cores.length, hp = kind === "warship" ? 15 : 40;
     const saved = kind === "warship" ? this.save.cores : [];
@@ -868,13 +953,13 @@ export class SpaceGame {
     const pl = this.planets[b.kind === "warship" ? 4 : 5];
     const root = b.rig.root;
     b.a += dt * (b.kind === "warship" ? 0.05 : 0.03);
-    const R = pl.def.r + (b.kind === "warship" ? 130 : 170);
+    const R = pl.def.r + (b.kind === "warship" ? 160 : 210);
     root.position.set(pl.pos.x + Math.cos(b.a) * R, pl.pos.y + (b.kind === "mother" ? 60 : 20), pl.pos.z + Math.sin(b.a) * R);
     if (b.kind === "warship") root.rotation.y = Math.atan2(-Math.sin(b.a), Math.cos(b.a));
     b.rig.spin.rotation.y += dt * 0.3;
     for (const c of b.rig.cores) c.scale.setScalar(1 + Math.sin(this.now * 5) * 0.12);
     // Don't fly through it.
-    const minD = b.kind === "mother" ? 55 : 25;
+    const minD = b.kind === "mother" ? 82 : 42;
     if (this.pos.distanceTo(root.position) < minD) {
       this.pos.sub(root.position).setLength(minD).add(root.position);
       this.hurt("💥 You crashed into the alien ship!");
@@ -1133,6 +1218,10 @@ export class SpaceGame {
       if (!this.playing) return;
       const num = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
       if (num >= 0 && !this.paused) this.switchShip(num);
+      if ((e.code === "KeyL" || e.code === "Tab" || e.code === "KeyR") && !this.paused) {
+        e.preventDefault();
+        this.toggleLock();
+      }
       if ((e.code === "KeyQ" || e.code === "KeyE") && !this.paused) this.barrelRoll(e.code === "KeyQ" ? 1 : -1);
       if ((e.code === "KeyP" || e.code === "Escape") && this.ui.win.style.display !== "flex") this.setPaused(!this.paused);
     });
@@ -1145,6 +1234,11 @@ export class SpaceGame {
     cv.addEventListener("contextmenu", (e) => e.preventDefault());
     cv.addEventListener("mousedown", (e) => {
       if (!this.playing || this.paused) return;
+      if (e.button === 1) {
+        e.preventDefault();
+        this.toggleLock();
+        return;
+      }
       if (e.button === 2) this.freeLook = true;
       else if (document.pointerLockElement !== cv) cv.requestPointerLock?.();
       else if (e.button === 0) this.mouseFire = true;
@@ -1155,7 +1249,7 @@ export class SpaceGame {
     });
     cv.addEventListener("wheel", (e) => {
       e.preventDefault();
-      this.camDist = clamp(this.camDist * Math.exp(clamp(e.deltaY, -100, 100) * 0.0015), 8, 50);
+      this.camDist = clamp(this.camDist * Math.exp(clamp(e.deltaY, -100, 100) * 0.0015), 12, 70);
     }, { passive: false });
     document.addEventListener("mousemove", (e) => {
       if (this.paused || !this.playing) return;
@@ -1220,6 +1314,7 @@ export class SpaceGame {
     this.ui.toast = this.el("div", { ...panel, top: "34%", left: "50%", transform: "translateX(-50%)", textAlign: "center", fontSize: "22px", maxWidth: "80vw", opacity: "0", transition: "opacity 0.3s", background: "rgba(20,20,60,0.8)" });
     this.ui.flash = this.el("div", { position: "fixed", inset: "0", background: "rgba(255,40,80,0.35)", opacity: "0", pointerEvents: "none" });
     this.ui.aim = this.el("div", { position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", fontSize: "34px", opacity: "0.7", display: "none", pointerEvents: "none", textShadow: "0 0 4px #000" }, "⊹");
+    this.ui.lock = this.el("div", { position: "fixed", left: "0", top: "0", transform: "translate(-50%,-50%)", display: "none", pointerEvents: "none", textAlign: "center", color: "#ff4a5a", fontWeight: "900", fontSize: "15px", textShadow: "0 0 4px #000" });
     this.ui.marker = this.el("div", { position: "fixed", left: "0", top: "0", transform: "translate(-50%,-50%)", fontSize: "16px", fontWeight: "900", textAlign: "center", display: "none", pointerEvents: "none", textShadow: "0 0 4px #000, 0 0 8px #000" });
     const rc = document.createElement("canvas");
     rc.width = rc.height = 180;
@@ -1243,7 +1338,7 @@ export class SpaceGame {
       ? `Welcome back, Ranger! You have <b>${n}/6</b> Star Shards and <b>${this.save.crystals}</b> 🔷 crystals.`
       : "Aliens are invading the galaxy! Fly to <b>6 planets</b>, finish each planet's mission to win a ⭐ <b>Star Shard</b>, then find and destroy the <b>Alien Mothership</b>!", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.4)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>A/D</b> turn · <b>⬆️⬇️</b> up/down · <b>W</b> faster · <b>S</b> slower<br>🔫 <b>Space</b>, <b>Click</b> or <b>F</b> shoot · 💨 <b>Shift</b> boost · 🌀 <b>Q/E</b> barrel roll (dodges attacks!)<br>🚀 <b>1</b> Ranger · <b>2</b> Zoomer · <b>3</b> Tank · <b>4</b> Twin-Star · <b>Right mouse</b> look around · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>A/D</b> turn · <b>⬆️⬇️</b> up/down · <b>W</b> faster · <b>S</b> slower<br>🔫 <b>Space</b>, <b>Click</b> or <b>F</b> shoot · 💨 <b>Shift</b> boost · 🌀 <b>Q/E</b> barrel roll (dodges attacks!)<br>🎯 <b>L</b>, <b>R</b>, <b>Tab</b> or <b>middle mouse</b> lock on (press again for the next target) · 🚀 <b>1</b> Ranger · <b>2</b> Zoomer · <b>3</b> Tank · <b>4</b> Twin-Star · <b>Right mouse</b> look around · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.crystals ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Hangar &amp; Shop", () => {
@@ -1269,7 +1364,7 @@ export class SpaceGame {
     this.paused = false;
     this.playing = false;
     this.ui.pause.style.display = "none";
-    for (const k of ["stats", "goal", "energy", "radar", "aim", "race", "boss", "marker"]) this.ui[k].style.display = "none";
+    for (const k of ["stats", "goal", "energy", "radar", "aim", "race", "boss", "marker", "lock"]) this.ui[k].style.display = "none";
     if (document.pointerLockElement) document.exitPointerLock();
     this.renderTitle();
     this.ui.title.style.display = "flex";
@@ -1462,6 +1557,7 @@ export class SpaceGame {
       this.ui.goal.innerHTML = this.save.won ? "🎉 You saved the galaxy! Fly around and have fun!" : "";
       this.ui.marker.style.display = "none";
     }
+    this.drawLock();
     this.drawRadar(g?.at);
   }
 
@@ -1502,6 +1598,13 @@ export class SpaceGame {
     for (const s of this.saucers) dot(s.g.position, 2.2, "#ff5a5a");
     for (const f of this.fighters) dot(f.g.position, 2.2, "#ff9a30");
     if (this.boss) dot(this.boss.rig.root.position, 5, "#c040ff");
+    const lk = this.lockTarget();
+    if (lk) {
+      const [x, y] = toRadar(lk.p);
+      c.strokeStyle = "#ff4a5a";
+      c.lineWidth = 2;
+      c.strokeRect(x - 5, y - 5, 10, 10);
+    }
     if (goal) dot(goal, 4, "#ffe040");
     c.fillStyle = "#8ad8ff";
     c.beginPath();
