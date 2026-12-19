@@ -10,7 +10,7 @@ import {
 } from "./models";
 
 const SAVE_KEY = "star-rangers-v1";
-const VERSION = "Version 1.1";
+const VERSION = "Version 1.2";
 /** How big your ship is. */
 const SHIP_SIZE = 1.8;
 const SAUCER_SIZE = 2.7;
@@ -69,6 +69,11 @@ const UPGRADES = [
 ] as const;
 type UpId = (typeof UPGRADES)[number]["id"];
 
+type TeamMode = "together" | "split";
+/** Where your teammates fly when you're together: [right, up, forward], in ship lengths. */
+const SLOTS: Array<[number, number, number]> = [[-1.2, 0.25, -0.9], [1.2, 0.25, -0.9], [0, 0.9, -1.8]];
+interface Wing { ki: number; rig: ShipRig; vel: THREE.Vector3; cd: number; mode: TeamMode; target?: THREE.Object3D; slot: number; rollT: number; label: HTMLElement; sayT: number; said: string }
+
 interface Save {
   crystals: number;
   shards: MissionId[];
@@ -82,9 +87,10 @@ interface Save {
   cores: number[];
   won: boolean;
   taken: number[];
+  team: TeamMode;
   pos?: [number, number, number, number, number];
 }
-const freshSave = (): Save => ({ crystals: 0, shards: [], upg: {}, paint: 0, kind: 0, owned: [0], rocks: [], saucers: [], rescued: [], cores: [], won: false, taken: [] });
+const freshSave = (): Save => ({ crystals: 0, shards: [], upg: {}, paint: 0, kind: 0, owned: [0], rocks: [], saucers: [], rescued: [], cores: [], won: false, taken: [], team: "together" });
 
 // --- Things in space ------------------------------------------------------------------------------
 
@@ -153,6 +159,10 @@ export class SpaceGame {
   private mouseFire = false;
   private freeLook = false;
   private lock?: THREE.Object3D;
+  private team: Wing[] = [];
+  private chatOpen = false;
+  private chatLog: string[] = [];
+  private chatLogT = 0;
   private lookYaw = 0;
   private lookPitch = 0;
   private camDist = 26;
@@ -178,6 +188,7 @@ export class SpaceGame {
     this.buildWorld();
     this.makeShip();
     this.buildUi();
+    this.buildTeam();
     this.bindInput();
     this.resize();
     window.addEventListener("resize", () => this.resize());
@@ -397,6 +408,7 @@ export class SpaceGame {
     if (i === this.save.kind || !SHIP_KINDS[i]) return;
     this.save.kind = i;
     this.makeShip();
+    this.buildTeam();
     this.hearts = Math.min(this.hearts, this.maxHearts());
     const k = this.kind();
     this.burst(this.pos, k.laser, 40, 20, 3);
@@ -477,6 +489,7 @@ export class SpaceGame {
     this.updateFighters(dt);
     this.updateRocks(dt);
     this.updateBoss(dt);
+    this.updateTeam(dt);
     this.updateShots(dt);
     this.updatePickups(dt);
     this.updateMissions(dt);
@@ -616,6 +629,7 @@ export class SpaceGame {
     this.energy = this.maxEnergy();
     this.hurtT = 2.5;
     if (this.race) this.endRace(false);
+    this.team.forEach((w, i) => w.rig.root.position.copy(this.slotPos(i)));
     for (const f of this.fighters) this.scene.remove(f.g);
     this.fighters = [];
     for (const p of this.plasma) p.life = 0;
@@ -808,6 +822,211 @@ export class SpaceGame {
       ? `<div style="font-size:34px;transform:rotate(${Math.atan2(-y, x)}rad)">➤</div>🎯 ${t.name}`
       : `<div style="width:${size}px;height:${size}px;margin:auto;border:4px dashed #ff4a5a;border-radius:12px;transform:rotate(${spin}deg);box-shadow:0 0 10px #ff4a5a"></div>🎯 ${t.name}<br>${d} m`;
     el.style.transform = edge ? "translate(-50%,-50%)" : `translate(-50%, -${size / 2 + 4}px)`;
+  }
+
+  // --- Your team --------------------------------------------------------------------------------
+
+  /** The other 3 ships fly with you. */
+  private buildTeam() {
+    const old = new Map(this.team.map((w) => [w.ki, w]));
+    for (const w of this.team) {
+      this.scene.remove(w.rig.root);
+      w.label.remove();
+    }
+    this.team = [];
+    SHIP_KINDS.forEach((k, ki) => {
+      if (ki === this.save.kind) return;
+      const slot = this.team.length;
+      const rig = buildShip(SHIP_PAINTS[[1, 2, 3, 4][slot] ?? 0], k);
+      rig.root.scale.setScalar(SHIP_SIZE);
+      const prev = old.get(ki);
+      rig.root.position.copy(prev ? prev.rig.root.position : this.slotPos(slot));
+      rig.root.rotation.y = this.yaw;
+      rig.shield.visible = false;
+      this.scene.add(rig.root);
+      const label = this.el("div", { position: "fixed", left: "0", top: "0", transform: "translate(-50%,-100%)", textAlign: "center", fontSize: "13px", fontWeight: "900", display: "none", pointerEvents: "none", textShadow: "0 0 3px #000, 0 0 6px #000" });
+      this.team.push({ ki, rig, vel: prev?.vel ?? new THREE.Vector3(), cd: 1 + slot * 0.3, mode: this.save.team, slot, rollT: 0, label, sayT: 0, said: "" });
+    });
+  }
+
+  private slotPos(slot: number) {
+    const [x, y, z] = SLOTS[slot] ?? SLOTS[0], L = 13 * SHIP_SIZE;
+    const right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+    return this.pos.clone().addScaledVector(right, x * L).add(new THREE.Vector3(0, y * L, 0)).addScaledVector(this.forward(), z * L);
+  }
+
+  private updateTeam(dt: number) {
+    if (!this.team.length) return;
+    const tg = this.targets();
+    const taken = new Set<THREE.Object3D>();
+    const look = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
+    for (const w of this.team) {
+      const k = SHIP_KINDS[w.ki], p = w.rig.root.position;
+      let tgt = w.target ? tg.find((t) => t.o === w.target) : undefined;
+      const nearest = (from: THREE.Vector3, max: number) => {
+        let best: (typeof tg)[number] | undefined, bd = max;
+        for (const t of tg) {
+          const d = t.p.distanceTo(from) + (taken.has(t.o) ? 150 : 0);
+          if (d < bd) {
+            bd = d;
+            best = t;
+          }
+        }
+        return best;
+      };
+      const want = new THREE.Vector3();
+      const fast = 110 * k.speed;
+      if (w.mode === "together") {
+        // Stay next to you and shoot whatever is close to you.
+        if (!tgt || tgt.p.distanceTo(this.pos) > 320) tgt = nearest(this.pos, 260);
+        const spot = this.slotPos(w.slot);
+        const far = spot.distanceTo(p);
+        want.copy(this.forward()).multiplyScalar(this.speed).addScaledVector(spot.sub(p), 2);
+        want.clampLength(0, far > 300 ? 600 : this.speed + 120);
+      } else {
+        // Split up: each one hunts its own alien.
+        if (!tgt) tgt = nearest(p, 2500);
+        if (tgt) {
+          const a = this.now * 0.7 + w.slot * 2.1, R = tgt.r * 5 + 30;
+          const orbit = tgt.p.clone().add(new THREE.Vector3(Math.cos(a) * R, 15 + Math.sin(a * 1.3) * 10, Math.sin(a) * R));
+          want.copy(orbit).sub(p).multiplyScalar(1.4).clampLength(0, fast * (orbit.distanceTo(p) > 500 ? 2.5 : 1.3));
+        } else {
+          const spot = this.slotPos(w.slot);
+          want.copy(this.forward()).multiplyScalar(this.speed).addScaledVector(spot.sub(p), 1.5).clampLength(0, fast * 2);
+        }
+      }
+      w.target = tgt?.o;
+      if (tgt) taken.add(tgt.o);
+      w.vel.lerp(want, Math.min(1, dt * 2.5));
+      p.addScaledVector(w.vel, dt);
+      for (const pl of this.planets) {
+        const d = p.distanceTo(pl.pos), min = pl.def.r * 1.02 + 9;
+        if (d < min) p.sub(pl.pos).setLength(min).add(pl.pos);
+      }
+      // Don't crash into you.
+      const me = p.distanceTo(this.pos);
+      if (me < 9 * SHIP_SIZE) p.sub(this.pos).setLength(9 * SHIP_SIZE).add(this.pos);
+      // Point the way they fly (or at their target when shooting).
+      const face = tgt && tgt.p.distanceTo(p) < 200 ? tgt.p : p.clone().add(w.vel.lengthSq() > 4 ? w.vel : this.forward());
+      q.setFromRotationMatrix(look.lookAt(face, p, UP));
+      w.rig.root.quaternion.slerp(q, Math.min(1, dt * 4));
+      if (w.rollT > 0) w.rollT = Math.max(0, w.rollT - dt);
+      w.rig.body.rotation.z = w.rollT > 0 ? (1 - w.rollT / 0.8) * Math.PI * 2 : 0;
+      for (const f of w.rig.flames) f.scale.set(1, 0.6 + Math.min(1.5, w.vel.length() / 70) + Math.sin(this.now * 40 + w.slot) * 0.1, 1);
+      w.rig.root.visible = w.rig.root.position.distanceTo(this.camera.position) > 7;
+      // Shoot!
+      w.cd -= dt;
+      if (tgt && w.cd <= 0 && tgt.p.distanceTo(p) < 380) {
+        w.cd = Math.max(0.45, k.rate * 3);
+        this.wingFire(w, tgt);
+      }
+      // Name tag and speech bubble.
+      if (w.sayT > 0) w.sayT -= dt;
+      const v = p.clone().add(new THREE.Vector3(0, 5 * SHIP_SIZE, 0)).project(this.camera);
+      if (v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 && me < 700) {
+        w.label.style.display = "block";
+        w.label.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
+        w.label.style.top = `${(-v.y * 0.5 + 0.5) * window.innerHeight}px`;
+        w.label.innerHTML = (w.sayT > 0 ? `<div style="background:#fff;color:#222;text-shadow:none;padding:5px 10px;border-radius:12px;margin-bottom:3px;font-size:15px;max-width:240px">${w.said}</div>` : "") + `${k.emoji} ${k.name}`;
+      } else w.label.style.display = "none";
+    }
+    if (this.chatLogT > 0) {
+      this.chatLogT -= dt;
+      if (this.chatLogT <= 0) this.ui.chatlog.style.opacity = "0";
+    }
+  }
+
+  private wingFire(w: Wing, tgt: Target) {
+    const k = SHIP_KINDS[w.ki], from = w.rig.root.position.clone();
+    for (let n = 0; n < k.shots; n++) {
+      const dir = tgt.p.clone().sub(from).normalize();
+      if (k.shots > 1) dir.x += (n - 1) * 0.05;
+      const holder = new THREE.Group();
+      const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: SPARK_TEX, color: k.laser, blending: THREE.AdditiveBlending, depthWrite: false }));
+      o.scale.set(k.laserSize, k.laserSize, 1);
+      const core = new THREE.Mesh(new THREE.CapsuleGeometry(0.18 * k.laserSize, 2.4, 4, 8), glow(0xffffff));
+      core.rotation.x = Math.PI / 2;
+      holder.add(o, core);
+      holder.position.copy(from).addScaledVector(dir, 4 * SHIP_SIZE);
+      holder.lookAt(holder.position.clone().add(dir));
+      this.scene.add(holder);
+      this.lasers.push({ o: holder, vel: dir.normalize().multiplyScalar(w.vel.length() + 300), life: 1.8, dmg: k.dmg, lock: tgt.o });
+    }
+    if (from.distanceTo(this.pos) < 150) this.beep(1200, 500, 0.08, "square", 0.012);
+  }
+
+  private say(w: Wing, text: string) {
+    const k = SHIP_KINDS[w.ki];
+    w.said = text;
+    w.sayT = 3.5;
+    this.log(`${k.emoji} <b>${k.name}:</b> ${text}`);
+  }
+
+  private log(line: string) {
+    this.chatLog.push(line);
+    if (this.chatLog.length > 6) this.chatLog.shift();
+    this.ui.chatlog.innerHTML = this.chatLog.join("<br>");
+    this.ui.chatlog.style.opacity = "1";
+    this.chatLogT = 8;
+  }
+
+  private openChat() {
+    this.chatOpen = true;
+    this.keys.clear();
+    this.mouseFire = false;
+    this.ui.chat.style.display = "flex";
+    if (document.pointerLockElement) document.exitPointerLock();
+    setTimeout(() => this.ui.chatInput.focus(), 0);
+  }
+
+  private closeChat(relock = true) {
+    this.chatOpen = false;
+    this.keys.clear();
+    this.ui.chat.style.display = "none";
+    (this.ui.chatInput as HTMLInputElement).blur();
+    if (relock && this.playing && !this.paused) this.renderer.domElement.requestPointerLock?.();
+  }
+
+  /** Read what you typed and tell your team what to do. */
+  private talk(text: string) {
+    const t = text.toLowerCase();
+    this.log(`🧑‍🚀 <b>You:</b> ${text.replace(/</g, "&lt;")}`);
+    const has = (...words: string[]) => words.some((wd) => new RegExp(`\\b${wd.replace("*", "\\w*")}\\b`).test(t));
+    // Talking to just one ship? ("zoomer split up")
+    const named = this.team.filter((w) => t.includes(SHIP_KINDS[w.ki].name.toLowerCase().split("-")[0]) || t.includes(SHIP_KINDS[w.ki].key));
+    const who = named.length ? named : this.team;
+    const pick = (...lines: string[]) => lines[Math.floor(Math.random() * lines.length)];
+    let mode: TeamMode | undefined;
+    if (has("split*", "spread", "scatter", "hunt*", "attack*", "go get", "separate", "fight*", "destroy", "kill")) mode = "split";
+    else if (has("together", "regroup*", "gather", "regather", "come", "follow*", "back", "formation", "here", "group", "with me")) mode = "together";
+    if (mode) {
+      who.forEach((w, i) => {
+        w.mode = mode!;
+        w.target = undefined;
+        setTimeout(() => this.say(w, mode === "split"
+          ? pick("On it! Going alien hunting! 🔫", "Splitting up! I'll get that one!", "Roger! Spreading out! 🚀", "Leave the aliens to me!")
+          : pick("Coming back to you! 🤝", "On my way, leader!", "Regrouping! 🚀", "Right behind you!")), 250 + i * 450);
+      });
+      if (!named.length) this.save.team = mode;
+      this.beep(700, 1000, 0.12, "sine", 0.06);
+      return;
+    }
+    if (has("trick*", "roll*", "flip*", "spin*", "show off", "cool")) {
+      who.forEach((w, i) => setTimeout(() => {
+        w.rollT = 0.8;
+        this.say(w, pick("Wheee! 🌀", "Check this out!", "Barrel roll!", "Ta-da! ✨"));
+      }, i * 350));
+      return;
+    }
+    if (has("hi", "hello", "hey", "yo", "sup")) {
+      who.forEach((w, i) => setTimeout(() => this.say(w, pick("Hi, leader! 👋", "Hey there, Ranger!", "Hello! Ready to fly!", "Yo! 🚀")), i * 400));
+      return;
+    }
+    if (has("good", "great", "nice", "thanks", "thank", "awesome")) {
+      who.forEach((w, i) => setTimeout(() => this.say(w, pick("Thanks! 😄", "You're awesome too!", "Team Star Rangers! ⭐")), i * 400));
+      return;
+    }
+    this.say(who[Math.floor(Math.random() * who.length)], 'Huh? Try "split up", "get together" or "do a trick"!');
   }
 
   // --- Aliens ------------------------------------------------------------------------------------
@@ -1213,6 +1432,20 @@ export class SpaceGame {
   private bindInput() {
     const cv = this.renderer.domElement;
     window.addEventListener("keydown", (e) => {
+      if (this.chatOpen) {
+        // While typing, the arrow keys still steer.
+        if (e.code.startsWith("Arrow")) {
+          this.keys.add(e.code);
+          e.preventDefault();
+        }
+        if (e.code === "Escape") this.closeChat();
+        return;
+      }
+      if (this.playing && !this.paused && (e.code === "Enter" || e.code === "KeyC" || e.code === "Slash" || e.code === "KeyT")) {
+        e.preventDefault();
+        this.openChat();
+        return;
+      }
       this.keys.add(e.code);
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
       if (!this.playing) return;
@@ -1234,6 +1467,7 @@ export class SpaceGame {
     cv.addEventListener("contextmenu", (e) => e.preventDefault());
     cv.addEventListener("mousedown", (e) => {
       if (!this.playing || this.paused) return;
+      if (this.chatOpen) this.closeChat();
       if (e.button === 1) {
         e.preventDefault();
         this.toggleLock();
@@ -1267,12 +1501,13 @@ export class SpaceGame {
     let wasLocked = false;
     document.addEventListener("pointerlockchange", () => {
       const locked = document.pointerLockElement === cv;
-      if (wasLocked && !locked && this.playing && !this.paused) this.setPaused(true);
+      if (wasLocked && !locked && this.playing && !this.paused && !this.chatOpen) this.setPaused(true);
       wasLocked = locked;
     });
   }
 
   private setPaused(p: boolean) {
+    if (this.chatOpen) this.closeChat(false);
     this.paused = p;
     this.ui.pause.style.display = p ? "flex" : "none";
     this.keys.clear();
@@ -1314,6 +1549,32 @@ export class SpaceGame {
     this.ui.toast = this.el("div", { ...panel, top: "34%", left: "50%", transform: "translateX(-50%)", textAlign: "center", fontSize: "22px", maxWidth: "80vw", opacity: "0", transition: "opacity 0.3s", background: "rgba(20,20,60,0.8)" });
     this.ui.flash = this.el("div", { position: "fixed", inset: "0", background: "rgba(255,40,80,0.35)", opacity: "0", pointerEvents: "none" });
     this.ui.aim = this.el("div", { position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", fontSize: "34px", opacity: "0.7", display: "none", pointerEvents: "none", textShadow: "0 0 4px #000" }, "⊹");
+    this.ui.chatlog = this.el("div", { position: "fixed", left: "12px", bottom: "56px", maxWidth: "44vw", fontSize: "16px", fontWeight: "700", lineHeight: "1.5", padding: "8px 12px", borderRadius: "12px", background: "rgba(10,15,40,0.6)", opacity: "0", transition: "opacity 0.4s", pointerEvents: "none", textShadow: "0 1px 2px #000" });
+    this.ui.chat = this.el("form", { position: "fixed", left: "50%", bottom: "70px", transform: "translateX(-50%)", display: "none", flexDirection: "column", gap: "8px", alignItems: "center", padding: "14px", borderRadius: "18px", background: "rgba(20,25,70,0.95)", border: "3px solid #8ad8ff", width: "min(560px, 92vw)" });
+    this.el("div", { fontSize: "18px", fontWeight: "900" }, "💬 Talk to your team <small style='opacity:0.7'>(arrows still steer · Esc to close)</small>", this.ui.chat);
+    const row = this.el("div", { display: "flex", gap: "8px", width: "100%" }, "", this.ui.chat);
+    const input = this.el("input", { flex: "1", fontSize: "20px", padding: "8px 12px", borderRadius: "10px", border: "2px solid #8ad8ff", color: "#111", background: "#fff", userSelect: "text" }, "", row) as HTMLInputElement;
+    input.placeholder = 'Try "split up" or "get together"';
+    input.maxLength = 80;
+    this.button(row, "📣 Send", () => {}, "#e8503a").setAttribute("type", "submit");
+    const quick = this.el("div", { display: "flex", gap: "6px", flexWrap: "wrap", justifyContent: "center" }, "", this.ui.chat);
+    for (const [label, said] of [["🔀 Split up", "split up"], ["🤝 Get together", "get together"], ["🌀 Do a trick", "do a trick"], ["👋 Hi", "hi team"]]) {
+      const b = this.button(quick, label, () => {
+        this.talk(said);
+        this.closeChat();
+      }, "#3a5ab8");
+      b.setAttribute("type", "button");
+      b.style.fontSize = "15px";
+      b.style.padding = "6px 12px";
+    }
+    this.ui.chat.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const said = input.value.trim();
+      input.value = "";
+      if (said) this.talk(said);
+      this.closeChat();
+    });
+    this.ui.chatInput = input;
     this.ui.lock = this.el("div", { position: "fixed", left: "0", top: "0", transform: "translate(-50%,-50%)", display: "none", pointerEvents: "none", textAlign: "center", color: "#ff4a5a", fontWeight: "900", fontSize: "15px", textShadow: "0 0 4px #000" });
     this.ui.marker = this.el("div", { position: "fixed", left: "0", top: "0", transform: "translate(-50%,-50%)", fontSize: "16px", fontWeight: "900", textAlign: "center", display: "none", pointerEvents: "none", textShadow: "0 0 4px #000, 0 0 8px #000" });
     const rc = document.createElement("canvas");
@@ -1338,7 +1599,7 @@ export class SpaceGame {
       ? `Welcome back, Ranger! You have <b>${n}/6</b> Star Shards and <b>${this.save.crystals}</b> 🔷 crystals.`
       : "Aliens are invading the galaxy! Fly to <b>6 planets</b>, finish each planet's mission to win a ⭐ <b>Star Shard</b>, then find and destroy the <b>Alien Mothership</b>!", t);
     this.el("div", { fontSize: "16px", lineHeight: "1.7", background: "rgba(0,0,0,0.4)", padding: "10px 18px", borderRadius: "14px" },
-      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>A/D</b> turn · <b>⬆️⬇️</b> up/down · <b>W</b> faster · <b>S</b> slower<br>🔫 <b>Space</b>, <b>Click</b> or <b>F</b> shoot · 💨 <b>Shift</b> boost · 🌀 <b>Q/E</b> barrel roll (dodges attacks!)<br>🎯 <b>L</b>, <b>R</b>, <b>Tab</b> or <b>middle mouse</b> lock on (press again for the next target) · 🚀 <b>1</b> Ranger · <b>2</b> Zoomer · <b>3</b> Tank · <b>4</b> Twin-Star · <b>Right mouse</b> look around · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
+      "🖱️ <b>Mouse</b> steers (click to grab it) · <b>A/D</b> turn · <b>⬆️⬇️</b> up/down · <b>W</b> faster · <b>S</b> slower<br>🔫 <b>Space</b>, <b>Click</b> or <b>F</b> shoot · 💨 <b>Shift</b> boost · 🌀 <b>Q/E</b> barrel roll (dodges attacks!)<br>🎯 <b>L</b>, <b>R</b>, <b>Tab</b> or <b>middle mouse</b> lock on · 💬 <b>Enter</b> or <b>C</b> talk to your team<br>🚀 <b>1</b> Ranger · <b>2</b> Zoomer · <b>3</b> Tank · <b>4</b> Twin-Star · <b>Right mouse</b> look around · ⏸️ <b>Esc</b> or <b>P</b> pause", t);
     const row = this.el("div", { display: "flex", gap: "12px", flexWrap: "wrap", justifyContent: "center" }, "", t);
     this.button(row, n || this.save.crystals ? "▶️ Continue" : "▶️ Play!", () => this.start(), "#e8503a").style.fontSize = "28px";
     this.button(row, "🛒 Hangar &amp; Shop", () => {
@@ -1361,9 +1622,12 @@ export class SpaceGame {
 
   private goTitle() {
     this.writeSave();
+    if (this.chatOpen) this.closeChat(false);
     this.paused = false;
     this.playing = false;
     this.ui.pause.style.display = "none";
+    for (const w of this.team) w.label.style.display = "none";
+    this.ui.chatlog.style.opacity = "0";
     for (const k of ["stats", "goal", "energy", "radar", "aim", "race", "boss", "marker", "lock"]) this.ui[k].style.display = "none";
     if (document.pointerLockElement) document.exitPointerLock();
     this.renderTitle();
@@ -1404,6 +1668,19 @@ export class SpaceGame {
     }
     const again = () => this.renderPause(fromTitle);
 
+    if (!fromTitle) {
+      this.el("div", { fontSize: "24px", fontWeight: "900" }, `📣 Talk to your team <small style="font-size:15px">(they're ${this.save.team === "split" ? "split up and hunting aliens" : "flying with you"} · press Enter or C while flying to type)</small>`, box);
+      const tr = this.el("div", { display: "flex", gap: "8px", flexWrap: "wrap" }, "", box);
+      this.button(tr, "🤝 Get together", () => {
+        this.talk("get together");
+        again();
+      }, this.save.team === "together" ? "#3a9a6a" : "#3a5ab8");
+      this.button(tr, "🔀 Split up", () => {
+        this.talk("split up");
+        again();
+      }, this.save.team === "split" ? "#3a9a6a" : "#3a5ab8");
+      this.button(tr, "🌀 Do a trick", () => this.talk("do a trick"), "#3a5ab8");
+    }
     this.el("div", { fontSize: "24px", fontWeight: "900" }, "🗺️ Missions", box);
     const ms = this.el("div", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: "6px" }, "", box);
     for (const pl of PLANETS) {
@@ -1517,7 +1794,7 @@ export class SpaceGame {
 
   private updateHud() {
     const max = this.maxHearts(), h = Math.max(0, this.hearts), k = this.kind();
-    this.ui.stats.innerHTML = `${k.emoji} ${k.name} <small style="opacity:0.8">(1-4 to switch)</small><br>❤️ ${h}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.5);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(h / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🔷 ${this.save.crystals} &nbsp; ⭐ ${this.save.shards.length}/6<br><small>🚀 ${Math.round(this.speed)} m/s</small>`;
+    this.ui.stats.innerHTML = `${k.emoji} ${k.name} <small style="opacity:0.8">(1-4 to switch)</small><br>❤️ ${h}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.5);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(h / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🔷 ${this.save.crystals} &nbsp; ⭐ ${this.save.shards.length}/6<br><small>${this.save.team === "split" ? "🔀 Team: split up" : "🤝 Team: together"} · 💬 Enter</small><br><small>🚀 ${Math.round(this.speed)} m/s</small>`;
     (this.ui.energy.firstChild as HTMLElement).style.width = `${(this.energy / this.maxEnergy()) * 100}%`;
     if (this.race) {
       this.ui.race.style.display = "block";
@@ -1598,6 +1875,7 @@ export class SpaceGame {
     for (const s of this.saucers) dot(s.g.position, 2.2, "#ff5a5a");
     for (const f of this.fighters) dot(f.g.position, 2.2, "#ff9a30");
     if (this.boss) dot(this.boss.rig.root.position, 5, "#c040ff");
+    for (const w of this.team) dot(w.rig.root.position, 3, "#6aff8a");
     const lk = this.lockTarget();
     if (lk) {
       const [x, y] = toRadar(lk.p);
