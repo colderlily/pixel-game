@@ -59,6 +59,11 @@ export const CHESTS: Chest[] = [
   { id: "chest-guardian-e", x: 368, z: -52, loot: [["guardianBlade", 1]] },
   { id: "chest-guardian-n", x: -52, z: -352, loot: [["spiritMail", 1]] },
   { id: "chest-guardian-w", x: -372, z: 68, loot: [["fireArrow", 15], ["iceArrow", 15]] },
+  // The little island in Lake Mirra (swim there!).
+  { id: "chest-lake-island", x: 57, z: 31, loot: [["coins", 100], ["fireArrow", 10]] },
+  // Coins in a few chests.
+  { id: "chest-gate-coins", x: -36, z: 166, loot: [["coins", 30]] },
+  { id: "chest-shore-coins", x: -82, z: 372, loot: [["coins", 60]] },
 ];
 
 /** The magic wind wall round the starting meadow. Clear this many trials to open it. */

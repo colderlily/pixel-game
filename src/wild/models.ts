@@ -288,3 +288,58 @@ export function buildRing(): THREE.Mesh {
 export function buildOrb(): THREE.Mesh {
   return new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshBasicMaterial({ color: 0x9ff8ff }));
 }
+
+/** Gloomhorn, the Storm Beast: the final boss. A huge storm-cloud bull with lightning horns. */
+export function buildBoss(): MonsterRig & { eyes: THREE.Mesh[]; crest: THREE.Mesh[] } {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const hide = toon(0x3a3a5a), cloud = toon(0x6a6a8a), horn = toon(0xf4e6a0, { emissive: 0x8a7a20 });
+  const torso = inked(new THREE.SphereGeometry(1.6, 18, 14), hide);
+  torso.scale.set(1.1, 0.9, 1.4);
+  torso.position.y = 2.6;
+  body.add(torso);
+  // Puffs of storm cloud on its back.
+  for (let i = 0; i < 9; i++) {
+    const puff = inked(new THREE.SphereGeometry(0.6 + (i % 3) * 0.2, 10, 8), cloud, 1.04);
+    puff.position.set(Math.sin(i * 2.1) * 1.0, 3.7 + (i % 2) * 0.3, -1.4 + i * 0.35);
+    body.add(puff);
+  }
+  const head = inked(new THREE.SphereGeometry(0.9, 14, 12), hide);
+  head.scale.set(1, 0.9, 1.1);
+  head.position.set(0, 2.9, 2.2);
+  body.add(head);
+  const eyes: THREE.Mesh[] = [];
+  for (const ex of [-0.38, 0.38]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe040 }));
+    eye.position.set(ex, 3.05, 3.0);
+    body.add(eye);
+    eyes.push(eye);
+    const h = inked(new THREE.ConeGeometry(0.2, 1.4, 8), horn, 1.08);
+    h.position.set(ex * 1.6, 3.6, 2.3);
+    h.rotation.set(0.6, 0, ex > 0 ? -0.7 : 0.7);
+    body.add(h);
+  }
+  // A crest of lightning spikes along its back.
+  const crest: THREE.Mesh[] = [];
+  for (let i = 0; i < 5; i++) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 4), new THREE.MeshBasicMaterial({ color: 0x9ff8ff }));
+    c.position.set(0, 4.3, -1.2 + i * 0.6);
+    body.add(c);
+    crest.push(c);
+  }
+  const legs: THREE.Object3D[] = [];
+  for (const [lx, lz] of [[-0.9, 1.1], [0.9, 1.1], [-0.9, -1.1], [0.9, -1.1]]) {
+    const leg = new THREE.Group();
+    leg.position.set(lx, 1.8, lz);
+    const l = inked(new THREE.CylinderGeometry(0.35, 0.3, 1.8, 10), hide);
+    l.position.y = -0.9;
+    leg.add(l);
+    const hoof = inked(new THREE.CylinderGeometry(0.38, 0.42, 0.3, 10), toon(0x1a1a2a));
+    hoof.position.y = -1.75;
+    leg.add(hoof);
+    body.add(leg);
+    legs.push(leg);
+  }
+  return { root, body, legs, eyes, crest };
+}

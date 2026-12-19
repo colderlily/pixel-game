@@ -39,6 +39,8 @@ export const WATER_Y = 0;
 export const SNOW_Y = 40;
 
 export const LAKE = { x: 40, z: 40, r: 75 };
+/** A little island in the middle of Lake Mirra. */
+export const LAKE_ISLAND = { x: 55, z: 30, r: 11 };
 export const START = { x: 0, z: 210 };
 export const OLD_GATE = { x: -28, z: 160 };
 export const VILLAGE = { x: -130, z: 95, name: "Kettleford" };
@@ -125,6 +127,9 @@ function rawHeight(x: number, z: number): number {
   // Lake Mirra.
   const dl = Math.hypot((x - LAKE.x) / 1.3, z - LAKE.z);
   h -= 22 * smooth(LAKE.r, LAKE.r * 0.35, dl);
+  // The lake island pokes up out of the water.
+  const di = Math.hypot(x - LAKE_ISLAND.x, z - LAKE_ISLAND.z);
+  h += 25 * smooth(LAKE_ISLAND.r * 1.6, LAKE_ISLAND.r * 0.3, di);
   // Frostpeaks in the north: tall jagged mountains.
   const north = smooth(-150, -300, z);
   const ridge = 1 - Math.abs(fbm(x * 0.012 + 11, z * 0.012 + 5) * 2 - 1);

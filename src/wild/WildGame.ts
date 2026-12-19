@@ -2,11 +2,12 @@
 // campfires, clear Trial Stones and climb the Lookout Spires to fill in your map.
 
 import * as THREE from "three";
-import { buildHero, buildMonster, buildOrb, type HeroRig, type MonsterKind, type MonsterRig } from "./models";
+import { buildBoss, buildHero, buildMonster, buildOrb, type HeroRig, type MonsterKind, type MonsterRig } from "./models";
 import {
   addObstacle, buildWorld, CAMPFIRES, CAMPS, fbm, groundY, HALF, inked, obstaclesNear, OLD_GATE, REGION_NAMES, regionAt,
   slopeAt, SNOW_Y, SPIRES, START, toon, TRIALS, VILLAGE, WATER_Y, type BuiltWorld, type Obstacle, type Region, type TrialKind, type TrialStone,
 } from "./world";
+import { Wildlife } from "./wildlife";
 import { ARMORS, ARROWS, BOWS, CHESTS, WEAPONS, WIND_WALL, type ArmorId, type ArrowId, type BowId, type GearId, type WeaponId } from "./gear";
 
 // --- Items ----------------------------------------------------------------------------------
@@ -82,6 +83,24 @@ interface Monster {
   frozenUntil: number;
 }
 
+interface BossState {
+  rig: ReturnType<typeof buildBoss>;
+  x: number;
+  z: number;
+  hp: number;
+  facing: number;
+  state: "idle" | "charge-windup" | "charge" | "stomp-windup" | "lightning" | "dying";
+  timer: number;
+  dir: { x: number; z: number };
+  hitThisCharge: boolean;
+  shock?: { mesh: THREE.Mesh; r: number; hit: boolean };
+  strikes: Array<{ mark: THREE.Mesh; bolt: THREE.Mesh; x: number; z: number; at: number; done: boolean }>;
+  summoned: number;
+  nextSummonHp: number;
+  hurtUntil: number;
+  walk: number;
+}
+
 // --- Save ---------------------------------------------------------------------------------
 
 const SAVE_KEY = "wildwind-save-v1";
@@ -89,7 +108,7 @@ interface Save {
   x: number; z: number; hp: number; maxHp: number; maxStamina: number;
   inv: Partial<Record<ItemId, number>>; orbs: number; trials: string[]; spires: string[]; time: number;
   fire: { x: number; z: number };
-  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean; windCarrier?: boolean;
+  gear?: Partial<Record<GearId, number>>; weapon?: WeaponId; bow?: BowId; armor?: ArmorId; arrowType?: ArrowId; chests?: string[]; cookbook?: boolean; windCarrier?: boolean; coins?: number; bossBeaten?: boolean; guardians?: number;
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -99,6 +118,24 @@ const angleDiff = (a: number, b: number) => {
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
 };
+
+/** Pip the Peddler's stall in Kettleford. */
+const PIP = { x: VILLAGE.x - 7, z: VILLAGE.z - 5 };
+
+const SHOP_BUY: Array<{ label: string; price: number; item?: ItemId; gear?: GearId; n: number; once?: boolean }> = [
+  { label: "➶ 10 Arrows", price: 20, gear: "arrow", n: 10 },
+  { label: "🔥 5 Fire Arrows", price: 35, gear: "fireArrow", n: 5 },
+  { label: "❄️ 5 Ice Arrows", price: 35, gear: "iceArrow", n: 5 },
+  { label: "🍎 3 Apples", price: 9, item: "apple", n: 3 },
+  { label: "🍄 2 Puffcaps", price: 10, item: "puffcap", n: 2 },
+  { label: "🌶️ Ember Pepper", price: 12, item: "emberPepper", n: 1 },
+  { label: "🌿 Frostmint", price: 12, item: "frostmint", n: 1 },
+  { label: "🍲 Meadow Stew", price: 30, item: "meadowStew", n: 1 },
+  { label: "🏹 Traveler's Bow", price: 90, gear: "travelerBow", n: 1, once: true },
+  { label: "🦺 Leather Guard", price: 80, gear: "leatherGuard", n: 1, once: true },
+  { label: "⚔️ Iron Sword", price: 120, gear: "ironSword", n: 1, once: true },
+];
+const SELL_PRICES: Partial<Record<ItemId, number>> = { crystal: 12, thornSeed: 4, wispDust: 10, ironhornPlate: 40, emberPepper: 5, frostmint: 5 };
 
 /** Where Wanda the Windkeeper stands (by the Old Gate). */
 const WANDA = { x: OLD_GATE.x + 9, z: OLD_GATE.z + 7 };
@@ -110,6 +147,9 @@ const ARENA_Y = 300;
 const ARENA_R = 20;
 const ARENA_X: Record<TrialKind, number> = { switches: 2000, tiles: 2100, climb: 2200, battle: 2300 };
 const ARENA_Z = 0;
+/** The Storm Arena, where you fight Gloomhorn. */
+const BOSS_ARENA = { x: 2500, z: 0, r: 26 };
+const BOSS_HP = 60;
 interface Arena {
   cx: number;
   cz: number;
@@ -364,7 +404,17 @@ export class WildGame {
   /** The trial you're doing right now (in a floating sky temple far away). */
   private room?: { stone: TrialStone; ret: { x: number; z: number }; hits: number; lit: number; ready: boolean };
   private arenas = new Map<TrialKind, Arena>();
-  private menu: "" | "cook" | "items" | "map" | "pause" | "orbs" = "";
+  private menu: "" | "cook" | "items" | "map" | "pause" | "orbs" | "shop" | "quest" | "ending" = "";
+  // Coins, the shop, the boss and the animals.
+  private coins = 0;
+  private bossBeaten = false;
+  private guardiansBeaten = 0;
+  private bossFight = false;
+  private boss?: BossState;
+  private bossArenaBuilt = false;
+  private gateGlow?: THREE.Mesh;
+  private wildlife!: Wildlife;
+  private nextLightningFlash = 0;
   private bramTip = 0;
   private toastUntil = 0;
   private lastTime = performance.now();
@@ -412,6 +462,8 @@ export class WildGame {
     this.buildArenas();
     this.buildBram();
     this.buildWanda();
+    this.buildPip();
+    this.wildlife = new Wildlife(this.scene);
 
     this.hero = buildHero();
     this.scene.add(this.hero.root);
@@ -436,6 +488,7 @@ export class WildGame {
     this.rebuildHero();
     this.buildChests();
     this.buildWindWall();
+    this.buildGateGlow();
     this.pos.y = this.surfaceAt(this.pos.x, this.pos.z, 999);
     for (const c of CAMPS) for (let i = 0; i < c.count; i++) this.spawnMonster(c.kind, c.x + (i - c.count / 2) * 3, c.z + (i % 2) * 3);
     GUARDIANS.forEach((g) => this.spawnMonster("ironhorn", g.x, g.z));
@@ -598,6 +651,7 @@ export class WildGame {
 
     if (this.justPressed("Escape") || this.justPressed("KeyP")) this.toggleMenu(this.menu ? "" : "pause");
     else if (this.justPressed("KeyM")) this.toggleMenu(this.menu === "map" ? "" : "map");
+    else if (this.justPressed("KeyQ") || (this.justPressed("KeyJ") && this.menu === "quest")) this.toggleMenu(this.menu === "quest" ? "" : "quest");
     else if (this.justPressed("KeyI") || this.justPressed("KeyL") || this.justPressed("Tab")) this.toggleMenu(this.menu === "items" ? "" : "items");
 
     if (this.menu) this.updateMenu();
@@ -627,7 +681,9 @@ export class WildGame {
     this.updateMonsters(dt);
     this.updateTrial(dt);
     this.updateArrows(dt);
+    this.updateBoss(dt);
     this.updateWindWall();
+    this.wildlife.update(dt, this.pos.x, this.pos.z, this.now, !!this.room || this.bossFight);
     this.updateInteract();
     this.updateWorldBits(dt);
     if (!this.room) this.grass.update(dt, this.pos.x, this.pos.z, 1 - this.nightAmount() * 0.7, this.now);
@@ -637,7 +693,8 @@ export class WildGame {
 
   /** The ground (or the top of a tree, tower or house) under you. */
   private surfaceAt(x: number, z: number, y: number): number {
-    let s = x > 1500 ? (Math.hypot(x - ARENA_X[this.room?.stone.kind ?? "battle"], z - ARENA_Z) < ARENA_R ? ARENA_Y : -9999) : groundY(x, z);
+    const ac = this.arenaCenter();
+    let s = x > 1500 ? (Math.hypot(x - ac.x, z - ac.z) < ac.r ? ARENA_Y : -9999) : groundY(x, z);
     for (const o of obstaclesNear(x, z)) {
       if (Math.hypot(x - o.x, z - o.z) > o.r) continue;
       const top = o.base + o.top;
@@ -696,7 +753,7 @@ export class WildGame {
       dz = (-ix * sin + iz * cos) / len;
     }
     // Walking up into a steep slope starts cliff climbing.
-    if (!this.onCliff && onTerrain && steepness > 0.95 && len > 0 && dx * ux + dz * uz > 0.3) {
+    if (!this.onCliff && onTerrain && steepness > 0.85 && len > 0 && dx * ux + dz * uz > 0.1) {
       // Start climbing: remember which way the cliff goes, so you don't turn while climbing.
       this.onCliff = true;
       this.cliffDir = { x: ux, z: uz };
@@ -798,6 +855,17 @@ export class WildGame {
         } else {
           this.climbing = true;
           this.climbMoving = true;
+          // Any climb up the ground locks your direction (so you don't turn while going up).
+          if (!this.onCliff && !this.room) {
+            const e2 = 0.8;
+            const gx = groundY(this.pos.x + e2, this.pos.z) - groundY(this.pos.x - e2, this.pos.z);
+            const gz = groundY(this.pos.x, this.pos.z + e2) - groundY(this.pos.x, this.pos.z - e2);
+            const gl = Math.hypot(gx, gz) || 1;
+            this.onCliff = true;
+            this.gentleTime = 0;
+            this.cliffDir = { x: gx / gl, z: gz / gl };
+            this.facing = Math.atan2(gx, gz);
+          }
           const allowed = (2.6 * dt) / rise;
           if (allowed < 1) {
             nx = this.pos.x + (nx - this.pos.x) * allowed;
@@ -1183,6 +1251,7 @@ export class WildGame {
     this.onGround = true;
     this.vy = 0;
     if (this.room) this.leaveTrial(false);
+    if (this.bossFight) this.leaveBoss(false);
   }
 
   // --- Monsters --------------------------------------------------------------------
@@ -1208,7 +1277,11 @@ export class WildGame {
       const r = Math.random();
       if (r > 0.06) continue;
       const roll = Math.random();
-      if (roll < 0.3 && this.bowId) {
+      if (roll < 0.22) {
+        const n = 1 + Math.floor(Math.random() * 3);
+        this.coins += n;
+        found.push(`🪙 ${n} coin${n > 1 ? "s" : ""}`);
+      } else if (roll < 0.4 && this.bowId) {
         this.gear.arrow = (this.gear.arrow ?? 0) + 2;
         found.push("➶ 2 Arrows");
       } else if (roll < 0.55) {
@@ -1231,6 +1304,11 @@ export class WildGame {
   private hitMonsters(spin: boolean) {
     const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
     const w = WEAPONS[this.weapon];
+    const b = this.boss;
+    if (b && b.state !== "dying") {
+      const dx = b.x - this.pos.x, dz = b.z - this.pos.z, d = Math.hypot(dx, dz);
+      if (d < 4.6 + w.length * 0.5 && (spin || d < 2.5 || (dx * fx + dz * fz) / d > 0.1)) this.hurtBoss(w.damage * (this.now < this.strongUntil ? 2 : 1) * (spin ? 2 : 1));
+    }
     if (this.room?.stone.kind === "switches") {
       for (const sw of this.arenas.get("switches")!.switches) {
         const p = sw.getWorldPosition(new THREE.Vector3());
@@ -1260,9 +1338,14 @@ export class WildGame {
     const info = MONSTER_INFO[m.kind];
     const count = m.kind === "ironhorn" ? 1 : 1 + (Math.random() < 0.35 ? 1 : 0);
     this.give(info.drop, count);
-    if (m.kind === "ironhorn") this.give("crystal", 5);
+    if (m.kind === "ironhorn") {
+      this.give("crystal", 5);
+      if (!m.trial) this.guardiansBeaten = Math.min(3, this.guardiansBeaten + 1);
+    }
     if (Math.random() < 0.3) this.give("apple", 1);
-    this.toast(`⚔️ ${info.name} defeated! +${count} ${ITEMS[info.drop].emoji} ${ITEMS[info.drop].name}`);
+    const cash = m.kind === "ironhorn" ? 50 : m.kind === "rockmite" ? 4 + Math.floor(Math.random() * 4) : 3 + Math.floor(Math.random() * 3);
+    this.coins += cash;
+    this.toast(`⚔️ ${info.name} defeated! +${count} ${ITEMS[info.drop].emoji} ${ITEMS[info.drop].name} · +${cash} 🪙`);
   }
 
   private updateMonsters(dt: number) {
@@ -1351,7 +1434,8 @@ export class WildGame {
       if (spd > 0) {
         const nx = m.x + moveX * spd * dt, nz = m.z + moveZ * spd * dt;
         const ny = floorFor(nx, nz);
-        const inArena = nx > 1500 && Math.hypot(nx - ARENA_X[this.room?.stone.kind ?? "battle"], nz - ARENA_Z) > ARENA_R - 2;
+        const ac = this.arenaCenter();
+        const inArena = nx > 1500 && Math.hypot(nx - ac.x, nz - ac.z) > ac.r - 2;
         if (!inArena && (m.kind === "gloomwisp" || (ny > 0.3 && Math.abs(ny - floorFor(m.x, m.z)) < 1.2)) && Math.hypot(nx - m.home.x, nz - m.home.z) < 60) {
           m.x = nx;
           m.z = nz;
@@ -1619,6 +1703,375 @@ export class WildGame {
     this.save();
   }
 
+  // --- Pip's shop ----------------------------------------------------------------------
+
+  private buildPip() {
+    const y = groundY(PIP.x, PIP.z);
+    const g = new THREE.Group();
+    // The stall: a counter with a striped awning.
+    const counter = inked(new THREE.BoxGeometry(2.6, 1, 1), toon(0x8a6440), 1.03);
+    counter.position.set(0, 0.5, 0.9);
+    g.add(counter);
+    for (const sx of [-1.25, 1.25]) {
+      const post = inked(new THREE.CylinderGeometry(0.07, 0.07, 2.6, 6), toon(0x6a4a2e));
+      post.position.set(sx, 1.3, 1.3);
+      g.add(post);
+    }
+    for (let i = 0; i < 5; i++) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 1.6), toon(i % 2 ? 0xf4ead8 : 0xd84a3a));
+      stripe.position.set(-1.12 + i * 0.56, 2.65, 0.9);
+      stripe.rotation.x = 0.25;
+      g.add(stripe);
+    }
+    for (const [x, c] of [[-0.8, 0xd8402c], [-0.3, 0xe06a4a], [0.3, 0x9a7aff], [0.8, 0xe8c86a]] as const) {
+      const goods = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), toon(c));
+      goods.position.set(x, 1.12, 0.9);
+      g.add(goods);
+    }
+    // Pip: a round little peddler with a big green hat.
+    const pip = inked(new THREE.SphereGeometry(0.45, 14, 10), toon(0xd8a040));
+    pip.scale.set(1, 1.15, 1);
+    pip.position.set(0, 0.9, 0);
+    const head = inked(new THREE.SphereGeometry(0.27, 14, 10), toon(0xe8b48c));
+    head.position.set(0, 1.6, 0);
+    const hat = inked(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 14), toon(0x4f8a3a));
+    hat.position.set(0, 1.82, 0);
+    const top = inked(new THREE.CylinderGeometry(0.24, 0.28, 0.35, 12), toon(0x4f8a3a));
+    top.position.set(0, 2.0, 0);
+    g.add(pip, head, hat, top);
+    g.position.set(PIP.x, y, PIP.z);
+    g.rotation.y = Math.atan2(VILLAGE.x - PIP.x, VILLAGE.z - PIP.z);
+    this.scene.add(g);
+    addObstacle({ x: PIP.x, z: PIP.z, r: 1.2, top: 1.0, base: y });
+  }
+
+  private buy(i: number) {
+    const it = SHOP_BUY[i];
+    if (!it) return;
+    if (it.gear && it.once && (this.gear[it.gear] ?? 0) > 0) return;
+    if (this.coins < it.price) {
+      this.toast(`🪙 Not enough coins! ${it.label} costs ${it.price}. Beat monsters, cut grass and sell things to Pip.`);
+      return;
+    }
+    this.coins -= it.price;
+    if (it.item) this.give(it.item, it.n);
+    if (it.gear) {
+      this.gear[it.gear] = (this.gear[it.gear] ?? 0) + it.n;
+      if (it.gear in BOWS && !this.bowId) {
+        this.bowId = it.gear as BowId;
+        this.rebuildHero();
+      }
+    }
+    this.toast(`🛒 Bought ${it.label}! ${it.once ? "Equip it in your bag (I)." : ""}`);
+    this.save();
+  }
+
+  private sell(id: ItemId) {
+    const price = SELL_PRICES[id];
+    if (!price || !this.inv[id]) return;
+    this.inv[id]!--;
+    this.coins += price;
+    this.toast(`💰 Sold ${ITEMS[id].emoji} ${ITEMS[id].name} for ${price} coins.`);
+  }
+
+  // --- The Old Gate and Gloomhorn, the Storm Beast --------------------------------------
+
+  private arenaCenter() {
+    if (this.bossFight) return BOSS_ARENA;
+    return { x: ARENA_X[this.room?.stone.kind ?? "battle"], z: ARENA_Z, r: ARENA_R };
+  }
+
+  /** A storm-blue glow between the Old Gate's pillars, once all 4 Spires are climbed. */
+  private buildGateGlow() {
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 8.4), new THREE.MeshBasicMaterial({ color: 0x8a7aff, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
+    const gy = groundY(OLD_GATE.x, OLD_GATE.z);
+    glow.position.set(OLD_GATE.x, gy + 4.2, OLD_GATE.z);
+    glow.rotation.y = 0.35;
+    glow.visible = false;
+    this.scene.add(glow);
+    this.gateGlow = glow;
+  }
+
+  private buildBossArena() {
+    if (this.bossArenaBuilt) return;
+    this.bossArenaBuilt = true;
+    const { x: cx, z: cz, r } = BOSS_ARENA, y = ARENA_Y;
+    const g = new THREE.Group();
+    const floor = inked(new THREE.CylinderGeometry(r, r - 5, 5, 56), toon(0x5a5a70), 1.01);
+    floor.position.set(cx, y - 2.5, cz);
+    floor.receiveShadow = true;
+    g.add(floor);
+    for (const [r0, r1] of [[r - 0.9, r - 0.4], [8, 8.4], [16, 16.3]]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 72), new THREE.MeshBasicMaterial({ color: 0xa08aff }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(cx, y + 0.03, cz);
+      g.add(ring);
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const px = cx + Math.cos(a) * (r - 1.8), pz = cz + Math.sin(a) * (r - 1.8);
+      if (pz - cz > r - 6 && Math.abs(px - cx) < 5) continue;
+      const pillar = inked(new THREE.CylinderGeometry(0.9, 1.2, 4 + (i % 3) * 2.5, 8), toon(0x6a6a82), 1.04);
+      pillar.position.set(px, y + 2 + (i % 3) * 1.25, pz);
+      pillar.rotation.z = (i % 2 ? 0.12 : -0.1);
+      g.add(pillar);
+      addObstacle({ x: px, z: pz, r: 1.2, top: 4 + (i % 3) * 2.5, base: y });
+    }
+    // Storm clouds all round.
+    for (let i = 0; i < 16; i++) {
+      const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), toon(0x4a4a66, { emissive: 0x1a1a3a }));
+      const a = i * 0.7;
+      c.scale.set(12 + (i % 4) * 3, 5, 10);
+      c.position.set(cx + Math.cos(a) * (55 + (i % 3) * 15), y - 8 + (i % 5) * 7, cz + Math.sin(a) * (55 + (i % 3) * 15));
+      g.add(c);
+    }
+    const portal = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.25, 8, 24), new THREE.MeshBasicMaterial({ color: 0x6ff0e0 }));
+    portal.position.set(cx, y + 2.2, cz + r - 3);
+    g.add(portal);
+    this.scene.add(g);
+  }
+
+  private enterBoss() {
+    this.buildBossArena();
+    this.bossFight = true;
+    const rig = buildBoss();
+    rig.root.scale.setScalar(1.15);
+    this.scene.add(rig.root);
+    this.boss = {
+      rig, x: BOSS_ARENA.x, z: BOSS_ARENA.z - 10, hp: BOSS_HP, facing: 0, state: "idle", timer: 3, dir: { x: 0, z: 1 },
+      hitThisCharge: false, strikes: [], summoned: 0, nextSummonHp: BOSS_HP * 0.6, hurtUntil: 0, walk: 0,
+    };
+    this.teleport(BOSS_ARENA.x, BOSS_ARENA.z + BOSS_ARENA.r - 7, ARENA_Y);
+    this.grass.group.visible = false;
+    this.toast("⚡ You stepped into the Storm Heart... GLOOMHORN, THE STORM BEAST awakens! Jump over its shockwaves and dodge the lightning!", 7000);
+  }
+
+  private clearBoss() {
+    const b = this.boss;
+    if (!b) return;
+    this.scene.remove(b.rig.root);
+    b.shock && this.scene.remove(b.shock.mesh);
+    for (const s of b.strikes) {
+      this.scene.remove(s.mark);
+      this.scene.remove(s.bolt);
+    }
+    for (const m of this.monsters.filter((x) => x.trial === "boss")) {
+      this.scene.remove(m.rig.root);
+      this.monsters.splice(this.monsters.indexOf(m), 1);
+    }
+    this.boss = undefined;
+  }
+
+  private leaveBoss(teleport: boolean) {
+    this.clearBoss();
+    this.bossFight = false;
+    this.grass.group.visible = true;
+    if (teleport) this.teleport(OLD_GATE.x + 2, OLD_GATE.z + 8);
+  }
+
+  private hurtBoss(dmg: number) {
+    const b = this.boss;
+    if (!b || b.state === "dying" || this.now < b.hurtUntil) return;
+    b.hp -= dmg;
+    b.hurtUntil = this.now + 0.25;
+    if (b.hp <= 0) {
+      b.hp = 0;
+      b.state = "dying";
+      b.timer = 3;
+      this.toast("⚡ GLOOMHORN IS FALLING!", 3000);
+    }
+  }
+
+  private updateBoss(dt: number) {
+    if (this.gateGlow) {
+      this.gateGlow.visible = this.spiresDone.size >= SPIRES.length && !this.bossFight;
+      (this.gateGlow.material as THREE.MeshBasicMaterial).opacity = 0.45 + Math.sin(this.now * 2) * 0.15;
+    }
+    const b = this.boss;
+    if (!this.bossFight || !b) return;
+    const rig = b.rig;
+    const px = this.pos.x, pz = this.pos.z;
+    const dx = px - b.x, dz = pz - b.z, d = Math.hypot(dx, dz) || 1;
+    const phase2 = b.hp < BOSS_HP / 2;
+    const onFloor = this.pos.y - ARENA_Y < 0.35;
+    // Lightning flashes in the sky now and then.
+    if (this.now > this.nextLightningFlash) {
+      this.nextLightningFlash = this.now + 4 + Math.random() * 5;
+      const f = this.el.flash;
+      f.style.transition = "none";
+      f.style.opacity = "0.35";
+      requestAnimationFrame(() => {
+        f.style.transition = "opacity 0.4s";
+        f.style.opacity = "0";
+      });
+    }
+    // Fell off the arena.
+    if (this.pos.y < ARENA_Y - 25) {
+      this.teleport(BOSS_ARENA.x, BOSS_ARENA.z + BOSS_ARENA.r - 7, ARENA_Y);
+      this.damage(2, 0, 0, false);
+    }
+    b.timer -= dt;
+    const turnTo = (rate: number) => (b.facing += angleDiff(Math.atan2(dx, dz), b.facing) * Math.min(1, dt * rate));
+    const keepIn = () => {
+      const ox = b.x - BOSS_ARENA.x, oz = b.z - BOSS_ARENA.z, od = Math.hypot(ox, oz);
+      if (od > BOSS_ARENA.r - 4) {
+        b.x = BOSS_ARENA.x + (ox / od) * (BOSS_ARENA.r - 4);
+        b.z = BOSS_ARENA.z + (oz / od) * (BOSS_ARENA.r - 4);
+        return true;
+      }
+      return false;
+    };
+    rig.body.rotation.x = 0;
+    rig.body.position.y = 0;
+    switch (b.state) {
+      case "idle": {
+        turnTo(3);
+        if (d > 5) {
+          b.x += (dx / d) * (phase2 ? 3 : 2.2) * dt;
+          b.z += (dz / d) * (phase2 ? 3 : 2.2) * dt;
+          b.walk += dt * 5;
+        }
+        if (d < 3.2) this.damage(2, b.x, b.z);
+        if (b.timer <= 0) {
+          // Pick the next attack.
+          if (b.hp <= b.nextSummonHp && b.summoned < 6) {
+            b.nextSummonHp -= BOSS_HP * 0.25;
+            for (let i = 0; i < 2; i++) {
+              const a = Math.random() * Math.PI * 2;
+              this.spawnMonster("gloomwisp", b.x + Math.cos(a) * 6, b.z + Math.sin(a) * 6, { trial: "boss" });
+              b.summoned++;
+            }
+            this.toast("👻 Gloomhorn calls Gloomwisps to help!");
+            b.timer = 1;
+          } else {
+            const r = Math.random();
+            if (d > 7 && r < 0.45) {
+              b.state = "charge-windup";
+              b.timer = phase2 ? 0.6 : 0.9;
+            } else if (d < 10 && r < 0.75) {
+              b.state = "stomp-windup";
+              b.timer = phase2 ? 0.55 : 0.8;
+            } else {
+              b.state = "lightning";
+              b.timer = 1.3;
+              const n = phase2 ? 7 : 4;
+              for (let i = 0; i < n; i++) {
+                const sx = px + (i === 0 ? 0 : (Math.random() - 0.5) * 12), sz = pz + (i === 0 ? 0 : (Math.random() - 0.5) * 12);
+                const mark = new THREE.Mesh(new THREE.CircleGeometry(2.2, 24), new THREE.MeshBasicMaterial({ color: 0xff4a6a, transparent: true, opacity: 0.45, depthWrite: false }));
+                mark.rotation.x = -Math.PI / 2;
+                mark.position.set(sx, ARENA_Y + 0.06, sz);
+                const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 40, 8), new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.9 }));
+                bolt.position.set(sx, ARENA_Y + 20, sz);
+                bolt.visible = false;
+                this.scene.add(mark, bolt);
+                b.strikes.push({ mark, bolt, x: sx, z: sz, at: this.now + 1.1 + i * 0.08, done: false });
+              }
+            }
+          }
+        }
+        break;
+      }
+      case "charge-windup":
+        turnTo(6);
+        rig.body.rotation.x = 0.25;
+        rig.body.position.y = -0.3;
+        if (b.timer <= 0) {
+          b.state = "charge";
+          b.timer = 1.3;
+          b.dir = { x: dx / d, z: dz / d };
+          b.hitThisCharge = false;
+        }
+        break;
+      case "charge": {
+        b.x += b.dir.x * (phase2 ? 20 : 16) * dt;
+        b.z += b.dir.z * (phase2 ? 20 : 16) * dt;
+        b.walk += dt * 18;
+        if (!b.hitThisCharge && d < 3.4) {
+          b.hitThisCharge = true;
+          this.damage(4, b.x, b.z);
+        }
+        if (keepIn() || b.timer <= 0) {
+          b.state = "idle";
+          b.timer = phase2 ? 0.9 : 1.5;
+        }
+        break;
+      }
+      case "stomp-windup":
+        rig.body.rotation.x = -0.45 * (1 - b.timer);
+        rig.body.position.y = 0.4;
+        if (b.timer <= 0) {
+          const mesh = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({ color: 0xc8b8ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+          mesh.rotation.x = -Math.PI / 2;
+          mesh.position.set(b.x, ARENA_Y + 0.15, b.z);
+          this.scene.add(mesh);
+          b.shock = { mesh, r: 2, hit: false };
+          b.state = "idle";
+          b.timer = phase2 ? 1.0 : 1.6;
+        }
+        break;
+      case "lightning":
+        turnTo(2);
+        rig.body.rotation.x = -0.15;
+        if (b.timer <= 0) {
+          b.state = "idle";
+          b.timer = phase2 ? 0.8 : 1.3;
+        }
+        break;
+      case "dying":
+        rig.root.rotation.z = Math.min(Math.PI / 2, rig.root.rotation.z + dt * 0.8);
+        rig.root.position.y = ARENA_Y - (3 - b.timer) * 0.3;
+        if (b.timer <= 0) {
+          this.bossBeaten = true;
+          this.coins += 200;
+          this.give("crystal", 10);
+          this.leaveBoss(true);
+          this.save();
+          this.toggleMenu("ending");
+        }
+        return;
+    }
+    // Shockwave ring: jump over it!
+    if (b.shock) {
+      const sh = b.shock;
+      sh.r += dt * 11;
+      sh.mesh.scale.setScalar(sh.r);
+      (sh.mesh.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - sh.r / 18);
+      const pd = Math.hypot(px - sh.mesh.position.x, pz - sh.mesh.position.z);
+      if (!sh.hit && Math.abs(pd - sh.r) < 0.9 && onFloor) {
+        sh.hit = true;
+        this.damage(3, sh.mesh.position.x, sh.mesh.position.z);
+      }
+      if (sh.r > 18) {
+        this.scene.remove(sh.mesh);
+        b.shock = undefined;
+      }
+    }
+    // Lightning strikes on the marked circles.
+    for (const s of b.strikes) {
+      if (s.done) continue;
+      const left = s.at - this.now;
+      (s.mark.material as THREE.MeshBasicMaterial).opacity = 0.3 + (1 - Math.max(0, left)) * 0.5;
+      if (left <= 0 && !s.bolt.visible) {
+        s.bolt.visible = true;
+        if (Math.hypot(px - s.x, pz - s.z) < 2.3) this.damage(3, s.x, s.z);
+      }
+      if (left < -0.25) {
+        s.done = true;
+        this.scene.remove(s.mark);
+        this.scene.remove(s.bolt);
+      }
+    }
+    b.strikes = b.strikes.filter((s) => !s.done);
+    keepIn();
+    rig.root.position.set(b.x, ARENA_Y, b.z);
+    rig.root.rotation.y = b.facing;
+    rig.legs.forEach((l, i) => (l.rotation.x = Math.sin(b.walk + (i % 2 ? Math.PI : 0)) * 0.5));
+    const glowing = b.state === "charge-windup" || b.state === "stomp-windup" || b.state === "lightning";
+    for (const e of rig.eyes) (e.material as THREE.MeshBasicMaterial).color.set(glowing ? 0xff4a4a : 0xffe040);
+    rig.crest.forEach((c, i) => (c.scale.y = 1 + Math.sin(this.now * 8 + i) * 0.25));
+    rig.root.visible = !(this.now < b.hurtUntil && Math.floor(this.now * 20) % 2 === 0);
+  }
+
   // --- Things you can press E on ---------------------------------------------------
 
   private updateInteract() {
@@ -1644,6 +2097,21 @@ export class WildGame {
           this.toggleMenu("cook");
         };
       }
+    }
+    if (near(PIP.x, PIP.z, 3.2)) {
+      prompt = "E  Shop with Pip the Peddler 🛒";
+      act = () => this.toggleMenu("shop");
+    }
+    if (!this.room && !this.bossFight && near(OLD_GATE.x, OLD_GATE.z, 5)) {
+      const seals = this.spiresDone.size;
+      if (seals >= SPIRES.length) {
+        prompt = this.bossBeaten ? "E  Fight Gloomhorn again ⚡" : "E  Step through the Old Gate into the Storm Heart ⚡";
+        act = () => this.enterBoss();
+      } else prompt = `The Old Gate is sealed. Climb all 4 Lookout Spires to open it (🗼 ${seals}/4 Spire Seals)`;
+    }
+    if (this.bossFight && near(BOSS_ARENA.x, BOSS_ARENA.z + BOSS_ARENA.r - 3, 3)) {
+      prompt = "E  Leave the Storm Arena";
+      act = () => this.leaveBoss(true);
     }
     if (near(WANDA.x, WANDA.z, 3)) {
       prompt = this.hasGlider ? "E  Talk to Wanda 🧙‍♀️" : `E  Talk to Wanda 🧙‍♀️ (${Math.min(5, this.trialsDone.size)}/5 Wind Pearls for the Wind Carrier)`;
@@ -1713,6 +2181,8 @@ export class WildGame {
       "Old Bram: Welcome to Kettleford, Wren! Cook at any campfire. Mix apples and Puffcaps for a hearty Meadow Stew.",
       "Old Bram: Climb any cliff, tree or tower by walking into it. Watch your stamina wheel!",
       "Old Bram: Grab on to a tree, tower or wall by walking into it. Then ↑ ↓ climb up and down, and ← → go sideways!",
+      "Old Bram: The four Lookout Spires keep the Storm Beast sealed under the Old Gate. Climb them all and the gate will open... if you dare! (Press Q for your quests.)",
+      "Old Bram: Pip the Peddler sells arrows and armor right here in Kettleford. Bring crystals to sell!",
       "Old Bram: Wanda the Windkeeper waits by the Old Gate. Bring her 5 Wind Pearls and she'll give you her Wind Carrier!",
       "Old Bram: The Frostpeaks up north are freezing. An Ember Curry keeps you warm. Ember Peppers grow in the Ember Hills to the east.",
       "Old Bram: Climb the four Lookout Spires and your map fills in. Then you can fast travel to them.",
@@ -1802,6 +2272,11 @@ export class WildGame {
     c.lid.rotation.x = -1.9;
     const got: string[] = [];
     for (const [item, n] of def.loot) {
+      if (item === "coins") {
+        this.coins += n;
+        got.push(`🪙 ${n} coins`);
+        continue;
+      }
       if (item in ITEMS) this.give(item as ItemId, n);
       else this.gear[item as GearId] = (this.gear[item as GearId] ?? 0) + n;
       got.push(n > 1 ? `${this.gearName(item)} ×${n}` : this.gearName(item));
@@ -1877,6 +2352,11 @@ export class WildGame {
       a.mesh.quaternion.setFromUnitVectors(up, a.vel.clone().normalize());
       const p = a.mesh.position;
       let done = a.life <= 0 || p.y < floorFor(p.x, p.z);
+      const b = this.boss;
+      if (!done && b && b.state !== "dying" && Math.hypot(p.x - b.x, p.z - b.z) < 3 && p.y > ARENA_Y && p.y < ARENA_Y + 5) {
+        this.hurtBoss(a.dmg);
+        done = true;
+      }
       // Arrows can hit the crystal switches in a trial.
       if (!done && this.room?.stone.kind === "switches") {
         for (const sw of this.arenas.get("switches")!.switches) {
@@ -2097,6 +2577,38 @@ export class WildGame {
       row(`<b>1. ❤️ One more heart</b> (you have ${this.maxHp / 2})`, () => this.trade("heart"));
       row(`<b>2. 💪 More stamina</b> (+50%)`, () => this.trade("stamina"));
       row(`<small>You have ${this.orbs} Wind Pearls · Esc to close</small>`);
+    } else if (m === "shop") {
+      title(`🛒 Pip the Peddler · 🪙 ${this.coins} coins`);
+      row("<i>Pip: Hello hello! Arrows, snacks, armor... and I buy your crystals and monster bits!</i>");
+      SHOP_BUY.forEach((it, i) => {
+        if (it.gear && it.once && (this.gear[it.gear] ?? 0) > 0) return;
+        const can = this.coins >= it.price;
+        row(`<b style="opacity:${can ? 1 : 0.5}">${i < 9 ? `${i + 1}. ` : ""}${it.label}</b> · 🪙 ${it.price}`, () => this.buy(i));
+      });
+      const sellable = (Object.keys(SELL_PRICES) as ItemId[]).filter((id) => (this.inv[id] ?? 0) > 0);
+      row(`<b>💰 SELL</b> <small>(click to sell one)</small>${sellable.length ? "" : "<br><small>Nothing to sell yet. Crystals, Thorn Seeds, Wisp Dust and Ironhorn Plates sell well!</small>"}`);
+      for (const id of sellable) row(`${ITEMS[id].emoji} ${ITEMS[id].name} ×${this.inv[id]} · sells for 🪙 ${SELL_PRICES[id]}`, () => this.sell(id));
+      row("<small>Press a number or click to buy · E or Esc to close</small>");
+    } else if (m === "quest") {
+      title("📜 Quests");
+      const done = (b: boolean) => (b ? "✅" : "⬜");
+      const seals = this.spiresDone.size;
+      row(`<b>⚡ MAIN QUEST: The Storm Heart</b><br><small>Long ago, four Lookout Spires sealed the Storm Beast beneath the Old Gate. Now it stirs...</small>`);
+      row(`${done(this.wallOpen)} Clear the 3 Trial Stones in the meadow to open the wind wall (${Math.min(3, this.trialsDone.size)}/3)`);
+      row(`${done(seals >= 4)} Climb all 4 Lookout Spires for their Spire Seals (${seals}/4)`);
+      row(`${done(this.bossBeaten)} Step through the Old Gate and defeat Gloomhorn, the Storm Beast`);
+      row(`<b>⭐ SIDE QUESTS</b>`);
+      row(`${done(this.hasGlider)} Bring Wanda the Windkeeper 5 Wind Pearls for the Wind Carrier (${Math.min(5, this.trialsDone.size)}/5)`);
+      row(`${done(this.hasCookbook)} Talk to Old Bram in Kettleford`);
+      row(`${done(this.trialsDone.size >= TRIALS.length)} Clear every Trial Stone (${this.trialsDone.size}/${TRIALS.length})`);
+      row(`${done(this.chestsOpened.size >= CHESTS.length)} Open every treasure chest (${this.chestsOpened.size}/${CHESTS.length})`);
+      row(`${done(this.chestsOpened.has("chest-lake-island"))} Swim to the island in Lake Mirra and open its chest`);
+      row(`${done(this.guardiansBeaten >= 3)} Beat the 3 Ironhorn Guardians in the far corners of the land (${this.guardiansBeaten}/3)`);
+      row("<small>Q or Esc to close</small>");
+    } else if (m === "ending") {
+      title("🌈 THE STORM IS OVER!");
+      row(`<b>Gloomhorn, the Storm Beast, is beaten!</b><br>The dark clouds roll away, the Spires shine, and the wind sings over Wildwind again.<br><br>Wren is now the <b>⭐ Hero of Wildwind ⭐</b><br><br><small>Thanks for playing! You can keep exploring, finish your side quests (press Q), and fight Gloomhorn again at the Old Gate anytime.</small>`);
+      row("<b>▶️ Keep exploring</b>", () => this.toggleMenu(""));
     } else if (m === "pause") {
       title("⏸️ Wildwind");
       row(`<b>Controls</b><br>
@@ -2107,7 +2619,7 @@ export class WildGame {
         Click / F / J attack (sword or bow) · HOLD it to charge a spin attack, let go when it flashes<br>
         Swing at grass to cut it and find hidden things · X switch sword ⇄ bow · Z change arrows<br>
         E pick up, open chests, talk, cook, start trials<br>
-        I, L or TAB bag (equip gear, eat food) · M map · Mouse wheel zoom · Esc pause`);
+        I, L or TAB bag (equip gear, eat food) · Q quests · M map · Mouse wheel zoom · Esc pause`);
       row("<b>▶️ Keep playing</b>", () => this.toggleMenu(""));
       row("<b>🏝️ Back to the game chooser</b>", () => {
         this.save();
@@ -2132,7 +2644,11 @@ export class WildGame {
       if (digit === 1) this.trade("heart");
       if (digit === 2) this.trade("stamina");
     } else if (m === "map") this.drawMap();
-    if (this.justPressed("KeyE") && m !== "map" && m !== "pause") this.toggleMenu("");
+    if (m === "shop" && digit) {
+      this.buy(digit - 1);
+      this.renderMenu();
+    }
+    if (this.justPressed("KeyE") && m !== "map" && m !== "pause" && m !== "ending") this.toggleMenu("");
   }
 
   private cook(i: number) {
@@ -2345,6 +2861,7 @@ export class WildGame {
       return d;
     };
     make("flash", { left: "0", top: "0", width: "100vw", height: "100vh", background: "#f4fbff", opacity: "0", zIndex: "15" });
+    make("bossbar", { left: "50%", top: "50px", transform: "translateX(-50%)", width: "min(520px, 80vw)", textAlign: "center", display: "none" });
     make("hearts", { left: "18px", top: "14px", fontSize: "26px", letterSpacing: "1px", maxWidth: "340px" });
     make("buffs", { left: "18px", top: "52px", fontSize: "17px" });
     make("compass", { left: "50%", top: "12px", transform: "translateX(-50%)", width: "460px", height: "30px", background: "rgba(20,30,40,0.45)", borderRadius: "15px", overflow: "hidden", fontSize: "15px", fontWeight: "bold" });
@@ -2429,7 +2946,14 @@ export class WildGame {
     const hour = Math.floor(((this.time * 24 + 6) % 24));
     const icon = this.nightAmount() > 0.5 ? "🌙" : "☀️";
     const hand = this.bowMode && this.bowId ? `🏹 ${BOWS[this.bowId].name} · ${ARROWS[this.arrowType].emoji} ${ARROWS[this.arrowType].name} ×${this.gear[this.arrowType] ?? 0}` : `🗡️ ${WEAPONS[this.weapon].name}`;
-    this.el.info.innerHTML = `${hand}<br>${icon} ${hour}:00 · 🔮 ${this.orbs} Wind Pearls<br><small>Click/F attack · X sword/bow · I bag · M map · Esc help</small>`;
+    this.el.info.innerHTML = `${hand}<br>${icon} ${hour}:00 · 🪙 ${this.coins} · 🔮 ${this.orbs} Wind Pearls<br><small>Click/F attack · X sword/bow · I bag · Q quests · M map · Esc help</small>`;
+    // Boss health bar.
+    const bb = this.el.bossbar;
+    bb.style.display = this.boss ? "block" : "none";
+    if (this.boss) {
+      const f = Math.max(0, this.boss.hp / BOSS_HP);
+      bb.innerHTML = `<div style="font-weight:900;font-size:18px;margin-bottom:4px">⚡ GLOOMHORN, THE STORM BEAST</div><div style="height:16px;background:rgba(0,0,0,0.45);border-radius:8px;overflow:hidden"><div style="height:100%;width:${f * 100}%;background:linear-gradient(90deg,#a06aff,#ff5a8a)"></div></div>`;
+    }
   }
 
   // --- Saving --------------------------------------------------------------------------
@@ -2438,7 +2962,7 @@ export class WildGame {
     const s: Save = {
       x: this.pos.x, z: this.pos.z, hp: Math.max(1, this.hp), maxHp: this.maxHp, maxStamina: this.maxStamina, inv: this.inv,
       orbs: this.orbs, trials: [...this.trialsDone], spires: [...this.spiresDone], time: this.time, fire: this.respawnFire,
-      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook, windCarrier: this.hasGlider,
+      gear: this.gear, weapon: this.weapon, bow: this.bowId, armor: this.armor, arrowType: this.arrowType, chests: [...this.chestsOpened], cookbook: this.hasCookbook, windCarrier: this.hasGlider, coins: this.coins, bossBeaten: this.bossBeaten, guardians: this.guardiansBeaten,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(s));
@@ -2472,6 +2996,9 @@ export class WildGame {
       this.hasCookbook = !!s.cookbook;
       // Only the Wind Carrier from Wanda counts (older saves got a glider for free, which is gone now).
       this.hasGlider = !!s.windCarrier;
+      this.coins = s.coins ?? 0;
+      this.bossBeaten = !!s.bossBeaten;
+      this.guardiansBeaten = s.guardians ?? 0;
       for (const id of this.trialsDone) {
         const glow = this.world.trialGlows.get(id);
         if (glow) (glow.material as THREE.MeshBasicMaterial).color.set(0xffe080);
