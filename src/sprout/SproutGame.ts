@@ -150,6 +150,8 @@ export class SproutGame {
   private punchT = 0;
   private punchCool = 0;
   private safe = new THREE.Vector3();
+  /** Every piece of land you've stood on in this world (you only respawn on these). */
+  private visited = new Set<Solid>();
   private finished = false;
 
   // Camera and input.
@@ -223,6 +225,11 @@ export class SproutGame {
       this.seedsGot = spot.seeds;
     }
     window.addEventListener("resize", () => this.resize());
+    // Save by itself when you leave the page or switch tabs, and every 10 seconds.
+    window.addEventListener("pagehide", () => this.saveGame(true));
+    window.addEventListener("beforeunload", () => this.saveGame(true));
+    document.addEventListener("visibilitychange", () => document.hidden && this.saveGame(true));
+    setInterval(() => !this.paused && this.saveGame(true), 10000);
     this.resize();
     this.showTitle();
     requestAnimationFrame(() => this.frame());
@@ -291,6 +298,7 @@ export class SproutGame {
     this.vel.set(0, 0, 0);
     this.respawn.copy(this.pos);
     this.safe.copy(this.pos);
+    this.visited = new Set();
     this.healSeeds = 0;
     this.facing = Math.PI;
     this.yaw = 0;
@@ -821,6 +829,7 @@ export class SproutGame {
     // Remember the last solid ground you stood on (not moving, falling or bouncy things).
     const gs = this.ground as Solid | undefined;
     if (this.onGround && gs && !gs.mover && !gs.faller && !gs.crate && !gs.bounce && this.hurtT <= 0) {
+      this.visited.add(gs);
       if (gs.kind === "box") this.safe.set(clamp(this.pos.x, gs.x - gs.hx + 0.7, gs.x + gs.hx - 0.7), gs.y + 0.01, clamp(this.pos.z, gs.z - gs.hz + 0.7, gs.z + gs.hz - 0.7));
       else {
         const ox = this.pos.x - gs.x, oz = this.pos.z - gs.z, od = Math.hypot(ox, oz), lim = Math.max(0, gs.r - 0.7);
@@ -998,11 +1007,11 @@ export class SproutGame {
     if (this.vel.y < 0 && !this.onGround) this.vel.y = 7;
   }
 
-  /** The nearest safe spot of solid land (not moving, falling, bouncy or spiky) to x, z. */
+  /** The nearest safe spot on land you've already stood on (never somewhere ahead of you). */
   private closestLand(x: number, z: number): THREE.Vector3 {
     let best = this.safe.clone(), bestD = Infinity;
     for (const s of this.solids) {
-      if (s.gone || s.mover || s.faller || s.crate || s.bounce || !s.mesh) continue;
+      if (s.gone || s.mover || s.faller || s.crate || s.bounce || !s.mesh || !this.visited.has(s)) continue;
       let px: number, pz: number;
       if (s.kind === "box") {
         if (s.hx < 0.8 || s.hz < 0.8) continue;
@@ -1523,10 +1532,12 @@ export class SproutGame {
   }
 
   /** Save where you are (world, spot and seeds), plus your acorns and skin. */
-  private saveGame() {
+  private saveGame(quiet = false) {
+    if (!this.started || this.finished) return;
     const at = this.onGround ? this.pos : this.safe;
     this.save.spot = { level: this.level.id, x: at.x, y: at.y + 0.01, z: at.z, seeds: this.seedsGot };
     this.writeSave();
+    if (quiet) return;
     const b = this.el.pause.querySelector("#sprout-save") as HTMLDivElement;
     b.textContent = "✅ Saved!";
     setTimeout(() => (b.textContent = "💾 Save"), 1500);
