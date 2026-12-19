@@ -116,6 +116,10 @@ export class SproutGame {
   private walkT = 0;
   private respawn = new THREE.Vector3();
   private seedsGot = 0;
+  private healSeeds = 0;
+  private punchT = 0;
+  private punchCool = 0;
+  private safe = new THREE.Vector3();
   private finished = false;
 
   // Camera and input.
@@ -245,6 +249,8 @@ export class SproutGame {
     this.pos.set(0, 0.01, level === HUB ? 12 : 3);
     this.vel.set(0, 0, 0);
     this.respawn.copy(this.pos);
+    this.safe.copy(this.pos);
+    this.healSeeds = 0;
     this.facing = Math.PI;
     this.yaw = 0;
     this.camY = this.pos.y;
@@ -534,6 +540,9 @@ export class SproutGame {
     canvas.addEventListener("click", () => {
       if (this.started && !this.paused && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
     });
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button === 0 && document.pointerLockElement === canvas) this.pressed.add("Punch");
+    });
     // Letting go of the mouse (Esc) pauses the game.
     document.addEventListener("pointerlockchange", () => {
       if (!document.pointerLockElement && this.started && !this.paused && !this.finished) this.setPaused(true);
@@ -728,7 +737,7 @@ export class SproutGame {
       this.beep(200, 90, 0.18, "sawtooth", 0.05);
       this.puff(this.pos.x, this.pos.y + 0.5, this.pos.z, 0xffffff, 5, 1.5);
     }
-    if ((p.has("KeyX") || p.has("KeyC") || p.has("ControlLeft") || p.has("KeyF")) && !this.onGround && this.pounding === 0) {
+    if ((p.has("KeyX") || p.has("KeyC") || p.has("ControlLeft")) && !this.onGround && this.pounding === 0) {
       this.pounding = 0.18;
       this.dashT = 0;
       this.vel.set(0, 0, 0);
@@ -746,6 +755,11 @@ export class SproutGame {
       if (this.vel.y < -30) this.vel.y = -30;
     }
 
+    // Punch!
+    this.punchCool = Math.max(0, this.punchCool - dt);
+    this.punchT = Math.max(0, this.punchT - dt);
+    if ((p.has("KeyF") || p.has("Punch")) && this.punchCool <= 0 && this.pounding === 0) this.punch();
+
     // Move in small steps so you never pass through thin platforms.
     const steps = Math.ceil((Math.hypot(this.vel.x, this.vel.y, this.vel.z) * dt) / 0.25) || 1;
     const sdt = dt / steps;
@@ -762,6 +776,16 @@ export class SproutGame {
       this.landOrBonk(prevY);
     }
     if (this.onGround && !wasGround) this.landed(fallSpeed);
+    // Remember the last solid ground you stood on (not moving, falling or bouncy things).
+    const gs = this.ground as Solid | undefined;
+    if (this.onGround && gs && !gs.mover && !gs.faller && !gs.crate && !gs.bounce && this.hurtT <= 0) {
+      if (gs.kind === "box") this.safe.set(clamp(this.pos.x, gs.x - gs.hx + 0.7, gs.x + gs.hx - 0.7), gs.y + 0.01, clamp(this.pos.z, gs.z - gs.hz + 0.7, gs.z + gs.hz - 0.7));
+      else {
+        const ox = this.pos.x - gs.x, oz = this.pos.z - gs.z, od = Math.hypot(ox, oz), lim = Math.max(0, gs.r - 0.7);
+        const k = od > lim ? lim / od : 1;
+        this.safe.set(gs.x + ox * k, gs.y + 0.01, gs.z + oz * k);
+      }
+    }
 
     // Hazards.
     for (const sp of this.spikes) {
@@ -814,12 +838,10 @@ export class SproutGame {
       this.hearts--;
       this.beep(500, 80, 0.5, "sawtooth", 0.06);
       if (this.hearts <= 0) {
-        this.toast("💫 Oops! Back to the start of the world. Hearts refilled!");
         this.hearts = MAX_HEARTS;
-        this.respawn.set(0, 0.01, this.level === HUB ? 12 : 3);
-        for (const f of this.flags) f.on = false;
-      } else this.toast(`💨 Whoops! You fell. ${"❤️".repeat(this.hearts)} left.`);
-      this.pos.copy(this.respawn);
+        this.toast("💫 Oops! You're back on the closest land. Hearts refilled!");
+      } else this.toast(`💨 Whoops! You fell. Back on the closest land. ${"❤️".repeat(this.hearts)} left.`);
+      this.pos.copy(this.closestLand(this.pos.x, this.pos.z));
       this.vel.set(0, 0, 0);
       this.pounding = 0;
       this.dashT = 0;
@@ -922,12 +944,98 @@ export class SproutGame {
     s.gone = true;
     s.mesh!.visible = false;
     this.seedsGot += 5;
+    this.addHealSeeds(5);
+    if (this.hearts < MAX_HEARTS) {
+      this.hearts++;
+      this.toast("📦 Crash! +5 seeds and ❤️ +1 heart");
+    } else this.toast("📦 Crash! +5 seeds");
     this.puff(s.x, s.y - 0.5, s.z, 0xc8904a, 12, 5);
     this.puff(s.x, s.y, s.z, 0xffe46a, 8, 4);
     this.beep(180, 60, 0.2, "square", 0.08);
     setTimeout(() => this.beep(900, 1400, 0.12, "square", 0.04), 80);
-    this.toast("📦 Crash! +5 seeds");
-    if (this.vel.y < 0) this.vel.y = 7;
+    if (this.vel.y < 0 && !this.onGround) this.vel.y = 7;
+  }
+
+  /** The nearest safe spot of solid land (not moving, falling, bouncy or spiky) to x, z. */
+  private closestLand(x: number, z: number): THREE.Vector3 {
+    let best = this.safe.clone(), bestD = Infinity;
+    for (const s of this.solids) {
+      if (s.gone || s.mover || s.faller || s.crate || s.bounce || !s.mesh) continue;
+      let px: number, pz: number;
+      if (s.kind === "box") {
+        if (s.hx < 0.8 || s.hz < 0.8) continue;
+        px = clamp(x, s.x - s.hx + 0.7, s.x + s.hx - 0.7);
+        pz = clamp(z, s.z - s.hz + 0.7, s.z + s.hz - 0.7);
+      } else {
+        if (s.r < 0.9) continue;
+        const ox = x - s.x, oz = z - s.z, od = Math.hypot(ox, oz), lim = s.r - 0.7, k = od > lim ? lim / od : 1;
+        px = s.x + ox * k;
+        pz = s.z + oz * k;
+      }
+      // Don't put Sprout down on spikes or inside another thing.
+      if (this.spikes.some((sp) => Math.abs(px - sp.x) < sp.w / 2 + 0.6 && Math.abs(pz - sp.z) < sp.d / 2 + 0.6 && Math.abs(s.y - sp.y) < 0.5)) continue;
+      if (this.solids.some((o) => o !== s && !o.gone && o.y > s.y + 0.2 && o.y - o.h < s.y + HEIGHT && this.overTop(o, px, pz, RADIUS))) continue;
+      const d = Math.hypot(px - x, pz - z);
+      if (d < bestD) {
+        bestD = d;
+        best = new THREE.Vector3(px, s.y + 0.01, pz);
+      }
+    }
+    return best;
+  }
+
+  /** Every 20 seeds heals one heart. */
+  private addHealSeeds(n: number) {
+    this.healSeeds += n;
+    while (this.healSeeds >= 20) {
+      this.healSeeds -= 20;
+      if (this.hearts < MAX_HEARTS) {
+        this.hearts++;
+        this.toast("❤️ 20 seeds! You healed a heart.");
+        this.beep(660, 990, 0.25, "triangle", 0.07);
+        this.puff(this.pos.x, this.pos.y + 1, this.pos.z, 0xff6a8a, 10, 3);
+      }
+    }
+  }
+
+  /** A quick punch in front of Sprout. Knocks out enemies and smashes crates. */
+  private punch() {
+    this.punchT = 0.22;
+    this.punchCool = 0.35;
+    const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+    const hx = this.pos.x + fx * 1.0, hy = this.pos.y + 0.6, hz = this.pos.z + fz * 1.0;
+    this.beep(220, 120, 0.08, "square", 0.05);
+    let hit = false;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.x - hx, e.z - hz) < 1.4 && Math.abs(e.y + 0.3 - hy) < 1.3) {
+        this.squish(e);
+        hit = true;
+      }
+    }
+    for (const sd of this.solids) {
+      if (sd.crate && !sd.gone && Math.hypot(sd.x - hx, sd.z - hz) < 1.3 && Math.abs(sd.y - 0.5 - hy) < 1.2) {
+        this.smashCrate(sd);
+        hit = true;
+      }
+    }
+    const b = this.baron, info = this.bossInfo;
+    if (b && info && b.state === "dizzy") {
+      const bx = b.x + Math.sin(b.facing) * 2.3, bz = b.z + Math.cos(b.facing) * 2.3;
+      if (Math.hypot(bx - hx, bz - hz) < 2.2 && Math.abs(info.y + 1.2 - hy) < 2) {
+        this.hitBaron();
+        hit = true;
+      }
+    }
+    this.puff(hx, hy, hz, 0xffffff, hit ? 8 : 3, hit ? 3 : 1);
+  }
+
+  private hitBaron() {
+    const b = this.baron!;
+    b.hp--;
+    b.state = "hurt";
+    b.t = 0.6;
+    this.beep(600, 150, 0.3, "square", 0.1);
   }
 
   private hurt(fromX: number, fromZ: number) {
@@ -943,10 +1051,10 @@ export class SproutGame {
     this.beep(400, 100, 0.3, "sawtooth", 0.07);
     if (this.hearts <= 0) {
       this.hearts = MAX_HEARTS;
-      this.pos.copy(this.respawn);
+      this.pos.copy(this.closestLand(this.pos.x, this.pos.z));
       this.vel.set(0, 0, 0);
       this.camY = this.pos.y;
-      this.toast("💫 Ouch! Back to the last checkpoint. Hearts refilled!");
+      this.toast("💫 Ouch! You're back on the closest land. Hearts refilled!");
     }
   }
 
@@ -1017,7 +1125,7 @@ export class SproutGame {
         if (Math.hypot(this.pos.x - info.x, this.pos.z - info.z) < info.r - 2.5 && Math.abs(this.pos.y - info.y) < 3) {
           b.state = "walk";
           b.t = 2;
-          this.toast("👑 BARON BRAMBLE: Who dares enter MY castle?! When he charges and bonks, jump on his head!", 6000);
+          this.toast("👑 BARON BRAMBLE: Who dares enter MY castle?! When he bonks into the wall and gets dizzy, jump on his head or punch his face!", 6000);
           this.beep(120, 60, 0.6, "sawtooth", 0.1);
         }
         break;
@@ -1104,15 +1212,12 @@ export class SproutGame {
     const topY = info.y + 2.4;
     if (near && this.pos.y < topY + 0.4) {
       if (b.state === "dizzy" && this.vel.y < 0 && this.pos.y > topY - 0.7) {
-        b.hp--;
-        b.state = "hurt";
-        b.t = 0.6;
+        this.hitBaron();
         this.vel.y = 15;
         this.jumps = 1;
         this.canDash = true;
         this.pounding = 0;
         this.puff(hx, topY, hz, 0xffffff, 14, 5);
-        this.beep(600, 150, 0.3, "square", 0.1);
       } else if (b.state !== "hurt" && b.state !== "sleep") {
         this.hurt(b.x, b.z);
       } else if (b.state === "sleep" || b.state === "hurt") {
@@ -1136,6 +1241,7 @@ export class SproutGame {
         s.taken = true;
         s.mesh.visible = false;
         this.seedsGot++;
+        this.addHealSeeds(1);
         this.puff(s.x, s.y, s.z, 0xffe46a, 4, 2);
         this.beep(1100 + (this.seedsGot % 5) * 90, 1700, 0.08, "square", 0.035);
       }
@@ -1277,6 +1383,11 @@ export class SproutGame {
       h.handL.position.set(air ? -0.55 : -0.48, air ? 0.85 : 0.55 + Math.sin(this.now * 2) * 0.02, 0.05);
       h.handR.position.set(air ? 0.55 : 0.48, air ? 0.85 : 0.55 + Math.sin(this.now * 2) * 0.02, 0.05);
     }
+    if (this.punchT > 0) {
+      const k = Math.sin((1 - this.punchT / 0.22) * Math.PI);
+      h.handR.position.set(0.3, 0.65, 0.05 + k * 0.75);
+      h.handR.scale.setScalar(1 + k * 0.5);
+    } else h.handR.scale.setScalar(1);
     h.leaves.rotation.z = Math.sin(this.now * 3) * 0.1 + (this.onGround ? 0 : clamp(this.vel.y * -0.03, -0.3, 0.4));
     h.leaves.rotation.x = -speed * 0.03;
     // Blob shadow on whatever is underneath, to help you land.
@@ -1305,7 +1416,7 @@ export class SproutGame {
     make("toast", { left: "50%", bottom: "60px", transform: "translateX(-50%)", fontSize: "21px", fontWeight: "700", background: "rgba(20,30,50,0.6)", padding: "10px 18px", borderRadius: "14px", maxWidth: "80vw", textAlign: "center", opacity: "0", transition: "opacity 0.3s" });
     make("boss", { left: "50%", top: "16px", transform: "translateX(-50%)", fontSize: "22px", fontWeight: "900", textAlign: "center", display: "none" });
     make("help", { left: "18px", bottom: "14px", fontSize: "14px", opacity: "0.85" });
-    this.el.help.textContent = "WASD move · Mouse/Q/E camera · SPACE jump (twice = double jump) · SHIFT dash · X ground pound · Esc pause";
+    this.el.help.textContent = "WASD move · Mouse/Q/E camera · SPACE jump (twice = double jump) · SHIFT dash · F / click punch · X ground pound · Esc pause";
     const panel = (name: string) =>
       make(name, { inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", background: "rgba(20,30,60,0.55)", pointerEvents: "auto", textAlign: "center", cursor: "pointer", zIndex: "10" });
     panel("done").addEventListener("click", () => this.loadLevel(HUB));
@@ -1314,7 +1425,8 @@ export class SproutGame {
       <div style="font-size:20px;line-height:1.8;background:rgba(0,0,0,0.25);padding:16px 26px;border-radius:16px">
       🏃 <b>WASD</b> or arrows: move<br>🖱️ <b>Mouse</b> (click to grab it) or <b>Q / E</b>: turn the camera<br>
       ⬆️ <b>SPACE</b>: jump · press again in the air for a <b>double jump</b><br>💨 <b>SHIFT</b>: dash (once per jump)<br>
-      💥 <b>X</b> in the air: ground pound (smashes crates!)<br>🌰 Find 3 Golden Acorns in each world to open new ones</div>
+      👊 <b>F</b> or <b>click</b>: punch enemies and crates<br>💥 <b>X</b> in the air: ground pound (smashes crates!)<br>
+      ❤️ Heal: every 20 seeds heals a heart, and so does smashing a crate<br>🌰 Find 3 Golden Acorns in each world to open new ones</div>
       <div style="font-size:22px;font-weight:900">Click to keep playing</div>
       <div id="sprout-hub" style="font-size:18px;background:#3a9a6a;padding:8px 18px;border-radius:12px">🏡 Back to the Sky Garden</div>`;
     pause.addEventListener("click", (e) => {
