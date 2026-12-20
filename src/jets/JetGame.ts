@@ -38,7 +38,7 @@ const BEST_KEY = "sky-aces-best";
 const DIFF_KEY = "sky-aces-difficulty";
 const SAVE_KEY = "sky-aces-save";
 interface Progress {
-  jet: string; diff: number; battle: number; score: number; kills: number;
+  jet: string; diff: number; battle: number; score: number; kills: number; pick?: boolean;
   maxHp: number; fireRate: number; gunDmg: number; maxMissiles: number; reloadTime: number; maxFlares: number; speedMul: number; regen: number;
 }
 /** How tough the enemy is. k makes them faster, sharper, better at aiming and tougher. */
@@ -651,7 +651,7 @@ export class JetGame {
     if (saved) {
       const j = JETS.find((x) => x.id === saved.jet)!;
       const d = DIFFS[saved.diff] ?? DIFFS[1];
-      const b = this.button(`▶ Continue your saved game<div style="font-size:15px;font-weight:normal">${j.emoji} ${j.name} · ${d.emoji} ${d.name} · Battle ${saved.battle} · ⭐ ${saved.score}</div>`, "#3aa84a", m, () => this.continueGame(saved));
+      const b = this.button(`▶ Continue your saved game<div style="font-size:15px;font-weight:normal">${j.emoji} ${j.name} · ${d.emoji} ${d.name} · ${saved.pick ? `Won battle ${saved.battle}!` : `Battle ${saved.battle}`} · ⭐ ${saved.score}</div>`, "#3aa84a", m, () => this.continueGame(saved));
       b.style.fontSize = "24px";
       m.insertBefore(b, m.children[1]);
     }
@@ -759,10 +759,10 @@ export class JetGame {
     this.div({ fontSize: "16px", opacity: "0.85" }, m, "💾 Your game also saves by itself at the start of every battle.");
   }
   /** Save your jet, difficulty, battle, score and upgrades. Continuing starts the saved battle again. */
-  private saveProgress() {
+  private saveProgress(pick = false) {
     if (!this.battle) return;
     const p: Progress = {
-      jet: this.def.id, diff: this.diff, battle: this.battle, score: this.battleScore, kills: this.battleKills,
+      jet: this.def.id, diff: this.diff, battle: this.battle, score: this.battleScore, kills: this.battleKills, pick,
       maxHp: this.maxHp, fireRate: this.fireRate, gunDmg: this.gunDmg, maxMissiles: this.maxMissiles, reloadTime: this.reloadTime,
       maxFlares: this.maxFlares, speedMul: this.speedMul, regen: this.regen,
     };
@@ -780,9 +780,18 @@ export class JetGame {
     this.start(JETS.find((j) => j.id === p.jet)!, false);
     this.diff = Math.min(DIFFS.length - 1, Math.max(0, p.diff));
     Object.assign(this, { maxHp: p.maxHp, fireRate: p.fireRate, gunDmg: p.gunDmg, maxMissiles: p.maxMissiles, reloadTime: p.reloadTime, maxFlares: p.maxFlares, speedMul: p.speedMul, regen: p.regen });
-    this.battle = p.battle - 1;
     this.score = p.score;
     this.kills = p.kills;
+    if (p.pick) {
+      // You stopped right after winning: pick your upgrade, then the next battle starts.
+      this.battle = p.battle;
+      this.battleScore = p.score;
+      this.battleKills = p.kills;
+      this.clearSky();
+      this.showPick();
+      return;
+    }
+    this.battle = p.battle - 1;
     this.startBattle();
     this.toast(`💾 Welcome back! Battle ${p.battle} · ⭐ ${p.score}`, 3);
   }
@@ -810,7 +819,7 @@ export class JetGame {
     const left = this.team(0).length;
     const m = this.openMenu();
     this.div({ fontSize: "50px", fontWeight: "900" }, m, `🏆 Battle ${this.battle} won!`);
-    this.div({ fontSize: "22px" }, m, `${left} jet${left === 1 ? "" : "s"} on your team made it. Pick an upgrade for the next battle:`);
+    this.div({ fontSize: "22px" }, m, (left ? `${left} jet${left === 1 ? "" : "s"} on your team made it. ` : "") + "Pick an upgrade for the next battle:");
     const row = this.div({ display: "flex", gap: "14px", flexWrap: "wrap", justifyContent: "center" }, m);
     for (const u of this.upgrades().sort(() => Math.random() - 0.5).slice(0, 3)) {
       const b = this.button(`<div style="font-size:46px">${u.emoji}</div>${u.name}<div style="font-size:16px;font-weight:normal">${u.desc}</div>`, "#2a5ad8", row, () => {
@@ -821,6 +830,13 @@ export class JetGame {
       });
       b.style.width = "220px";
     }
+    this.button("🏠 Stop fighting: save and go to the title screen", "#6a6a7a", m, () => {
+      // Save the win: next time you continue, you pick your upgrade and start the next battle.
+      this.battleScore = this.score;
+      this.battleKills = this.kills;
+      this.saveProgress(true);
+      this.showTitle();
+    });
   }
   private bailOut() {
     this.mode = "bail";
