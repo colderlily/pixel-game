@@ -136,7 +136,11 @@ export class FightGame {
     floor0.position.y = -0.5;
     floor0.receiveShadow = true;
     roof.add(floor0);
-    for (let x = -14; x <= 14; x += 2) roof.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.2, 1, 0.2), toon(0x5a5a68)), { position: new THREE.Vector3(x, 0.5, -3.8) }));
+    for (let x = -14; x <= 14; x += 2) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1, 0.2), toon(0x5a5a68));
+      post.position.set(x, 0.5, -3.8);
+      roof.add(post);
+    }
     const rail = new THREE.Mesh(new THREE.BoxGeometry(30, 0.15, 0.15), toon(0x5a5a68));
     rail.position.set(0, 1, -3.8);
     roof.add(rail);
@@ -453,7 +457,11 @@ export class FightGame {
     const k = f.def.kind;
     if (opts.ground) {
       const g = new THREE.Group();
-      for (let i = 0; i < 3; i++) g.add(Object.assign(new THREE.Mesh(new THREE.ConeGeometry(0.4 + i * 0.1, 1.2 + i * 0.4, 5), toon(0x8a6a4a)), { position: new THREE.Vector3((i - 1) * -0.4 * f.facing, 0.5 + i * 0.15, 0) }));
+      for (let i = 0; i < 3; i++) {
+        const rock = new THREE.Mesh(new THREE.ConeGeometry(0.4 + i * 0.1, 1.2 + i * 0.4, 5), toon(0x8a6a4a));
+        rock.position.set((i - 1) * -0.4 * f.facing, 0.5 + i * 0.15, 0);
+        g.add(rock);
+      }
       o = g;
     } else if (k === "shuriken") o = buildShuriken(f.def.fx);
     else {
