@@ -35,6 +35,15 @@ const WING_BODY = 0x8aa8c8, WING_ACCENT = 0x2a5ad8;
 const ENEMY_SHAPES: Shape[] = [BASIC, { span: 1.1, sweep: 0.3, twin: true, canard: false, long: 1.05 }, { span: 0.9, sweep: 0.65, twin: false, canard: true, long: 1 }];
 const WORLD_R = 3600;
 const BEST_KEY = "sky-aces-best";
+const DIFF_KEY = "sky-aces-difficulty";
+/** How tough the enemy is. k makes them faster, sharper, better at aiming and tougher. */
+const DIFFS = [
+  { name: "Really Easy", emoji: "🍼", color: "#5ad85a", k: 0.45 },
+  { name: "Easy", emoji: "🙂", color: "#3aa8d8", k: 0.75 },
+  { name: "Hard", emoji: "😤", color: "#e8a030", k: 1.05 },
+  { name: "Very Hard", emoji: "😈", color: "#d8483a", k: 1.35 },
+  { name: "World Ending", emoji: "☠️", color: "#5a1a6a", k: 1.8 },
+];
 
 interface Island { x: number; z: number; r: number; h: number; seed: number }
 interface Plane {
@@ -247,6 +256,8 @@ export class JetGame {
   private mode: "title" | "play" | "pick" | "bail" | "dead" = "title";
   private paused = false;
   private def = JETS[0];
+  private diff = 1;
+  private get k() { return DIFFS[this.diff].k; }
   private islands: Island[] = [];
 
   // Every jet in the sky, and the one you're flying.
@@ -305,7 +316,11 @@ export class JetGame {
   private toastT = 0;
 
   constructor(host: HTMLElement) {
-    try { this.best = Number(localStorage.getItem(BEST_KEY)) || 0; } catch { /* no saving */ }
+    try {
+      this.best = Number(localStorage.getItem(BEST_KEY)) || 0;
+      const d = Number(localStorage.getItem(DIFF_KEY));
+      if (d >= 0 && d < DIFFS.length && localStorage.getItem(DIFF_KEY) !== null) this.diff = d;
+    } catch { /* no saving */ }
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     host.appendChild(this.renderer.domElement);
@@ -491,10 +506,11 @@ export class JetGame {
     if (slot > 0) model.g.add(numberTag(slot));
     this.scene.add(model.g);
     const b = this.battle;
-    const max = boss ? 60 + b * 10 : team === 1 ? 9 + b : slot > 0 ? 20 : 8;
+    const k = this.k;
+    const max = boss ? (60 + b * 10) * (0.5 + 0.5 * k) : team === 1 ? Math.max(3, Math.round((9 + b) * (0.55 + 0.45 * k))) : slot > 0 ? 20 : 8;
     const p: Plane = {
-      g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 40 : team === 1 ? Math.min(87, 65 + b * 2.2) : 64,
-      hp: max, max, team, slot, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.65, 0.98 + b * 0.075) : 0.95,
+      g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 40 : team === 1 ? Math.min(87, 65 + b * 2.2) * (0.82 + 0.18 * k) : 64,
+      hp: max, max, team, slot, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.65, 0.98 + b * 0.075) * (0.65 + 0.35 * k) : 0.95,
       fireT: rand(1, 3), missileT: rand(8, 16), breakT: 0, wander: new THREE.Vector3(), radius: boss ? 22 : 6, bank: 0, hitFlash: 0,
       target: null, retargetT: 0, dead: false,
     };
@@ -608,7 +624,17 @@ export class JetGame {
       "🖱️ <b>Mouse</b> steers (click to grab it) · or <b>arrow keys</b> up/down, <b>A/D</b> turn<br>" +
       "🔫 <b>Left click</b> or <b>Space</b> guns · 🚀 <b>W</b>, <b>Right click</b> or <b>F</b> missile (wait for <b style='color:#ffd23a'>LOCKED</b>!)<br>" +
       "🎆 <b>X</b> flares · 🌀 <b>Q/E</b> barrel roll · 💨 <b>Shift</b> boost · ⏸️ <b>P</b> pause");
-    this.div({ fontSize: "24px", fontWeight: "900" }, m, "Pick your jet:");
+    this.div({ fontSize: "22px", fontWeight: "900" }, m, "Difficulty:");
+    const drow = this.div({ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }, m);
+    DIFFS.forEach((d, i) => {
+      const b = this.button(`${d.emoji} ${d.name}`, d.color, drow, () => {
+        this.diff = i;
+        try { localStorage.setItem(DIFF_KEY, String(i)); } catch { /* ignore */ }
+        this.showTitle();
+      });
+      Object.assign(b.style, { fontSize: "18px", padding: "8px 14px", opacity: i === this.diff ? "1" : "0.55", transform: i === this.diff ? "scale(1.12)" : "", border: i === this.diff ? "4px solid #ffd23a" : "3px solid #fff" });
+    });
+    this.div({ fontSize: "22px", fontWeight: "900" }, m, "Pick your jet:");
     const row = this.div({ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center", maxWidth: "820px" }, m);
     for (const d of JETS) {
       const hex = `#${d.accent.toString(16).padStart(6, "0")}`;
@@ -908,7 +934,7 @@ export class JetGame {
     if (near) this.sound("boom");
     if (p.team === 1 && byMe) {
       this.kills++;
-      this.score += p.boss ? 2000 : 100 + this.battle * 10;
+      this.score += Math.round((p.boss ? 2000 : 100 + this.battle * 10) * this.k);
       this.toast(p.boss ? "🏆 YOU DESTROYED THE SKY FORTRESS!" : pick(["💥 Splash one!", "💥 Got him!", "💥 Enemy down!", "🔥 Nice shot!", "💥 Boom!"]), 1.5);
     } else if (p.slot > 0 && p !== this.me && this.mode === "play") {
       this.toast(`❌ Jet ${p.slot} got shot down!`, 1.4);
@@ -1229,7 +1255,7 @@ export class JetGame {
       for (const o of this.planes) {
         if (o.team === p.team) continue;
         let d = o.pos.distanceTo(p.pos);
-        if (o === this.me) d *= p.team === 1 ? 0.7 : 1;
+        if (o === this.me) d *= p.team === 1 ? (this.k > 1.5 ? 0.5 : 0.7) : 1;
         if (d < bd) { bd = d; best = o; }
       }
       p.target = best;
@@ -1287,15 +1313,15 @@ export class JetGame {
         this.shoot(from, aim, 260, p.team, 4, false);
       }
     } else if (p.fireT <= 0 && facing < 0.2 && dist < 320) {
-      p.fireT = p.team === 1 ? 0.25 : 0.3;
-      const spread = p.team === 1 ? (tgt === this.me ? 0.05 : 0.05) : 0.05;
+      p.fireT = p.team === 1 ? 0.25 / this.k : 0.3;
+      const spread = p.team === 1 ? 0.05 / this.k : 0.05;
       const aim = toT.clone().normalize().add(new THREE.Vector3(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
-      this.shoot(p.pos.clone().addScaledVector(p.dir, 6), aim, 330, p.team, 3, false);
+      this.shoot(p.pos.clone().addScaledVector(p.dir, 6), aim, 330, p.team, p.team === 1 ? 3 * this.k : 3, false);
     } else if (p.fireT <= 0) p.fireT = 0.1;
     // Missiles.
     p.missileT -= dt;
     if (p.missileT <= 0 && dist < 520 && (p.boss || facing < 0.6)) {
-      p.missileT = p.boss ? rand(3, 5) : p.team === 0 ? rand(14, 22) : rand(9, 15);
+      p.missileT = p.boss ? rand(3, 5) : p.team === 0 ? rand(14, 22) : rand(9, 15) / this.k;
       this.launchMissile(p.pos.clone().addScaledVector(p.dir, 5), toT.clone().normalize(), p.team, tgt, false);
       if (tgt === this.me) this.sound("warn");
     }
@@ -1317,7 +1343,7 @@ export class JetGame {
         this.seg.closestPointToPoint(p.pos, true, this.close);
         if (this.close.distanceTo(p.pos) < (p === this.me ? 4.5 : p.boss ? p.radius : 4.5)) {
           // Computer jets shooting computer jets do less damage, so the battle lasts longer.
-          const dmg = p === this.me || s.byMe ? s.dmg : s.team === 1 ? 0.3 : 0.32;
+          const dmg = p === this.me || s.byMe ? s.dmg : s.team === 1 ? 0.3 * this.k : 0.32;
           this.hurt(p, dmg, s.byMe, true);
           if (s.byMe) this.smoke(this.close.clone(), BOOM_MATS[1], 0.8);
           hit = true;
@@ -1368,7 +1394,7 @@ export class JetGame {
         for (const p of this.planes) {
           if (p.team === r.team || p.dead) continue;
           if (p.pos.distanceTo(r.pos) < p.radius + 3) {
-            const dmg = p === this.me ? 28 : r.byMe ? 7 : 4;
+            const dmg = p === this.me ? (r.team === 1 ? 28 * this.k : 28) : r.byMe ? 7 : 4;
             this.hurt(p, dmg, r.byMe, false, p === this.me ? "🚀 A missile hit you! Use flares (X)!" : undefined);
             pop = true;
             break;
@@ -1439,7 +1465,7 @@ export class JetGame {
     this.ui.teams.innerHTML = `<span style="color:#7ab8ff">🟦 Your team: ${blue}</span><br><span style="color:#ff8a7a">🟥 Enemies: ${red}</span>` +
       `<div style="font-size:15px;margin-top:4px">Your jets (press 1-9):</div><div>${row}</div>`;
     const bossE = this.planes.find((e) => e.boss);
-    this.ui.hud.innerHTML = `✈️ Battle ${this.battle} · ⭐ ${this.score}<br>💥 You shot down: ${this.kills}` +
+    this.ui.hud.innerHTML = `✈️ Battle ${this.battle} · ${DIFFS[this.diff].emoji} ${DIFFS[this.diff].name} · ⭐ ${this.score}<br>💥 You shot down: ${this.kills}` +
       (me ? `<br><small>Flying: ${me.name}</small>` : `<br><small>Jumping into another jet...</small>`) +
       (bossE ? `<br>🏰 Sky Fortress <span style="display:inline-block;width:150px;height:12px;background:rgba(0,0,0,0.5);border:2px solid #fff;border-radius:6px;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(bossE.hp / bossE.max) * 100}%;background:#ff3a3a"></span></span>` : "");
     this.drawRadar();
