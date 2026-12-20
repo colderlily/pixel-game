@@ -353,18 +353,18 @@ export class FightGame {
     }
     if (k === "special") {
       const kind = f.def.kind, pw = f.def.power;
-      if (kind === "fireball" || kind === "ice" || kind === "shuriken") {
+      if (kind === "throw" || kind === "lasso" || kind === "shuriken") {
         if (!f.hitDone && f.t > 0.15) {
           f.hitDone = true;
           const y = f.y + 1.45 * f.def.size;
-          if (kind === "fireball") this.addProj(f, y, 13, 0, 10 * pw, 1, 0);
-          if (kind === "ice") this.addProj(f, y, 11, 0, 7 * pw, 1, 1.1);
+          if (kind === "throw") this.addProj(f, y, 13, 0, 10 * pw, 1, 0);
+          if (kind === "lasso") this.addProj(f, y, 11, 0, 7 * pw, 1, 1.1);
           if (kind === "shuriken") for (const vy of [-1.8, 0, 1.8]) this.addProj(f, y, 15, vy, 4 * pw, 0.8, 0);
         }
         if (f.t > 0.45) this.setState(f, "idle");
       } else if (kind === "dash") {
         f.vx = f.t < 0.25 ? f.facing * 26 : 0;
-        if (Math.random() < 0.8) this.spark(new THREE.Vector3(f.x, f.y + 1.2, 0), new THREE.Vector3(0, 0, 0), 0xfff040, 1.2, 0.3);
+        if (Math.random() < 0.8) this.spark(new THREE.Vector3(f.x, f.y + 1.2, 0), new THREE.Vector3(0, 0, 0), f.def.fx, 1.2, 0.3);
         if (!f.hitDone && Math.abs(o.x - f.x) < 1.3 && Math.abs(o.y - f.y) < 1.8) {
           f.hitDone = true;
           this.hit(f, o, 12 * pw, 6, 0.45, {});
@@ -424,7 +424,8 @@ export class FightGame {
       if (opts.freeze) {
         this.setState(o, "frozen");
         o.stun = opts.freeze;
-        this.burst(at, 0xbff0ff, 20, 5, 1);
+        this.burst(at, 0xc8902a, 20, 5, 1);
+        this.popText("TIED UP!", a.side);
       } else {
         this.setState(o, "hit");
         o.stun = stun;
@@ -469,14 +470,27 @@ export class FightGame {
       const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: SPARK_TEX, color: f.def.fx, blending: THREE.AdditiveBlending, depthWrite: false }));
       spr.scale.setScalar(1.6);
       g.add(spr);
-      g.add(k === "ice" ? new THREE.Mesh(new THREE.OctahedronGeometry(0.4), glow(0xe8ffff)) : new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 10), glow(0xfff0a0)));
+      if (k === "lasso") {
+        // A spinning rope loop.
+        const loop = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.07, 6, 18), toon(0xc8902a));
+        loop.rotation.y = Math.PI / 2;
+        g.add(loop);
+        spr.scale.setScalar(0.8);
+      } else {
+        // A baseball with red stitches.
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), toon(0xffffff)));
+        const seam = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.03, 4, 16), toon(0xe83a3a));
+        seam.rotation.x = 0.6;
+        g.add(seam);
+        spr.scale.setScalar(0.9);
+      }
       o = g;
     }
     o.scale.setScalar(size);
     o.position.set(f.x + f.facing * 0.9, y, 0.3);
     this.scene.add(o);
     this.projs.push({ o, x: o.position.x, y, vx: f.facing * speed, vy, owner: f, dmg, size, freeze, ground: !!opts.ground, pierce: !!opts.pierce, life: 3, spin: k === "shuriken", hit: false });
-    this.beep(k === "ice" ? 1500 : 300, k === "ice" ? 2200 : 120, 0.2, k === "fireball" ? "sawtooth" : "sine", 0.05);
+    this.beep(k === "lasso" ? 500 : 900, k === "lasso" ? 300 : 400, 0.18, "triangle", 0.05);
   }
 
   private slamLand(f: F) {
@@ -499,6 +513,7 @@ export class FightGame {
       p.y += p.vy * dt;
       p.o.position.set(p.x, p.y, 0.3);
       if (p.spin) p.o.rotation.z += dt * 20;
+      else p.o.rotation.x += dt * 12;
       if (p.ground) {
         if (Math.random() < 0.5) this.spark(new THREE.Vector3(p.x, 0.3, 0.3), new THREE.Vector3(0, 3, 0), 0xc8a070, 1, 0.4, 8);
       } else if (Math.random() < 0.6) this.spark(p.o.position.clone(), new THREE.Vector3(-p.vx * 0.05, 0.5, 0), p.owner.def.fx, 0.7 * p.size, 0.3);
@@ -564,12 +579,12 @@ export class FightGame {
       return;
     }
     const k = f.def.kind;
-    if (k === "fireball" || k === "ice" || k === "shuriken") {
+    if (k === "throw" || k === "lasso" || k === "shuriken") {
       if (!f.hitDone) {
         f.hitDone = true;
         const y = f.y + 1.4 * f.def.size;
-        if (k === "fireball") this.addProj(f, y, 15, 0, 26 * pw, 3, 0, { pierce: true });
-        if (k === "ice") this.addProj(f, y, 12, 0, 18 * pw, 2.6, 2.2, { pierce: true });
+        if (k === "throw") this.addProj(f, y, 15, 0, 26 * pw, 3, 0, { pierce: true });
+        if (k === "lasso") this.addProj(f, y, 12, 0, 18 * pw, 2.6, 2.2, { pierce: true });
         if (k === "shuriken") this.addProj(f, y, 17, 0, 24 * pw, 3, 0, { pierce: true });
       }
       if (t > 1.4) this.setState(f, "idle");
@@ -580,7 +595,7 @@ export class FightGame {
         f.facing = Math.sign(o.x - f.x) || 1;
         f.y = o.y;
         f.hits++;
-        this.burst(new THREE.Vector3(f.x, f.y + 1.3, 0.4), 0xfff040, 20, 8, 1.2);
+        this.burst(new THREE.Vector3(f.x, f.y + 1.3, 0.4), f.def.fx, 20, 8, 1.2);
         if (o.state !== "ko") this.hit(f, o, 4.5 * pw, f.hits === 6 ? 9 : 1, 0.3, { chip: 0.3, launch: f.hits === 6 });
       }
       if (t > 1.9) this.setState(f, "idle");
@@ -715,7 +730,7 @@ export class FightGame {
     if (ai.t <= 0) {
       ai.t = 0.55 - lvl * 0.35 + Math.random() * 0.25;
       ai.plan = "";
-      const ranged = f.def.kind === "fireball" || f.def.kind === "ice" || f.def.kind === "shuriken";
+      const ranged = f.def.kind === "throw" || f.def.kind === "lasso" || f.def.kind === "shuriken";
       const r = Math.random();
       if (f.meter >= 100 && r < 0.5 + lvl * 0.3 && (dist < 9 || ranged || f.def.kind === "slam")) ai.plan = "superK";
       else if (dist > 2.4) {
@@ -1379,7 +1394,8 @@ export class FightGame {
         <div style="height:16px;border:3px solid #fff;border-radius:8px;background:rgba(0,0,0,0.5);overflow:hidden;display:flex;justify-content:${right ? "flex-end" : "flex-start"}"><div style="width:${f.meter}%;background:${f.meter >= 100 ? "linear-gradient(90deg,#ffe040,#ff6a3a)" : "#3affff"}"></div></div></div>`;
     };
     this.ui.hud.innerHTML = hpBar(a, false) + hpBar(b, true) +
-      `<div style="position:absolute;top:10px;left:50%;transform:translateX(-50%);font-size:44px;text-align:center">${Math.ceil(this.timer)}<div style="font-size:15px">ROUND ${this.round}</div></div>`;
+      `<div style="position:absolute;top:10px;left:50%;transform:translateX(-50%);font-size:44px;text-align:center">${Math.ceil(this.timer)}<div style="font-size:15px">ROUND ${this.round}</div></div>` +
+      `<div style="position:absolute;bottom:16px;left:50%;transform:translateX(-50%);font-size:16px;background:rgba(0,0,0,0.5);padding:6px 12px;border-radius:10px;white-space:nowrap">${this.game === "2p" ? "P1: J punch · K kick · L special · S block &nbsp;|&nbsp; P2: , punch · . kick · / special · ⬇️ block" : "👊 <b>J</b> or <b>Click</b> punch · 🦵 <b>K</b> or <b>Right-click</b> kick · ✨ <b>L</b> special · 🛡️ <b>S</b> block · <b>W</b> jump"}</div>`;
   }
 
   private resize() {
