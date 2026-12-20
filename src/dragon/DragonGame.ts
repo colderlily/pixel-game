@@ -14,7 +14,7 @@ const SAVE_KEY = "dragon-sky-v1";
 /** Shown on the title screen so you can tell if you have the newest version. */
 const VERSION = "Version 1";
 const EGGS_TOTAL = 8;
-const BALLOONS = 32;
+const BALLOONS = 40;
 const BALLOON_EGG = 20;
 const BOSS_EGGS = 4;
 const BOSS_HP = 200;
@@ -386,18 +386,7 @@ export class DragonGame {
     this.showRings();
 
     // Goblin balloons.
-    const br = rng(5);
-    const colors = [0xe8503a, 0x8a4ae8, 0xe8a030, 0x3aa8a0, 0xd84a8a];
-    for (let id = 0; id < BALLOONS; id++) {
-      const a = br() * Math.PI * 2, d = 110 + br() * 360, x = Math.cos(a) * d, z = Math.sin(a) * d;
-      const y = Math.max(terrainH(x, z), 0) + 40 + br() * 45, cd = 2 + br() * 2, ph = br() * 6;
-      if (this.save.popped.includes(id)) continue;
-      const color = colors[id % colors.length];
-      const g = bake(buildBalloon(color));
-      g.position.set(x, y, z);
-      s.add(g);
-      this.balloons.push({ id, g, anchor: new THREE.Vector3(x, y, z), hp: 6, cd, phase: ph, color, flash: 0 });
-    }
+    this.spawnBalloons();
 
     // Money in the air! Trails of gold coins all over the sky, and rings of coins around the sky islands.
     const gr = rng(7);
@@ -1305,6 +1294,22 @@ export class DragonGame {
     if (from.distanceTo(this.pos) < 120) this.beep(120, 60, 0.12, "square", 0.04);
   }
 
+  /** Put up every goblin balloon that hasn't been popped yet. */
+  private spawnBalloons() {
+    const br = rng(5);
+    const colors = [0xe8503a, 0x8a4ae8, 0xe8a030, 0x3aa8a0, 0xd84a8a];
+    for (let id = 0; id < BALLOONS; id++) {
+      const a = br() * Math.PI * 2, d = 110 + br() * 360, x = Math.cos(a) * d, z = Math.sin(a) * d;
+      const y = Math.max(terrainH(x, z), 0) + 40 + br() * 45, cd = 2 + br() * 2, ph = br() * 6;
+      if (this.save.popped.includes(id)) continue;
+      const color = colors[id % colors.length];
+      const g = bake(buildBalloon(color));
+      g.position.set(x, y, z);
+      this.scene.add(g);
+      this.balloons.push({ id, g, anchor: new THREE.Vector3(x, y, z), hp: 6, cd, phase: ph, color, flash: 0 });
+    }
+  }
+
   private damageBalloon(b: Balloon, dmg: number) {
     b.hp -= dmg;
     b.flash = 0.25;
@@ -1320,7 +1325,8 @@ export class DragonGame {
     for (let i = 0; i < 4; i++) this.dropLoose(b.g.position, false);
     if (Math.random() < 0.12) this.dropLoose(b.g.position, true);
     const n = this.save.popped.length;
-    if (n >= BALLOON_EGG && !this.save.eggs.includes("goblins")) this.addEgg("goblins");
+    if (this.balloons.length === 0) this.toast(`🎉 You popped all ${BALLOONS} balloons! Pause and go back to flying to get ${BALLOONS} new ones!`);
+    else if (n >= BALLOON_EGG && !this.save.eggs.includes("goblins")) this.addEgg("goblins");
     else if (n < BALLOON_EGG) this.toast(`🎈 POP! ${n}/${BALLOON_EGG} balloons. Pop ${BALLOON_EGG} to win back the Goblin Hoard egg!`);
   }
 
@@ -1811,6 +1817,13 @@ export class DragonGame {
     this.ui.pause.style.display = p ? "flex" : "none";
     this.keys.clear();
     this.mouseFire = false;
+    if (!p && this.playing && this.balloons.length === 0) {
+      // All balloons popped: a whole new batch of 40 floats back up.
+      this.save.popped = [];
+      this.spawnBalloons();
+      this.writeSave();
+      this.toast(`🎈 ${BALLOONS} new goblin balloons are in the sky!`);
+    }
     if (p) {
       this.writeSave();
       this.renderPause();
@@ -2080,7 +2093,7 @@ export class DragonGame {
       if (on) b.style.outline = "4px solid #ffe040";
     });
     this.el("div", { fontSize: "15px", opacity: "0.85", lineHeight: "1.6" },
-      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Press <b>R</b> to call them back or <b>T</b> to split them up!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 goblin balloons, and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
+      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Press <b>R</b> to call them back or <b>T</b> to split them up!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 of the 40 goblin balloons (pop all 40, then pause and come back for 40 more!), and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
   }
 
   private showWin() {
@@ -2147,7 +2160,7 @@ export class DragonGame {
   private updateHud() {
     const max = this.maxHearts();
     const kd = this.kind();
-    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-5 to change)</small><br>❤️ ${Math.max(0, this.hearts)}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.45);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(Math.max(0, this.hearts) / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🪙 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG} &nbsp; ✨🥚 ${this.save.upEggs ?? 0}${this.walking ? "<br><small>🦶 Walking · Shift to fly</small>" : ""}`;
+    this.ui.stats.innerHTML = `${kd.emoji} ${kd.name} <small style="opacity:0.8">(1-5 to change)</small><br>❤️ ${Math.max(0, this.hearts)}/${max} <span style="display:inline-block;width:110px;height:12px;border-radius:6px;background:rgba(0,0,0,0.45);border:2px solid #fff;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(Math.max(0, this.hearts) / max) * 100}%;background:linear-gradient(90deg,#ff3a5a,#ff8aa0)"></span></span><br>🪙 ${this.save.gems} &nbsp; 🥚 ${this.save.eggs.length}/${EGGS_TOTAL}<br>🎈 ${this.save.eggs.includes("goblins") ? `${this.balloons.length}/${BALLOONS} left` : `${Math.min(this.save.popped.length, BALLOON_EGG)}/${BALLOON_EGG}`} &nbsp; ✨🥚 ${this.save.upEggs ?? 0}${this.walking ? "<br><small>🦶 Walking · Shift to fly</small>" : ""}`;
     (this.ui.stam.firstChild as HTMLElement).style.width = `${(this.stamina / this.maxStamina()) * 100}%`;
     if (this.race) {
       const c = this.courses[this.race.c];
