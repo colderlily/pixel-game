@@ -4,14 +4,52 @@ import "./style.css";
 const app = document.getElementById("app")!;
 const mode = new URLSearchParams(location.search).get("game");
 
+// If a game ever crashes, show what went wrong instead of a black screen.
+let errorBox: HTMLDivElement | null = null;
+function showError(msg: string) {
+  if (!errorBox) {
+    errorBox = document.createElement("div");
+    Object.assign(errorBox.style, {
+      position: "fixed", left: "50%", top: "20px", transform: "translateX(-50%)", zIndex: "99999", maxWidth: "80vw",
+      background: "#b8323a", color: "#fff", padding: "16px 22px", borderRadius: "14px", border: "3px solid #fff",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", fontSize: "18px", boxShadow: "0 6px 18px rgba(0,0,0,0.4)",
+    });
+    document.body.appendChild(errorBox);
+  }
+  errorBox.innerHTML = `<b>😵 Oops! The game crashed.</b><br>Tell Claude what this says:<br><code style="font-size:15px"></code>`;
+  errorBox.querySelector("code")!.textContent = msg;
+}
+window.addEventListener("error", (e) => showError(e.message || String(e.error)));
+window.addEventListener("unhandledrejection", (e) => showError(String(e.reason)));
+
+// Show a loading screen while a game builds its world, so it's never just black.
+async function launch(name: string, load: () => Promise<unknown>) {
+  const cover = document.createElement("div");
+  cover.innerHTML = `<div style="font-size:44px;font-weight:900">Loading ${name}...</div><div style="font-size:20px;opacity:0.9">Building the world. This can take a little while!</div>`;
+  Object.assign(cover.style, {
+    position: "fixed", inset: "0", zIndex: "9999", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+    gap: "14px", background: "linear-gradient(#3f86c8, #8cc1e2 55%, #d3e6e8)", color: "#fff",
+    fontFamily: "'Trebuchet MS', system-ui, sans-serif", textShadow: "0 3px 6px rgba(0,0,0,0.35)",
+  });
+  document.body.appendChild(cover);
+  // Wait two frames so the loading screen actually shows before the heavy building starts.
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  try {
+    await load();
+  } catch (err) {
+    showError(err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err));
+  }
+  cover.remove();
+}
+
 if (mode === "islands") {
-  import("./game/Game").then(({ Game }) => new Game(app));
+  launch("Greenmeadow", () => import("./game/Game").then(({ Game }) => new Game(app)));
 } else if (mode === "dragon") {
-  import("./dragon/DragonGame").then(({ DragonGame }) => new DragonGame(app));
+  launch("Dragon Sky", () => import("./dragon/DragonGame").then(({ DragonGame }) => new DragonGame(app)));
 } else if (mode === "fight") {
-  import("./fight/FightGame").then(({ FightGame }) => new FightGame(app));
+  launch("Knockout Heroes", () => import("./fight/FightGame").then(({ FightGame }) => new FightGame(app)));
 } else if (mode === "sprout") {
-  import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app));
+  launch("Sprout's Sky Garden", () => import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app)));
 } else {
   const box = document.createElement("div");
   Object.assign(box.style, {
