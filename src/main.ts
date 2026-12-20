@@ -8,8 +8,8 @@ if (mode === "islands") {
   import("./game/Game").then(({ Game }) => new Game(app));
 } else if (mode === "dragon") {
   import("./dragon/DragonGame").then(({ DragonGame }) => new DragonGame(app));
-} else if (mode === "wizard") {
-  import("./wizard/WizardGame").then(({ WizardGame }) => new WizardGame(app));
+} else if (mode === "pirate") {
+  import("./pirate/PirateGame").then(({ PirateGame }) => new PirateGame(app));
 } else if (mode === "sprout") {
   import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app));
 } else {
@@ -39,7 +39,7 @@ if (mode === "islands") {
   };
   button("🏝️", "Greenmeadow", "The island adventure: quests, shops, bosses, pets and the Starfall Isles.", "islands", "#3a9a6a");
   button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
-  button("🧙", "Wizard School", "NEW! Learn 4 magic spells with your wand, beat monsters and defeat the Gloom King.", "wizard", "#8a3ae8");
+  button("🏴‍☠️", "Pirate Seas", "NEW! Sail your pirate ship, fire cannons, dig up treasure and fight a giant sea serpent.", "pirate", "#2a7ab8");
   button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 5 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }
