@@ -72,6 +72,8 @@ const FLARE_GEO = new THREE.SphereGeometry(0.6, 6, 4);
 const BIT_GEO = new THREE.SphereGeometry(1, 6, 4);
 const BOOM_MATS = [glow(0xffd23a, 0.95), glow(0xff8a2a, 0.9), glow(0xff3a1a, 0.85), glow(0x4a4a4a, 0.55)];
 const SMOKE_MAT = glow(0xdddddd, 0.45);
+const FLARE_MAT = glow(0xfff0b0);
+const SPARK_MAT = glow(0xffb040, 0.8);
 const TRAIL_MAT = glow(0xffffff, 0.35);
 const SPLASH_MAT = glow(0xe0f4ff, 0.7);
 const FLAME_MAT = glow(0xffa030, 0.85);
@@ -296,6 +298,8 @@ export class JetGame {
   private flares = 3;
   private maxFlares = 3;
   private flareT = 0;
+  private flareShield = 0;
+  private flareRecharge = 0;
   private speedMul = 1;
   private regen = 0;
   private lockOn: Plane | null = null;
@@ -628,7 +632,7 @@ export class JetGame {
       "Shoot down every enemy jet to win. If Jets 1 to 9 all go down, you jump into a random jet on your team. If your <b>whole team</b> goes down, you <b>bail out</b> 🪂<br><br>" +
       "🖱️ <b>Mouse</b> steers (click to grab it) · or <b>arrow keys</b> up/down, <b>A/D</b> turn<br>" +
       "🔫 <b>Left click</b> or <b>Space</b> guns · 🚀 <b>W</b>, <b>Right click</b> or <b>F</b> missile (wait for <b style='color:#ffd23a'>LOCKED</b>!)<br>" +
-      "🎆 <b>X</b> flares · 🌀 <b>Q/E</b> barrel roll · 💨 <b>Shift</b> boost · ⏸️ <b>P</b> pause");
+      "🎆 <b>X</b> flares (fool missiles!) · 🌀 <b>Q/E</b> barrel roll · 💨 <b>Shift</b> boost · ⏸️ <b>P</b> pause");
     this.div({ fontSize: "22px", fontWeight: "900" }, m, "Difficulty:");
     const drow = this.div({ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }, m);
     DIFFS.forEach((d, i) => {
@@ -958,19 +962,25 @@ export class JetGame {
   }
   private dropFlares() {
     const me = this.me;
-    if (!me || this.flares <= 0 || this.flareT > 0) return;
+    if (!me || this.flareT > 0) return;
+    if (this.flares <= 0) { this.toast("🎆 No flares left! They come back slowly.", 1.4); return; }
     this.flares--;
     this.flareT = 1;
-    for (let i = 0; i < 6; i++) {
-      const m = new THREE.Mesh(FLARE_GEO, glow(0xffe08a));
-      m.position.copy(me.pos);
+    // Big bright flares shoot out behind and to the sides of your jet.
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(FLARE_GEO, FLARE_MAT);
+      m.scale.setScalar(2.2);
+      const from = me.pos.clone().addScaledVector(me.dir, -6);
+      m.position.copy(from);
       this.scene.add(m);
-      const v = me.dir.clone().multiplyScalar(this.speed * 0.4).add(new THREE.Vector3(rand(-30, 30), rand(-25, 5), rand(-30, 30)));
-      this.flareList.push({ m, pos: me.pos.clone(), vel: v, life: 3 });
+      const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar((i % 2 ? 1 : -1) * rand(25, 55));
+      const v = me.dir.clone().multiplyScalar(this.speed * 0.25).add(side).add(new THREE.Vector3(0, rand(-20, 10), 0));
+      this.flareList.push({ m, pos: from, vel: v, life: 4 });
     }
+    this.flareShield = 2.5;
     // Every missile chasing you goes after the flares instead!
     let fooled = 0;
-    for (const r of this.rockets) if (r.target === me && !r.flare) { r.flare = this.flareList[this.flareList.length - 1]; fooled++; }
+    for (const r of this.rockets) if (r.target === me && !r.flare) { r.flare = pick(this.flareList); fooled++; }
     if (fooled) this.toast("🎆 The missile went for the flares!", 1.6);
     this.sound("flare");
   }
@@ -1268,6 +1278,11 @@ export class JetGame {
       if (this.reloadT >= this.reloadTime) { this.reloadT = 0; this.missiles++; }
     }
     if (this.regen) me.hp = Math.min(me.max, me.hp + this.regen * dt);
+    this.flareShield -= dt;
+    if (this.flares < this.maxFlares) {
+      this.flareRecharge += dt;
+      if (this.flareRecharge >= 12) { this.flareRecharge = 0; this.flares++; }
+    }
     this.updateLock(me, dt);
   }
 
@@ -1445,6 +1460,12 @@ export class JetGame {
     for (const r of [...this.rockets]) {
       // Steer toward the target (or the flares that fooled it).
       let goal: THREE.Vector3 | null = null;
+      // Missiles coming at you get fooled by flares that are still burning nearby.
+      if (!r.flare && r.target === this.me && this.me && this.flareShield > 0) {
+        let best: Flare | null = null, bd = 400;
+        for (const f of this.flareList) { const d = f.pos.distanceTo(r.pos); if (d < bd) { bd = d; best = f; } }
+        if (best) { r.flare = best; this.toast("🎆 The missile went for the flares!", 1.4); }
+      }
       if (r.flare && r.flare.life > 0) goal = r.flare.pos;
       else if (!r.flare && r.target && !r.target.dead) goal = r.target.pos;
       if (goal) {
@@ -1461,7 +1482,8 @@ export class JetGame {
       let pop = r.life <= 0 || r.pos.y < this.ground(r.pos.x, r.pos.z);
       if (r.target === this.me && !r.flare && this.me) incoming = true;
       if (r.flare && r.pos.distanceTo(r.flare.pos) < 6) pop = true;
-      if (!pop) {
+      if (!pop && !r.flare) {
+        // (A missile chasing flares can't hit anyone, so it can't fly through you on the way!)
         for (const p of this.planes) {
           if (p.team === r.team || p.dead) continue;
           if (p.pos.distanceTo(r.pos) < p.radius + 3) {
@@ -1487,7 +1509,8 @@ export class JetGame {
       f.pos.addScaledVector(f.vel, dt);
       f.m.position.copy(f.pos);
       f.life -= dt;
-      if (Math.random() < 0.5) this.smoke(f.pos.clone(), SMOKE_MAT, 0.6);
+      f.m.scale.setScalar(1.6 + Math.random() * 1.2);
+      if (Math.random() < 0.7) this.smoke(f.pos.clone(), Math.random() < 0.5 ? SPARK_MAT : SMOKE_MAT, 0.9);
       if (f.life <= 0) {
         this.scene.remove(f.m);
         this.flareList.splice(this.flareList.indexOf(f), 1);
