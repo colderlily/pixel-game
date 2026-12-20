@@ -1818,7 +1818,7 @@ export class DragonGame {
     this.keys.clear();
     this.mouseFire = false;
     if (!p && this.playing && this.balloons.length === 0) {
-      // All balloons popped: a whole new batch of 40 floats back up.
+      // All balloons popped: a whole new batch floats back up.
       this.save.popped = [];
       this.spawnBalloons();
       this.writeSave();
