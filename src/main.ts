@@ -46,6 +46,8 @@ if (mode === "islands") {
   launch("Greenmeadow", () => import("./game/Game").then(({ Game }) => new Game(app)));
 } else if (mode === "dragon") {
   launch("Dragon Sky", () => import("./dragon/DragonGame").then(({ DragonGame }) => new DragonGame(app)));
+} else if (mode === "pizza") {
+  launch("Pizza Rush", () => import("./pizza/PizzaGame").then(({ PizzaGame }) => new PizzaGame(app)));
 } else if (mode === "sprout") {
   launch("Sprout's Sky Garden", () => import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app)));
 } else {
@@ -75,6 +77,7 @@ if (mode === "islands") {
   };
   button("🏝️", "Greenmeadow", "The blocky island adventure: quests, shops, bosses, dragons and the Starfall Isles.", "islands", "#3a9a6a");
   button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
+  button("🍕", "Pizza Rush", "NEW! Run your own pizza restaurant: make pizzas, serve customers, earn money and upgrade.", "pizza", "#e8803a");
   button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 5 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }
