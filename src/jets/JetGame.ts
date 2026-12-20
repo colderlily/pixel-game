@@ -53,7 +53,7 @@ const DIFFS = [
 interface Island { x: number; z: number; r: number; h: number; seed: number }
 interface Plane {
   g: THREE.Group; flames: THREE.Mesh[]; pos: THREE.Vector3; dir: THREE.Vector3; speed: number; hp: number; max: number;
-  team: 0 | 1; slot: number; boss: boolean; name: string; turn: number; fireT: number; missileT: number; breakT: number; wander: THREE.Vector3;
+  team: 0 | 1; slot: number; jet: JetDef | null; boss: boolean; name: string; turn: number; fireT: number; missileT: number; breakT: number; wander: THREE.Vector3;
   radius: number; bank: number; hitFlash: number; target: Plane | null; retargetT: number; dead: boolean;
 }
 interface Shot { pos: THREE.Vector3; vel: THREE.Vector3; life: number; team: 0 | 1; dmg: number; byMe: boolean }
@@ -263,6 +263,14 @@ export class JetGame {
   private mode: "title" | "play" | "pick" | "bail" | "dead" = "title";
   private paused = false;
   private def = JETS[0];
+  /** Jet 1 is the jet you picked; Jets 2-9 are all different kinds of jets. */
+  private slotJet(slot: number): JetDef {
+    return slot <= 1 ? this.def : JETS.filter((j) => j !== this.def)[(slot - 2) % (JETS.length - 1)];
+  }
+  /** The kind of jet you're flying right now. */
+  private get fly(): JetDef { return this.me?.jet ?? this.def; }
+  /** Max health for a jet you fly: its own health plus your armor upgrades. */
+  private maxFor(p: Plane): number { return (p.jet ?? this.def).hp + (this.maxHp - this.def.hp); }
   private diff = 1;
   private get k() { return DIFFS[this.diff].k; }
   private islands: Island[] = [];
@@ -509,7 +517,7 @@ export class JetGame {
   // --- Jets ---
   private addPlane(team: 0 | 1, pos: THREE.Vector3, dir: THREE.Vector3, name: string, slot = 0, boss = false): Plane {
     const model = boss ? jetModel(0, 0, true)
-      : team === 0 ? (slot > 0 ? jetModel(this.def.body, this.def.accent, false, this.def.shape) : jetModel(WING_BODY, WING_ACCENT))
+      : team === 0 ? (slot > 0 ? jetModel(this.slotJet(slot).body, this.slotJet(slot).accent, false, this.slotJet(slot).shape) : jetModel(WING_BODY, WING_ACCENT))
       : jetModel(pick([0xb8323a, 0x7a2228, 0x3a3a40]), pick([0xff6a2a, 0xffd23a, 0xd8d8d8]), false, pick(ENEMY_SHAPES));
     model.g.position.copy(pos);
     if (slot > 0) model.g.add(numberTag(slot));
@@ -519,7 +527,7 @@ export class JetGame {
     const max = boss ? (60 + b * 10) * (0.5 + 0.5 * k) : team === 1 ? Math.max(3, Math.round((9 + b) * (0.55 + 0.45 * k))) : slot > 0 ? 20 : 8;
     const p: Plane = {
       g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 40 : team === 1 ? Math.min(87, 65 + b * 2.2) * (0.82 + 0.18 * k) : 64,
-      hp: max, max, team, slot, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.65, 0.98 + b * 0.075) * (0.65 + 0.35 * k) : 0.95,
+      hp: max, max, team, slot, jet: slot > 0 ? this.slotJet(slot) : null, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.65, 0.98 + b * 0.075) * (0.65 + 0.35 * k) : 0.95,
       fireT: rand(1, 3), missileT: rand(8, 16), breakT: 0, wander: new THREE.Vector3(), radius: boss ? 22 : 6, bank: 0, hitFlash: 0,
       target: null, retargetT: 0, dead: false,
     };
@@ -538,15 +546,15 @@ export class JetGame {
     }
     const frac = p.hp / p.max;
     this.me = p;
-    p.max = this.maxHp;
-    p.hp = Math.max(1, frac * this.maxHp);
+    p.max = this.maxFor(p);
+    p.hp = Math.max(1, frac * p.max);
     this.yaw = Math.atan2(p.dir.x, p.dir.z);
     this.pitch = Math.asin(THREE.MathUtils.clamp(p.dir.y, -1, 1));
     this.speed = Math.max(p.speed, 60);
     this.lockOn = null;
     this.rollT = 0;
     if (msg) {
-      this.toast(`🔁 You jump into <b>${p.name}</b>!`, 1.8);
+      this.toast(`🔁 You jump into <b>${p.name}</b>${p.jet ? `: ${p.jet.emoji} ${p.jet.name}` : ""}!`, 1.8);
       this.sound("power");
     }
   }
@@ -628,7 +636,7 @@ export class JetGame {
     this.div({ fontSize: "62px", fontWeight: "900", textShadow: "0 4px 0 #2a5ad8, 0 8px 16px rgba(0,0,0,0.5)" }, m, "✈️ Sky Aces");
     this.div({ fontSize: "20px", maxWidth: "780px", textAlign: "center", lineHeight: "1.55", background: "rgba(0,0,0,0.35)", padding: "14px 20px", borderRadius: "16px" }, m,
       `<b>🟦 Your team: ${FLYABLE + WINGMEN} jets &nbsp; VS &nbsp; 🟥 Enemy team: ${ENEMIES} jets!</b><br>` +
-      `You can fly <b>Jets 1 to 9</b>: press <b>1</b>-<b>9</b> (or <b>Tab</b>) to jump into one. The other ${WINGMEN} wingmen fight on their own.<br>` +
+      `You fly <b>Jet 1</b> (the jet you pick). <b>Jets 2 to 9</b> are all different kinds of jets: press <b>1</b>-<b>9</b> (or <b>Tab</b>) to jump into one. The other ${WINGMEN} wingmen fight on their own.<br>` +
       "Shoot down every enemy jet to win. If Jets 1 to 9 all go down, you jump into a random jet on your team. If your <b>whole team</b> goes down, you <b>bail out</b> 🪂<br><br>" +
       "🖱️ <b>Mouse</b> steers (click to grab it) · or <b>arrow keys</b> up/down, <b>A/D</b> turn<br>" +
       "🔫 <b>Left click</b> or <b>Space</b> guns · 🚀 <b>W</b>, <b>Right click</b> or <b>F</b> missile (wait for <b style='color:#ffd23a'>LOCKED</b>!)<br>" +
@@ -903,8 +911,8 @@ export class JetGame {
     window.addEventListener("mouseup", (e) => { if (e.button === 0) this.mouseFire = false; });
     window.addEventListener("mousemove", (e) => {
       if (document.pointerLockElement !== c || this.mode !== "play" || this.paused || !this.me) return;
-      this.yaw -= e.movementX * 0.0022 * this.def.turn;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022 * this.def.turn, -1.2, 1.2);
+      this.yaw -= e.movementX * 0.0022 * this.fly.turn;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022 * this.fly.turn, -1.2, 1.2);
     });
     document.addEventListener("pointerlockchange", () => {
       if (!document.pointerLockElement && this.mode === "play" && !this.paused) this.showPause();
@@ -1212,7 +1220,7 @@ export class JetGame {
 
   private flyMe(me: Plane, dt: number) {
     const k = this.keys;
-    const tr = 1.35 * this.def.turn;
+    const tr = 1.35 * this.fly.turn;
     let turn = 0;
     if (k.has("KeyA") || k.has("ArrowLeft")) turn += 1;
     if (k.has("KeyD") || k.has("ArrowRight")) turn -= 1;
@@ -1231,7 +1239,7 @@ export class JetGame {
     // Speed and boost.
     const boosting = (k.has("ShiftLeft") || k.has("ShiftRight")) && this.boost > 0;
     this.boost = THREE.MathUtils.clamp(this.boost + (boosting ? -0.35 : 0.15) * dt, 0, 1);
-    const want = (boosting ? 125 : 72) * this.def.speed * this.speedMul;
+    const want = (boosting ? 125 : 72) * this.fly.speed * this.speedMul;
     this.speed += (want - this.speed) * Math.min(1, dt * 2);
     me.speed = this.speed;
     me.dir.copy(this.fwd());
@@ -1260,7 +1268,7 @@ export class JetGame {
     if (this.trailT <= 0 && (boosting || Math.abs(turn) > 0 || Math.abs(this.pitch) > 0.5)) {
       this.trailT = 0.025;
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      const span = 4.8 * this.def.shape.span + 0.6;
+      const span = 4.8 * this.fly.shape.span + 0.6;
       for (const sd of [-1, 1]) this.trail(me.pos.clone().addScaledVector(right, sd * span).addScaledVector(me.dir, -2));
     }
     me.hitFlash -= dt;
@@ -1270,7 +1278,7 @@ export class JetGame {
     this.gunT -= dt;
     this.flareT -= dt;
     if ((k.has("Space") || this.mouseFire) && this.gunT <= 0) {
-      this.gunT = 1 / this.fireRate;
+      this.gunT = 1 / (this.fireRate * (this.fly.guns / this.def.guns));
       this.fireGuns(me);
     }
     if (this.missiles < this.maxMissiles) {
@@ -1554,13 +1562,13 @@ export class JetGame {
     for (let n = 1; n <= FLYABLE; n++) {
       const bg = me?.slot === n ? "#ffd23a" : alive.has(n) ? "#2a5ad8" : "#555";
       const fg = me?.slot === n ? "#000" : alive.has(n) ? "#fff" : "#999";
-      row += `<span style="display:inline-block;width:24px;height:24px;line-height:24px;margin-left:3px;border-radius:6px;font-size:16px;text-align:center;background:${bg};color:${fg};${alive.has(n) ? "" : "text-decoration:line-through"}">${n}</span>`;
+      row += `<span title="${this.slotJet(n).name}" style="display:inline-block;width:24px;height:24px;line-height:24px;margin-left:3px;border-radius:6px;font-size:16px;text-align:center;background:${bg};color:${fg};${alive.has(n) ? "" : "text-decoration:line-through"}">${n}</span>`;
     }
     this.ui.teams.innerHTML = `<span style="color:#7ab8ff">🟦 Your team: ${blue}</span><br><span style="color:#ff8a7a">🟥 Enemies: ${red}</span>` +
-      `<div style="font-size:15px;margin-top:4px">Your jets (press 1-9):</div><div>${row}</div>`;
+      `<div style="font-size:15px;margin-top:4px">Your jets (press 1-9):</div><div>${row}</div><div style="font-size:13px;letter-spacing:9px;margin-right:-6px">${Array.from({ length: FLYABLE }, (_, i) => this.slotJet(i + 1).emoji).join("")}</div>`;
     const bossE = this.planes.find((e) => e.boss);
     this.ui.hud.innerHTML = `✈️ Battle ${this.battle} · ${DIFFS[this.diff].emoji} ${DIFFS[this.diff].name} · ⭐ ${this.score}<br>💥 You shot down: ${this.kills}` +
-      (me ? `<br><small>Flying: ${me.name}</small>` : `<br><small>Jumping into another jet...</small>`) +
+      (me ? `<br><small>Flying: ${me.name}${me.jet ? ` · ${me.jet.emoji} ${me.jet.name}` : ""}</small>` : `<br><small>Jumping into another jet...</small>`) +
       (bossE ? `<br>🏰 Sky Fortress <span style="display:inline-block;width:150px;height:12px;background:rgba(0,0,0,0.5);border:2px solid #fff;border-radius:6px;overflow:hidden;vertical-align:middle"><span style="display:block;height:100%;width:${(bossE.hp / bossE.max) * 100}%;background:#ff3a3a"></span></span>` : "");
     this.drawRadar();
     if (!me) return;
