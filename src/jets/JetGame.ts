@@ -45,6 +45,7 @@ interface Progress {
 const DIFFS = [
   { name: "Really Easy", emoji: "🍼", color: "#5ad85a", k: 0.45 },
   { name: "Easy", emoji: "🙂", color: "#3aa8d8", k: 0.75 },
+  { name: "Medium", emoji: "😐", color: "#8a8ad8", k: 0.9 },
   { name: "Hard", emoji: "😤", color: "#e8a030", k: 1.05 },
   { name: "Very Hard", emoji: "😈", color: "#d8483a", k: 1.35 },
   { name: "World Ending", emoji: "☠️", color: "#5a1a6a", k: 1.8 },
@@ -334,6 +335,14 @@ export class JetGame {
 
   constructor(host: HTMLElement) {
     try {
+      // Old saves had no Medium level: move Hard and up one step so they stay the same.
+      if (localStorage.getItem("sky-aces-diffv") !== "2") {
+        const old = localStorage.getItem(DIFF_KEY);
+        if (old !== null && Number(old) >= 2) localStorage.setItem(DIFF_KEY, String(Number(old) + 1));
+        const sv = localStorage.getItem(SAVE_KEY);
+        if (sv) { const o = JSON.parse(sv); if (o.diff >= 2) { o.diff++; localStorage.setItem(SAVE_KEY, JSON.stringify(o)); } }
+        localStorage.setItem("sky-aces-diffv", "2");
+      }
       this.best = Number(localStorage.getItem(BEST_KEY)) || 0;
       const d = Number(localStorage.getItem(DIFF_KEY));
       if (d >= 0 && d < DIFFS.length && localStorage.getItem(DIFF_KEY) !== null) this.diff = d;
