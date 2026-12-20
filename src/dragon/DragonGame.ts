@@ -14,7 +14,7 @@ const SAVE_KEY = "dragon-sky-v1";
 /** Shown on the title screen so you can tell if you have the newest version. */
 const VERSION = "Version 1";
 const EGGS_TOTAL = 8;
-const BALLOONS = 40;
+const BALLOONS = 30;
 const BALLOON_EGG = 20;
 const BOSS_EGGS = 4;
 const BOSS_HP = 200;
@@ -2093,7 +2093,7 @@ export class DragonGame {
       if (on) b.style.outline = "4px solid #ffe040";
     });
     this.el("div", { fontSize: "15px", opacity: "0.85", lineHeight: "1.6" },
-      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Press <b>R</b> to call them back or <b>T</b> to split them up!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 of the 40 goblin balloons (pop all 40, then pause and come back for 40 more!), and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
+      "🐉 <b>Your dragon team:</b> the 4 dragons you are not can split up to hunt goblins on their own, or fly next to you. Press <b>R</b> to call them back or <b>T</b> to split them up!<br>🥚 <b>Where are the eggs?</b> 3 ring races (green start rings), 3 sky islands, pop 20 of the 30 goblin balloons (pop all 30, then pause and come back for 30 more!), and the Thunder Zeppelin (it shows up after 4 eggs).<br>❤️ Fly low over your nest to heal. 🦶 Fly low and level over flat ground to land, then walk onto the ✨🥚 golden egg in your nest. Each dragon can get one free level up from a golden egg!", box);
   }
 
   private showWin() {
