@@ -346,10 +346,10 @@ export class JetGame {
     if (slot > 0) model.g.add(numberTag(slot));
     this.scene.add(model.g);
     const b = this.battle;
-    const max = boss ? 60 + b * 10 : team === 1 ? 9 + b : slot > 0 ? 12 : 8;
+    const max = boss ? 60 + b * 10 : team === 1 ? 9 + b : slot > 0 ? 20 : 8;
     const p: Plane = {
-      g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 38 : team === 1 ? Math.min(82, 60 + b * 2) : 64,
-      hp: max, max, team, slot, boss, name, turn: boss ? 0.35 : team === 1 ? Math.min(1.5, 0.8 + b * 0.07) : 0.95,
+      g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 40 : team === 1 ? Math.min(92, 70 + b * 2.5) : 64,
+      hp: max, max, team, slot, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.8, 1.15 + b * 0.08) : 0.95,
       fireT: rand(1, 3), missileT: rand(8, 16), breakT: 0, wander: new THREE.Vector3(), radius: boss ? 22 : 6, bank: 0, hitFlash: 0,
       target: null, retargetT: 0, dead: false,
     };
@@ -362,8 +362,8 @@ export class JetGame {
     if (this.me && this.me !== p) {
       // The jet you leave keeps flying on its own.
       const old = this.me;
-      old.hp = Math.max(1, (old.hp / old.max) * 12);
-      old.max = 12;
+      old.hp = Math.max(1, (old.hp / old.max) * 20);
+      old.max = 20;
       old.g.visible = true;
     }
     const frac = p.hp / p.max;
@@ -460,8 +460,8 @@ export class JetGame {
       `<b>🟦 Your team: ${FLYABLE + WINGMEN} jets &nbsp; VS &nbsp; 🟥 Enemy team: ${ENEMIES} jets!</b><br>` +
       `You can fly <b>Jets 1 to 9</b>: press <b>1</b>-<b>9</b> (or <b>Tab</b>) to jump into one. The other ${WINGMEN} wingmen fight on their own.<br>` +
       "Shoot down every enemy jet to win. If Jets 1 to 9 all get shot down, you <b>bail out</b> 🪂<br><br>" +
-      "🖱️ <b>Mouse</b> steers (click to grab it) · or <b>W/S</b> up/down, <b>A/D</b> turn<br>" +
-      "🔫 <b>Left click</b> or <b>Space</b> guns · 🚀 <b>Right click</b> or <b>F</b> missile (wait for <b style='color:#ffd23a'>LOCKED</b>!)<br>" +
+      "🖱️ <b>Mouse</b> steers (click to grab it) · or <b>arrow keys</b> up/down, <b>A/D</b> turn<br>" +
+      "🔫 <b>Left click</b> or <b>Space</b> guns · 🚀 <b>W</b>, <b>Right click</b> or <b>F</b> missile (wait for <b style='color:#ffd23a'>LOCKED</b>!)<br>" +
       "🎆 <b>X</b> flares · 🌀 <b>Q/E</b> barrel roll · 💨 <b>Shift</b> boost · ⏸️ <b>P</b> pause");
     this.div({ fontSize: "24px", fontWeight: "900" }, m, "Pick your jet:");
     const row = this.div({ display: "flex", gap: "14px", flexWrap: "wrap", justifyContent: "center" }, m);
@@ -639,7 +639,7 @@ export class JetGame {
       if (num) this.switchTo(Number(num[2]));
       if (e.code === "Tab" || e.code === "KeyC") this.cycleJet();
       if (!this.me) return;
-      if (e.code === "KeyF") this.fireMissile();
+      if (e.code === "KeyF" || e.code === "KeyW") this.fireMissile();
       if (e.code === "KeyX" || e.code === "KeyR") this.dropFlares();
       if (e.code === "KeyQ") this.barrelRoll(1);
       if (e.code === "KeyE") this.barrelRoll(-1);
@@ -712,7 +712,7 @@ export class JetGame {
     if (team === 1) g.scale.setScalar(1.6);
     g.position.copy(from);
     this.scene.add(g);
-    this.rockets.push({ g, pos: from.clone(), dir: dir.clone(), speed: byMe ? 190 : 118, team, byMe, target, flare: null, life: byMe ? 5 : 7, smokeT: 0, turn: byMe ? 3.2 : 1.35 });
+    this.rockets.push({ g, pos: from.clone(), dir: dir.clone(), speed: byMe ? 190 : 128, team, byMe, target, flare: null, life: byMe ? 5 : 7, smokeT: 0, turn: byMe ? 3.2 : 1.75 });
   }
   private dropFlares() {
     const me = this.me;
@@ -943,8 +943,8 @@ export class JetGame {
     if (k.has("KeyA") || k.has("ArrowLeft")) turn += 1;
     if (k.has("KeyD") || k.has("ArrowRight")) turn -= 1;
     this.yaw += turn * tr * dt;
-    if (k.has("KeyW") || k.has("ArrowUp")) this.pitch += tr * dt;
-    if (k.has("KeyS") || k.has("ArrowDown")) this.pitch -= tr * dt;
+    if (k.has("ArrowUp")) this.pitch += tr * dt;
+    if (k.has("ArrowDown")) this.pitch -= tr * dt;
     this.pitch = THREE.MathUtils.clamp(this.pitch, -1.2, 1.2);
     // Turn back at the edge of the map.
     if (Math.hypot(me.pos.x, me.pos.z) > WORLD_R) {
@@ -1054,7 +1054,7 @@ export class JetGame {
       for (const o of this.planes) {
         if (o.team === p.team) continue;
         let d = o.pos.distanceTo(p.pos);
-        if (o === this.me) d *= 0.8;
+        if (o === this.me) d *= p.team === 1 ? 0.55 : 1;
         if (d < bd) { bd = d; best = o; }
       }
       p.target = best;
@@ -1064,6 +1064,15 @@ export class JetGame {
     p.breakT -= dt;
     const toT = tgt ? tgt.pos.clone().sub(p.pos) : new THREE.Vector3();
     const dist = toT.length();
+    // Smart enemies: if you get on their tail, they dodge and weave!
+    const me = this.me;
+    if (p.team === 1 && !p.boss && me && p.breakT <= 0 && Math.random() < dt * 2) {
+      const fromMe = p.pos.clone().sub(me.pos);
+      if (fromMe.length() < 320 && me.dir.angleTo(fromMe.normalize()) < 0.3) {
+        p.breakT = rand(0.8, 1.6);
+        p.wander.copy(p.pos).addScaledVector(p.dir, 150).add(new THREE.Vector3(rand(-200, 200), rand(-80, 80), rand(-200, 200)));
+      }
+    }
     if (tgt && !p.boss && dist < 60 && p.breakT <= 0) {
       p.breakT = rand(2, 3.5);
       p.wander.copy(p.pos).add(new THREE.Vector3(rand(-300, 300), rand(-40, 80), rand(-300, 300)));
@@ -1103,16 +1112,15 @@ export class JetGame {
         this.shoot(from, aim, 260, p.team, 4, false);
       }
     } else if (p.fireT <= 0 && facing < 0.2 && dist < 320) {
-      p.fireT = 0.3;
-      const spread = tgt === this.me ? 0.06 : 0.05;
+      p.fireT = p.team === 1 ? 0.2 : 0.3;
+      const spread = p.team === 1 ? (tgt === this.me ? 0.035 : 0.04) : 0.05;
       const aim = toT.clone().normalize().add(new THREE.Vector3(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
       this.shoot(p.pos.clone().addScaledVector(p.dir, 6), aim, 330, p.team, 3, false);
     } else if (p.fireT <= 0) p.fireT = 0.1;
-    // Missiles (the enemy starts using them in battle 2).
+    // Missiles.
     p.missileT -= dt;
-    const canMissile = p.boss || p.team === 0 || this.battle >= 2;
-    if (canMissile && p.missileT <= 0 && dist < 520 && (p.boss || facing < 0.6)) {
-      p.missileT = p.boss ? rand(4, 6) : p.team === 0 ? rand(14, 22) : rand(10, 18);
+    if (p.missileT <= 0 && dist < 520 && (p.boss || facing < 0.6)) {
+      p.missileT = p.boss ? rand(3, 5) : p.team === 0 ? rand(14, 22) : rand(7, 13);
       this.launchMissile(p.pos.clone().addScaledVector(p.dir, 5), toT.clone().normalize(), p.team, tgt, false);
       if (tgt === this.me) this.sound("warn");
     }
@@ -1134,7 +1142,7 @@ export class JetGame {
         this.seg.closestPointToPoint(p.pos, true, this.close);
         if (this.close.distanceTo(p.pos) < (p === this.me ? 4.5 : p.boss ? p.radius : 4.5)) {
           // Computer jets shooting computer jets do less damage, so the battle lasts longer.
-          const dmg = p === this.me || s.byMe ? s.dmg : 0.35;
+          const dmg = p === this.me || s.byMe ? s.dmg : s.team === 1 ? 0.45 : 0.3;
           this.hurt(p, dmg, s.byMe, true);
           if (s.byMe) this.smoke(this.close.clone(), BOOM_MATS[1], 0.8);
           hit = true;
