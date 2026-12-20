@@ -6,22 +6,37 @@
 import * as THREE from "three";
 import { glow, inked, toon } from "../sprout/look";
 import { bake } from "../dragon/models";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 // --- Jets you can fly -------------------------------------------------------------------------
-interface JetDef { id: string; name: string; emoji: string; desc: string; body: number; accent: number; hp: number; speed: number; turn: number; missiles: number }
+interface Shape { span: number; sweep: number; twin: boolean; canard: boolean; long: number }
+interface JetDef {
+  id: string; name: string; emoji: string; desc: string; body: number; accent: number;
+  hp: number; speed: number; turn: number; missiles: number; flares: number; guns: number; shape: Shape;
+}
+const BASIC: Shape = { span: 1, sweep: 0.42, twin: false, canard: false, long: 1 };
 const JETS: JetDef[] = [
-  { id: "falcon", name: "Falcon", emoji: "🦅", desc: "Good at everything", body: 0xd8e0ea, accent: 0x2a5ad8, hp: 100, speed: 1, turn: 1, missiles: 6 },
-  { id: "hornet", name: "Hornet", emoji: "🐝", desc: "Super fast and turns sharp, but fragile", body: 0xf0c030, accent: 0x2a2a2a, hp: 75, speed: 1.15, turn: 1.25, missiles: 5 },
-  { id: "rhino", name: "Rhino", emoji: "🦏", desc: "Slow but super tough, with extra missiles", body: 0x5a7a4a, accent: 0xc8a050, hp: 150, speed: 0.9, turn: 0.85, missiles: 9 },
+  { id: "striker", name: "Striker", emoji: "✈️", desc: "Good at everything", body: 0xd8e0ea, accent: 0x2a5ad8, hp: 100, speed: 1, turn: 1, missiles: 6, flares: 3, guns: 1, shape: BASIC },
+  { id: "razor", name: "Razor", emoji: "💨", desc: "Super fast and turns sharp, but fragile", body: 0xf0c030, accent: 0x2a2a2a, hp: 75, speed: 1.15, turn: 1.25, missiles: 5, flares: 3, guns: 1, shape: { span: 0.85, sweep: 0.6, twin: false, canard: true, long: 0.95 } },
+  { id: "ironclad", name: "Ironclad", emoji: "🔩", desc: "Slow but super tough, with extra missiles", body: 0x5a7a4a, accent: 0xc8a050, hp: 150, speed: 0.9, turn: 0.85, missiles: 9, flares: 3, guns: 1, shape: { span: 1.2, sweep: 0.2, twin: true, canard: false, long: 1.1 } },
+  { id: "phantom", name: "Phantom", emoji: "👻", desc: "Sneaky stealth jet with lots of flares", body: 0x2a2a35, accent: 0x8a4ae8, hp: 85, speed: 1.1, turn: 1.1, missiles: 6, flares: 7, guns: 1, shape: { span: 1.1, sweep: 0.75, twin: true, canard: false, long: 1 } },
+  { id: "shredder", name: "Shredder", emoji: "🔫", desc: "Super fast guns that shred enemies", body: 0x3a8a4a, accent: 0x1a1a1a, hp: 90, speed: 1.05, turn: 1.15, missiles: 4, flares: 3, guns: 1.6, shape: { span: 0.95, sweep: 0.5, twin: false, canard: true, long: 1.05 } },
+  { id: "thunder", name: "Thunderbolt", emoji: "⚡", desc: "Missile master: carries 14 missiles", body: 0xf0f0f0, accent: 0xd8283a, hp: 115, speed: 0.95, turn: 0.95, missiles: 14, flares: 3, guns: 0.85, shape: { span: 1.25, sweep: 0.3, twin: true, canard: true, long: 1.05 } },
+  { id: "comet", name: "Comet", emoji: "☄️", desc: "The fastest jet in the sky!", body: 0xff8a2a, accent: 0xffe040, hp: 70, speed: 1.35, turn: 1.05, missiles: 5, flares: 3, guns: 1, shape: { span: 0.75, sweep: 0.8, twin: false, canard: false, long: 1.25 } },
+  { id: "titan", name: "Titan", emoji: "🛡️", desc: "A flying tank. Hard to shoot down", body: 0x6a6a72, accent: 0xd8a830, hp: 210, speed: 0.8, turn: 0.75, missiles: 7, flares: 4, guns: 1.15, shape: { span: 1.4, sweep: 0.15, twin: true, canard: false, long: 1.2 } },
+  { id: "blizzard", name: "Blizzard", emoji: "❄️", desc: "Turns the sharpest of all jets", body: 0xe8f8ff, accent: 0x3ac8e8, hp: 95, speed: 1.05, turn: 1.45, missiles: 6, flares: 4, guns: 1, shape: { span: 1.05, sweep: 0.45, twin: true, canard: true, long: 0.95 } },
+  { id: "inferno", name: "Inferno", emoji: "🔥", desc: "Hot guns and lots of missiles", body: 0xc8281a, accent: 0xffa020, hp: 95, speed: 1.05, turn: 1.05, missiles: 9, flares: 3, guns: 1.3, shape: { span: 1, sweep: 0.55, twin: false, canard: true, long: 1.1 } },
 ];
 const FLYABLE = 9; // Jets 1-9: you can jump into these
-const WINGMEN = 116; // the rest of your team flies on its own
-const ENEMIES = 125;
+const WINGMEN = 41; // the rest of your team flies on its own
+const ENEMIES = 50;
 const WING_BODY = 0x8aa8c8, WING_ACCENT = 0x2a5ad8;
+const ENEMY_SHAPES: Shape[] = [BASIC, { span: 1.1, sweep: 0.3, twin: true, canard: false, long: 1.05 }, { span: 0.9, sweep: 0.65, twin: false, canard: true, long: 1 }];
 const WORLD_R = 3600;
 const BEST_KEY = "sky-aces-best";
 
-interface Island { x: number; z: number; r: number; h: number }
+interface Island { x: number; z: number; r: number; h: number; seed: number }
 interface Plane {
   g: THREE.Group; flames: THREE.Mesh[]; pos: THREE.Vector3; dir: THREE.Vector3; speed: number; hp: number; max: number;
   team: 0 | 1; slot: number; boss: boolean; name: string; turn: number; fireT: number; missileT: number; breakT: number; wander: THREE.Vector3;
@@ -43,9 +58,12 @@ const FLARE_GEO = new THREE.SphereGeometry(0.6, 6, 4);
 const BIT_GEO = new THREE.SphereGeometry(1, 6, 4);
 const BOOM_MATS = [glow(0xffd23a, 0.95), glow(0xff8a2a, 0.9), glow(0xff3a1a, 0.85), glow(0x4a4a4a, 0.55)];
 const SMOKE_MAT = glow(0xdddddd, 0.45);
+const TRAIL_MAT = glow(0xffffff, 0.35);
 const SPLASH_MAT = glow(0xe0f4ff, 0.7);
 const FLAME_MAT = glow(0xffa030, 0.85);
 const MAX_SHOTS = 3000;
+const HAZE = 0xcfe4f6;
+const SUN_DIR = new THREE.Vector3(0.45, 0.55, 0.7).normalize();
 const MAX_BITS = 900;
 
 // --- Models (every jet's nose points along +Z) -------------------------------------------------
@@ -55,23 +73,71 @@ function part(geo: THREE.BufferGeometry, color: number, x: number, y: number, z:
   parent.add(m);
   return m;
 }
-function jetParts(body: number, accent: number): THREE.Group {
+const metalCache = new Map<number, THREE.MeshStandardMaterial>();
+function metal(color: number, rough = 0.42): THREE.MeshStandardMaterial {
+  let m = metalCache.get(color * 10 + Math.round(rough * 10));
+  if (!m) metalCache.set(color * 10 + Math.round(rough * 10), (m = new THREE.MeshStandardMaterial({ color, metalness: 0.55, roughness: rough })));
+  return m;
+}
+function mpart(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+/** A swept wing shaped like a real jet wing (thick at the body, pointy at the tip). */
+function wingGeo(span: number, root: number, tip: number, sweep: number, thick: number): THREE.BufferGeometry {
+  const sh = new THREE.Shape();
+  sh.moveTo(0, root / 2);
+  sh.lineTo(span, root / 2 - sweep * span);
+  sh.lineTo(span, root / 2 - sweep * span - tip);
+  sh.lineTo(0, -root / 2);
+  sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false });
+  g.rotateX(Math.PI / 2);
+  g.translate(0, thick / 2, 0);
+  return g;
+}
+function jetParts(body: number, accent: number, shape: Shape = BASIC): THREE.Group {
   const inner = new THREE.Group();
-  part(new THREE.CylinderGeometry(0.75, 0.9, 8, 12), body, 0, 0, 0, inner).rotation.x = Math.PI / 2;
-  part(new THREE.ConeGeometry(0.75, 3.2, 12), body, 0, 0, 5.6, inner).rotation.x = Math.PI / 2;
-  part(new THREE.ConeGeometry(0.3, 1, 8), accent, 0, 0, 7.4, inner, false).rotation.x = Math.PI / 2;
-  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), toon(0x6ad8ff, { emissive: 0x1a4a6a }));
-  glass.scale.set(0.9, 0.8, 2.2);
-  glass.position.set(0, 0.6, 2.6);
+  const B = metal(body), A = metal(accent), dark = metal(0x2a2a30, 0.6);
+  const L = shape.long;
+  mpart(new THREE.CylinderGeometry(0.75, 0.9, 8 * L, 14), B, 0, 0, 0, inner).rotation.x = Math.PI / 2;
+  mpart(new THREE.ConeGeometry(0.75, 3.4, 14), B, 0, 0, 4 * L + 1.7, inner).rotation.x = Math.PI / 2;
+  mpart(new THREE.ConeGeometry(0.28, 1, 10), A, 0, 0, 4 * L + 3.6, inner).rotation.x = Math.PI / 2;
+  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.6, 14, 10), new THREE.MeshStandardMaterial({ color: 0x2a5a8a, metalness: 0.9, roughness: 0.08, emissive: 0x0a2a4a }));
+  glass.scale.set(0.9, 0.8, 2.3);
+  glass.position.set(0, 0.62, 2.6 * L);
   inner.add(glass);
+  // Air intakes on the sides.
+  for (const s of [-1, 1]) mpart(new THREE.BoxGeometry(0.5, 0.8, 2.2), dark, s * 0.85, -0.1, 1.2 * L, inner);
   for (const s of [-1, 1]) {
-    part(new THREE.BoxGeometry(4.4, 0.18, 2.6), body, s * 2.6, -0.1, -0.6, inner).rotation.y = s * 0.42;
-    part(new THREE.BoxGeometry(1.2, 0.2, 1.4), accent, s * 4.2, -0.08, -1.4, inner, false).rotation.y = s * 0.42;
-    part(new THREE.BoxGeometry(0.16, 2, 1.7), accent, s * 0.65, 1.15, -3.3, inner).rotation.z = -s * 0.3;
-    part(new THREE.BoxGeometry(1.9, 0.14, 1.2), body, s * 1.4, 0, -3.6, inner);
-    part(new THREE.CylinderGeometry(0.16, 0.16, 1.8, 8), 0xf0f0f0, s * 2.4, -0.4, -0.2, inner, false).rotation.x = Math.PI / 2;
+    const w = mpart(wingGeo(4.6 * shape.span, 3.6, 1.0, shape.sweep, 0.16), B, s * 0.6, -0.12, -0.4 * L, inner);
+    if (s < 0) w.scale.x = -1;
+    const tip = mpart(new THREE.BoxGeometry(0.12, 0.12, 1.2), A, s * (0.6 + 4.6 * shape.span), -0.05, -0.4 * L + 1.2 - shape.sweep * 4.6 * shape.span, inner);
+    tip.castShadow = false;
+    const stab = mpart(wingGeo(1.9 * shape.span, 1.6, 0.6, 0.5, 0.12), B, s * 0.5, 0, -3.4 * L, inner);
+    if (s < 0) stab.scale.x = -1;
+    if (shape.canard) {
+      const c = mpart(wingGeo(1.1, 0.9, 0.35, 0.5, 0.1), A, s * 0.6, 0.1, 3 * L, inner);
+      if (s < 0) c.scale.x = -1;
+    }
+    // Tail fins: two leaning fins, or one tall fin.
+    if (shape.twin) {
+      const fin = mpart(wingGeo(2, 1.9, 0.8, 0.5, 0.14), A, s * 0.7, 0.4, -3.1 * L, inner);
+      fin.rotation.z = s > 0 ? Math.PI / 2 - 0.35 : -Math.PI / 2 + 0.35;
+      if (s < 0) fin.scale.y = -1;
+    }
+    mpart(new THREE.CylinderGeometry(0.14, 0.14, 2, 8), metal(0xf0f0f0), s * 2.4 * shape.span, -0.42, -0.2, inner).rotation.x = Math.PI / 2;
   }
-  part(new THREE.CylinderGeometry(0.62, 0.72, 0.9, 12), 0x3a3a42, 0, 0, -4.4, inner).rotation.x = Math.PI / 2;
+  if (!shape.twin) {
+    const fin = mpart(wingGeo(2.2, 2.2, 0.9, 0.6, 0.16), A, 0, 0.5, -3.1 * L, inner);
+    fin.rotation.z = Math.PI / 2;
+  }
+  // Engine nozzles.
+  for (const x of shape.twin ? [-0.42, 0.42] : [0]) {
+    mpart(new THREE.CylinderGeometry(shape.twin ? 0.42 : 0.62, shape.twin ? 0.5 : 0.72, 1, 14, 1, true), dark, x, 0, -4 * L - 0.4, inner).rotation.x = Math.PI / 2;
+  }
   return inner;
 }
 function fortressParts(): THREE.Group {
@@ -93,17 +159,18 @@ function fortressParts(): THREE.Group {
 }
 /** Jet models are merged into a few meshes and shared, so 50 jets can fly without slowing down. */
 const modelCache = new Map<string, THREE.Group>();
-function jetModel(body: number, accent: number, boss = false): { g: THREE.Group; flames: THREE.Mesh[] } {
-  const key = boss ? "boss" : `${body}|${accent}`;
+function jetModel(body: number, accent: number, boss = false, shape: Shape = BASIC): { g: THREE.Group; flames: THREE.Mesh[] } {
+  const key = boss ? "boss" : `${body}|${accent}|${JSON.stringify(shape)}`;
   let base = modelCache.get(key);
   if (!base) {
-    base = bake(boss ? fortressParts() : jetParts(body, accent));
+    base = bake(boss ? fortressParts() : jetParts(body, accent, shape));
     modelCache.set(key, base);
   }
   const g = new THREE.Group();
   g.add(base.clone());
   const flames: THREE.Mesh[] = [];
-  const spots = boss ? [-6.5, -3.5, 3.5, 6.5].map((x) => [x * 3.2, -1.6, -6.4, 1.6]) : [[0, 0, -6, 1]];
+  const tail = -4 * shape.long - 1.9;
+  const spots = boss ? [-6.5, -3.5, 3.5, 6.5].map((x) => [x * 3.2, -1.6, -6.4, 1.6]) : shape.twin ? [[-0.42, 0, tail, 0.72], [0.42, 0, tail, 0.72]] : [[0, 0, tail, 1]];
   for (const [x, y, z, s] of spots) {
     const f = new THREE.Mesh(new THREE.ConeGeometry(0.55 * s, 2.6 * s, 10), FLAME_MAT);
     f.rotation.x = -Math.PI / 2;
@@ -243,13 +310,20 @@ export class JetGame {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     host.appendChild(this.renderer.domElement);
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh" });
-    const sky = 0x9acef0;
-    this.scene.background = new THREE.Color(sky);
-    this.scene.fog = new THREE.Fog(sky, 700, 3800);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a6a8a, 1.3));
-    const sun = new THREE.DirectionalLight(0xfff4e0, 1.7);
-    sun.position.set(300, 500, 200);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.scene.background = new THREE.Color(HAZE);
+    this.scene.fog = new THREE.Fog(HAZE, 700, 4200);
+    this.scene.add(new THREE.HemisphereLight(0xdfefff, 0x4a6a5a, 1.2));
+    const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
+    sun.position.copy(SUN_DIR).multiplyScalar(500);
     this.scene.add(sun);
+    // Reflections so the jets look shiny and metal.
+    try {
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = 0.6;
+    } catch { /* no reflections, that's ok */ }
     this.buildWorld();
     // All bullets are drawn with two instanced meshes (your team yellow, enemies red).
     for (const color of [0xffe060, 0xff4a3a]) {
@@ -268,61 +342,132 @@ export class JetGame {
   }
 
   // --- The world ---
+  private sky!: THREE.Mesh;
+  private sunGlow!: THREE.Sprite;
+  private waves!: THREE.CanvasTexture;
   private buildWorld() {
     const s = this.scene;
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), toon(0x2a7ab8));
+    // A sky that fades from deep blue on top to hazy white at the horizon.
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(6500, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: new THREE.Color(0x1f5fc8) }, bottom: { value: new THREE.Color(HAZE) } },
+      vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: "uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = clamp(vP.y * 1.4 + 0.02, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, pow(h, 0.6)), 1.0); }",
+    }));
+    this.sky.renderOrder = -1;
+    s.add(this.sky);
+    // The sun.
+    const sc = document.createElement("canvas");
+    sc.width = sc.height = 128;
+    const sg = sc.getContext("2d")!;
+    const grad = sg.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, "rgba(255,255,240,1)");
+    grad.addColorStop(0.12, "rgba(255,250,220,1)");
+    grad.addColorStop(0.3, "rgba(255,230,160,0.35)");
+    grad.addColorStop(1, "rgba(255,220,150,0)");
+    sg.fillStyle = grad;
+    sg.fillRect(0, 0, 128, 128);
+    this.sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(sc), fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }));
+    this.sunGlow.scale.setScalar(1400);
+    s.add(this.sunGlow);
+    // Shiny ocean with little moving waves.
+    const wc = document.createElement("canvas");
+    wc.width = wc.height = 128;
+    const wg = wc.getContext("2d")!;
+    wg.fillStyle = "#808080";
+    wg.fillRect(0, 0, 128, 128);
+    for (let k = 0; k < 260; k++) {
+      wg.fillStyle = Math.random() < 0.5 ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.25)";
+      wg.beginPath();
+      wg.ellipse(Math.random() * 128, Math.random() * 128, 3 + Math.random() * 10, 1 + Math.random() * 3, 0, 0, Math.PI * 2);
+      wg.fill();
+    }
+    this.waves = new THREE.CanvasTexture(wc);
+    this.waves.wrapS = this.waves.wrapT = THREE.RepeatWrapping;
+    this.waves.repeat.set(500, 500);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), new THREE.MeshPhongMaterial({ color: 0x15609a, specular: 0xa8d8ff, shininess: 90, bumpMap: this.waves, bumpScale: 1.2 }));
     sea.rotation.x = -Math.PI / 2;
     s.add(sea);
-    // Islands: sandy beach, green hills, some with snowy peaks.
+    // Islands with beaches, grassy hills, rocky cliffs and snowy peaks.
     let seed = 7;
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const land = new THREE.Group();
+    const geos: THREE.BufferGeometry[] = [];
+    const trees = new THREE.Group();
+    const col = new THREE.Color();
     for (let i = 0; i < 95; i++) {
       const a = r() * Math.PI * 2, d = 200 + r() * 4200;
-      const isl: Island = { x: Math.cos(a) * d, z: Math.sin(a) * d, r: 60 + r() * 140, h: 25 + r() * 110 };
+      const isl: Island = { x: Math.cos(a) * d, z: Math.sin(a) * d, r: 60 + r() * 150, h: 25 + r() * 120, seed: r() * 100 };
       this.islands.push(isl);
-      const beach = new THREE.Mesh(new THREE.CylinderGeometry(isl.r * 1.08, isl.r * 1.15, 4, 20), toon(0xf0d890));
-      beach.position.set(isl.x, 0, isl.z);
-      land.add(beach);
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(isl.r, isl.h, 16, 3), toon(isl.h > 100 ? 0x6a7a5a : 0x4aa84a));
-      hill.position.set(isl.x, isl.h / 2, isl.z);
-      land.add(hill);
-      if (isl.h > 85) {
-        const snow = new THREE.Mesh(new THREE.ConeGeometry(isl.r * 0.3, isl.h * 0.3, 16), toon(0xffffff));
-        snow.position.set(isl.x, isl.h * 0.85 + 0.5, isl.z);
-        land.add(snow);
+      const n = 30;
+      const geo = new THREE.PlaneGeometry(isl.r * 2.3, isl.r * 2.3, n, n).rotateX(-Math.PI / 2);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const colors: number[] = [];
+      for (let v = 0; v < pos.count; v++) {
+        const x = pos.getX(v) + isl.x, z = pos.getZ(v) + isl.z;
+        const h = this.islandH(isl, x, z);
+        pos.setXYZ(v, x, h, z);
+        const f = h / isl.h;
+        if (h < 3.2) col.setHex(0xe8d49a);
+        else if (f < 0.5) col.setHex(0x4aa84a).lerp(new THREE.Color(0x2a7a32), r() * 0.6);
+        else if (f < 0.75 || isl.h < 90) col.setHex(0x7a7a68).lerp(new THREE.Color(0x5a6a4a), r() * 0.5);
+        else col.setHex(0xffffff);
+        colors.push(col.r, col.g, col.b);
       }
-      for (let k = 0; k < 6; k++) {
-        const ta = r() * Math.PI * 2, td = isl.r * (0.6 + r() * 0.3);
+      geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      const flat = geo.toNonIndexed();
+      flat.computeVertexNormals();
+      geos.push(flat);
+      // White foam around the beach.
+      const foam = new THREE.Mesh(new THREE.RingGeometry(isl.r * 0.98, isl.r * 1.12, 40).rotateX(-Math.PI / 2), glow(0xffffff, 0.55));
+      foam.position.set(isl.x, 0.4, isl.z);
+      s.add(foam);
+      for (let k = 0; k < 14; k++) {
+        const ta = r() * Math.PI * 2, td = isl.r * (0.25 + r() * 0.6);
         const tx = isl.x + Math.cos(ta) * td, tz = isl.z + Math.sin(ta) * td;
-        const tree = new THREE.Mesh(new THREE.ConeGeometry(4, 12, 6), toon(0x2a8a3a));
-        tree.position.set(tx, this.ground(tx, tz) + 5, tz);
-        land.add(tree);
+        const th = this.islandH(isl, tx, tz);
+        if (th < 4 || th > isl.h * 0.55) continue;
+        const sz = 0.8 + r() * 0.7;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.6 * sz, 0.8 * sz, 4 * sz, 5), toon(0x6a4a2a));
+        trunk.position.set(tx, th + 2 * sz, tz);
+        trees.add(trunk);
+        const top = new THREE.Mesh(new THREE.ConeGeometry(4 * sz, 11 * sz, 7), toon(pick([0x2a8a3a, 0x3a9a3a, 0x1f7a30])));
+        top.position.set(tx, th + 9 * sz, tz);
+        trees.add(top);
       }
     }
-    s.add(bake(land));
+    s.add(new THREE.Mesh(mergeGeometries(geos)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true })));
+    s.add(bake(trees));
     // Fluffy clouds.
     const clouds = new THREE.Group();
-    const cloudMat = toon(0xffffff, { transparent: true, opacity: 0.88 });
-    const puff = new THREE.SphereGeometry(1, 10, 8);
+    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x8a9aaa, roughness: 1, transparent: true, opacity: 0.92, flatShading: true });
+    const puff = new THREE.IcosahedronGeometry(1, 1);
     for (let i = 0; i < 200; i++) {
       const a = r() * Math.PI * 2, d = r() * 4800;
-      const cx = Math.cos(a) * d, cy = 160 + r() * 260, cz = Math.sin(a) * d;
-      for (let k = 0; k < 5; k++) {
+      const cx = Math.cos(a) * d, cy = 170 + r() * 280, cz = Math.sin(a) * d;
+      const parts = 5 + Math.floor(r() * 4);
+      for (let k = 0; k < parts; k++) {
         const m = new THREE.Mesh(puff, cloudMat);
-        m.scale.setScalar(14 + r() * 18);
-        m.position.set(cx + (k - 2) * 16 + r() * 8, cy + r() * 8, cz + r() * 14);
+        m.scale.set(16 + r() * 20, 10 + r() * 12, 14 + r() * 16);
+        m.position.set(cx + (k - parts / 2) * 15 + r() * 10, cy + r() * 10, cz + r() * 18);
         clouds.add(m);
       }
     }
     s.add(bake(clouds));
   }
+  /** The height of one island's land at this spot (below 0 means under water). */
+  private islandH(isl: Island, x: number, z: number): number {
+    const t = Math.hypot(x - isl.x, z - isl.z) / isl.r;
+    if (t >= 1.15) return -6;
+    if (t >= 1) return 1.5 - 7.5 * ((t - 1) / 0.15);
+    const bumpy = 0.82 + 0.18 * Math.sin(x * 0.045 + isl.seed) * Math.cos(z * 0.05 - isl.seed) + 0.08 * Math.sin(x * 0.13 + z * 0.11);
+    return 1.5 + isl.h * Math.pow(1 - t, 1.3) * bumpy;
+  }
   /** How high the land is here (0 over the ocean). */
   private ground(x: number, z: number): number {
     let h = 0;
     for (const i of this.islands) {
-      const d = Math.hypot(x - i.x, z - i.z);
-      if (d < i.r) h = Math.max(h, i.h * (1 - d / i.r));
+      if (Math.abs(x - i.x) > i.r * 1.15 || Math.abs(z - i.z) > i.r * 1.15) continue;
+      h = Math.max(h, this.islandH(i, x, z));
     }
     return h;
   }
@@ -340,16 +485,16 @@ export class JetGame {
   // --- Jets ---
   private addPlane(team: 0 | 1, pos: THREE.Vector3, dir: THREE.Vector3, name: string, slot = 0, boss = false): Plane {
     const model = boss ? jetModel(0, 0, true)
-      : team === 0 ? (slot > 0 ? jetModel(this.def.body, this.def.accent) : jetModel(WING_BODY, WING_ACCENT))
-      : jetModel(pick([0xc83a3a, 0x8a2a2a, 0x3a3a3a]), pick([0xff6a2a, 0xffd23a, 0xd8d8d8]));
+      : team === 0 ? (slot > 0 ? jetModel(this.def.body, this.def.accent, false, this.def.shape) : jetModel(WING_BODY, WING_ACCENT))
+      : jetModel(pick([0xb8323a, 0x7a2228, 0x3a3a40]), pick([0xff6a2a, 0xffd23a, 0xd8d8d8]), false, pick(ENEMY_SHAPES));
     model.g.position.copy(pos);
     if (slot > 0) model.g.add(numberTag(slot));
     this.scene.add(model.g);
     const b = this.battle;
     const max = boss ? 60 + b * 10 : team === 1 ? 9 + b : slot > 0 ? 20 : 8;
     const p: Plane = {
-      g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 40 : team === 1 ? Math.min(92, 70 + b * 2.5) : 64,
-      hp: max, max, team, slot, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.8, 1.15 + b * 0.08) : 0.95,
+      g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 40 : team === 1 ? Math.min(87, 65 + b * 2.2) : 64,
+      hp: max, max, team, slot, boss, name, turn: boss ? 0.4 : team === 1 ? Math.min(1.65, 0.98 + b * 0.075) : 0.95,
       fireT: rand(1, 3), missileT: rand(8, 16), breakT: 0, wander: new THREE.Vector3(), radius: boss ? 22 : 6, bank: 0, hitFlash: 0,
       target: null, retargetT: 0, dead: false,
     };
@@ -419,7 +564,7 @@ export class JetGame {
     this.ui.radar.width = this.ui.radar.height = 170;
     Object.assign(this.ui.radar.style, { position: "fixed", right: "14px", bottom: "14px", width: "170px", height: "170px", pointerEvents: "none" });
     document.body.appendChild(this.ui.radar);
-    this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: "16px", background: "rgba(10,25,50,0.55)" });
+    this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", alignItems: "center", justifyContent: "safe center", flexDirection: "column", gap: "12px", background: "rgba(10,25,50,0.55)", overflowY: "auto", padding: "16px 0" });
   }
   private toast(msg: string, secs = 2.6) {
     this.ui.toast.innerHTML = msg;
@@ -451,25 +596,25 @@ export class JetGame {
   private showTitle() {
     this.mode = "title";
     this.clearSky();
-    this.titleJet = jetModel(this.def.body, this.def.accent);
+    this.titleJet = jetModel(this.def.body, this.def.accent, false, this.def.shape);
     this.scene.add(this.titleJet.g);
     this.lastPos.set(0, 160, 0);
     const m = this.openMenu();
-    this.div({ fontSize: "74px", fontWeight: "900", textShadow: "0 4px 0 #2a5ad8, 0 8px 16px rgba(0,0,0,0.5)" }, m, "✈️ Sky Aces");
+    this.div({ fontSize: "62px", fontWeight: "900", textShadow: "0 4px 0 #2a5ad8, 0 8px 16px rgba(0,0,0,0.5)" }, m, "✈️ Sky Aces");
     this.div({ fontSize: "20px", maxWidth: "780px", textAlign: "center", lineHeight: "1.55", background: "rgba(0,0,0,0.35)", padding: "14px 20px", borderRadius: "16px" }, m,
       `<b>🟦 Your team: ${FLYABLE + WINGMEN} jets &nbsp; VS &nbsp; 🟥 Enemy team: ${ENEMIES} jets!</b><br>` +
       `You can fly <b>Jets 1 to 9</b>: press <b>1</b>-<b>9</b> (or <b>Tab</b>) to jump into one. The other ${WINGMEN} wingmen fight on their own.<br>` +
-      "Shoot down every enemy jet to win. If Jets 1 to 9 all get shot down, you <b>bail out</b> 🪂<br><br>" +
+      "Shoot down every enemy jet to win. If Jets 1 to 9 all go down, you jump into a random jet on your team. If your <b>whole team</b> goes down, you <b>bail out</b> 🪂<br><br>" +
       "🖱️ <b>Mouse</b> steers (click to grab it) · or <b>arrow keys</b> up/down, <b>A/D</b> turn<br>" +
       "🔫 <b>Left click</b> or <b>Space</b> guns · 🚀 <b>W</b>, <b>Right click</b> or <b>F</b> missile (wait for <b style='color:#ffd23a'>LOCKED</b>!)<br>" +
       "🎆 <b>X</b> flares · 🌀 <b>Q/E</b> barrel roll · 💨 <b>Shift</b> boost · ⏸️ <b>P</b> pause");
     this.div({ fontSize: "24px", fontWeight: "900" }, m, "Pick your jet:");
-    const row = this.div({ display: "flex", gap: "14px", flexWrap: "wrap", justifyContent: "center" }, m);
+    const row = this.div({ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center", maxWidth: "820px" }, m);
     for (const d of JETS) {
       const hex = `#${d.accent.toString(16).padStart(6, "0")}`;
-      const b = this.button(`<div style="font-size:42px">${d.emoji}</div>${d.name}<div style="font-size:15px;font-weight:normal;max-width:190px">${d.desc}</div>` +
-        `<div style="font-size:14px;font-weight:normal;margin-top:4px">❤️ ${d.hp} · 🚀 ${d.missiles}</div>`, hex, row, () => this.start(d));
-      b.style.width = "230px";
+      const b = this.button(`<div style="font-size:34px">${d.emoji}</div>${d.name}<div style="font-size:13px;font-weight:normal">${d.desc}</div>` +
+        `<div style="font-size:13px;font-weight:normal;margin-top:4px">❤️ ${d.hp} · 🚀 ${d.missiles} · 🎆 ${d.flares}</div>`, hex, row, () => this.start(d));
+      Object.assign(b.style, { width: "175px", padding: "8px 10px", fontSize: "19px" });
     }
     if (this.best) this.div({ fontSize: "20px", fontWeight: "900" }, m, `🏆 Best score: ${this.best}`);
     this.button("⬅ All games", "#4a6a8a", m, () => (location.search = ""));
@@ -497,8 +642,8 @@ export class JetGame {
     this.def = d;
     this.maxHp = d.hp;
     this.maxMissiles = this.missiles = d.missiles;
-    this.maxFlares = this.flares = 3;
-    this.fireRate = 11;
+    this.maxFlares = this.flares = d.flares;
+    this.fireRate = 11 * d.guns;
     this.gunDmg = 1;
     this.reloadTime = 5;
     this.speedMul = 1;
@@ -602,7 +747,7 @@ export class JetGame {
     this.chute = buildParachute();
     this.chute.position.copy(this.lastPos);
     this.scene.add(this.chute);
-    this.toast("🪂 BAIL OUT! Jets 1 to 9 are all shot down!", 5);
+    this.toast("🪂 BAIL OUT! Your whole team got shot down!", 5);
     this.sound("alarm");
     if (document.pointerLockElement) document.exitPointerLock();
   }
@@ -615,7 +760,7 @@ export class JetGame {
     const m = this.openMenu();
     this.div({ fontSize: "56px", fontWeight: "900" }, m, "🪂 You bailed out!");
     this.div({ fontSize: "24px", textAlign: "center", lineHeight: "1.6", background: "rgba(0,0,0,0.35)", padding: "12px 22px", borderRadius: "16px" }, m,
-      `All your jets got shot down in battle <b>${this.battle}</b>.<br>✈️ Enemy jets you shot down: <b>${this.kills}</b><br>⭐ Score: <b>${this.score}</b><br>🏆 Best: <b>${this.best}</b>`);
+      `Your whole team got shot down in battle <b>${this.battle}</b>.<br>✈️ Enemy jets you shot down: <b>${this.kills}</b><br>⭐ Score: <b>${this.score}</b><br>🏆 Best: <b>${this.best}</b>`);
     const row = this.div({ display: "flex", gap: "14px" }, m);
     this.button("🔄 Fly again", "#3aa84a", row, () => this.start(this.def));
     this.button("✈️ Pick a jet", "#2a5ad8", row, () => this.showTitle());
@@ -712,7 +857,7 @@ export class JetGame {
     if (team === 1) g.scale.setScalar(1.6);
     g.position.copy(from);
     this.scene.add(g);
-    this.rockets.push({ g, pos: from.clone(), dir: dir.clone(), speed: byMe ? 190 : 128, team, byMe, target, flare: null, life: byMe ? 5 : 7, smokeT: 0, turn: byMe ? 3.2 : 1.75 });
+    this.rockets.push({ g, pos: from.clone(), dir: dir.clone(), speed: byMe ? 190 : 122, team, byMe, target, flare: null, life: byMe ? 5 : 7, smokeT: 0, turn: byMe ? 3.2 : 1.55 });
   }
   private dropFlares() {
     const me = this.me;
@@ -775,7 +920,7 @@ export class JetGame {
       this.toast("💥 You got shot down!", 2);
     }
     if (this.mode !== "play") return;
-    if (!this.flyable().length) this.bailOut();
+    if (!this.team(0).length) this.bailOut();
     else if (!this.team(1).length) this.winT = 2;
   }
 
@@ -791,6 +936,15 @@ export class JetGame {
       const v = new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(10, 45) * Math.sqrt(size));
       this.bits.push({ m, vel: v, life: rand(0.6, 1.4), grow: mat === BOOM_MATS[3] ? 3 : -0.5 });
     }
+  }
+  private trailT = 0;
+  private trail(at: THREE.Vector3) {
+    if (this.bits.length >= MAX_BITS) return;
+    const m = new THREE.Mesh(BIT_GEO, TRAIL_MAT);
+    m.position.copy(at);
+    m.scale.setScalar(0.35);
+    this.scene.add(m);
+    this.bits.push({ m, vel: new THREE.Vector3(), life: 0.9, grow: 1.4 });
   }
   private smoke(at: THREE.Vector3, color: THREE.Material = BOOM_MATS[3], size = 1) {
     if (this.bits.length >= MAX_BITS) return;
@@ -874,6 +1028,10 @@ export class JetGame {
     if (this.mode === "play" && !this.paused) this.update(dt);
     else if (this.mode === "title") this.titleFly(dt);
     else if (this.mode === "bail") this.bailUpdate(dt);
+    this.sky.position.copy(this.camera.position);
+    this.sunGlow.position.copy(this.camera.position).addScaledVector(SUN_DIR, 5200);
+    this.waves.offset.x += dt * 0.004;
+    this.waves.offset.y += dt * 0.0025;
     this.updateUi(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -913,6 +1071,7 @@ export class JetGame {
     if (me) this.flyMe(me, dt);
     else {
       // Shot down: in a moment you jump into the closest of Jets 1-9.
+      // If they're all gone, you jump into a random jet on your team!
       this.respawnT -= dt;
       if (this.respawnT <= 0) {
         const list = this.flyable();
@@ -920,6 +1079,14 @@ export class JetGame {
           let best = list[0];
           for (const p of list) if (p.pos.distanceTo(this.lastPos) < best.pos.distanceTo(this.lastPos)) best = p;
           this.takeOver(best);
+        } else {
+          const team = this.team(0);
+          if (team.length) {
+            const p = pick(team);
+            this.takeOver(p, false);
+            this.toast(`🎲 Jets 1-9 are gone! You jump into a random jet: <b>${p.name}</b>`, 2.6);
+            this.sound("power");
+          }
         }
       }
     }
@@ -981,6 +1148,14 @@ export class JetGame {
     me.g.position.copy(me.pos);
     me.g.rotation.set(-this.pitch, this.yaw, roll, "YXZ");
     for (const f of me.flames) f.scale.set(1, (boosting ? 1.8 : 1) * (0.85 + Math.random() * 0.3), 1);
+    // White trails off the wingtips when you boost or turn hard.
+    this.trailT -= dt;
+    if (this.trailT <= 0 && (boosting || Math.abs(turn) > 0 || Math.abs(this.pitch) > 0.5)) {
+      this.trailT = 0.025;
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      const span = 4.8 * this.def.shape.span + 0.6;
+      for (const sd of [-1, 1]) this.trail(me.pos.clone().addScaledVector(right, sd * span).addScaledVector(me.dir, -2));
+    }
     me.hitFlash -= dt;
     me.g.visible = me.hitFlash > 0 ? Math.floor(me.hitFlash * 40) % 2 === 0 : true;
 
@@ -1054,7 +1229,7 @@ export class JetGame {
       for (const o of this.planes) {
         if (o.team === p.team) continue;
         let d = o.pos.distanceTo(p.pos);
-        if (o === this.me) d *= p.team === 1 ? 0.55 : 1;
+        if (o === this.me) d *= p.team === 1 ? 0.7 : 1;
         if (d < bd) { bd = d; best = o; }
       }
       p.target = best;
@@ -1066,7 +1241,7 @@ export class JetGame {
     const dist = toT.length();
     // Smart enemies: if you get on their tail, they dodge and weave!
     const me = this.me;
-    if (p.team === 1 && !p.boss && me && p.breakT <= 0 && Math.random() < dt * 2) {
+    if (p.team === 1 && !p.boss && me && p.breakT <= 0 && Math.random() < dt * 1.2) {
       const fromMe = p.pos.clone().sub(me.pos);
       if (fromMe.length() < 320 && me.dir.angleTo(fromMe.normalize()) < 0.3) {
         p.breakT = rand(0.8, 1.6);
@@ -1112,15 +1287,15 @@ export class JetGame {
         this.shoot(from, aim, 260, p.team, 4, false);
       }
     } else if (p.fireT <= 0 && facing < 0.2 && dist < 320) {
-      p.fireT = p.team === 1 ? 0.2 : 0.3;
-      const spread = p.team === 1 ? (tgt === this.me ? 0.035 : 0.04) : 0.05;
+      p.fireT = p.team === 1 ? 0.25 : 0.3;
+      const spread = p.team === 1 ? (tgt === this.me ? 0.05 : 0.05) : 0.05;
       const aim = toT.clone().normalize().add(new THREE.Vector3(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
       this.shoot(p.pos.clone().addScaledVector(p.dir, 6), aim, 330, p.team, 3, false);
     } else if (p.fireT <= 0) p.fireT = 0.1;
     // Missiles.
     p.missileT -= dt;
     if (p.missileT <= 0 && dist < 520 && (p.boss || facing < 0.6)) {
-      p.missileT = p.boss ? rand(3, 5) : p.team === 0 ? rand(14, 22) : rand(7, 13);
+      p.missileT = p.boss ? rand(3, 5) : p.team === 0 ? rand(14, 22) : rand(9, 15);
       this.launchMissile(p.pos.clone().addScaledVector(p.dir, 5), toT.clone().normalize(), p.team, tgt, false);
       if (tgt === this.me) this.sound("warn");
     }
@@ -1142,7 +1317,7 @@ export class JetGame {
         this.seg.closestPointToPoint(p.pos, true, this.close);
         if (this.close.distanceTo(p.pos) < (p === this.me ? 4.5 : p.boss ? p.radius : 4.5)) {
           // Computer jets shooting computer jets do less damage, so the battle lasts longer.
-          const dmg = p === this.me || s.byMe ? s.dmg : s.team === 1 ? 0.45 : 0.3;
+          const dmg = p === this.me || s.byMe ? s.dmg : s.team === 1 ? 0.3 : 0.32;
           this.hurt(p, dmg, s.byMe, true);
           if (s.byMe) this.smoke(this.close.clone(), BOOM_MATS[1], 0.8);
           hit = true;
