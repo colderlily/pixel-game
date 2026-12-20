@@ -36,6 +36,11 @@ const ENEMY_SHAPES: Shape[] = [BASIC, { span: 1.1, sweep: 0.3, twin: true, canar
 const WORLD_R = 3600;
 const BEST_KEY = "sky-aces-best";
 const DIFF_KEY = "sky-aces-difficulty";
+const SAVE_KEY = "sky-aces-save";
+interface Progress {
+  jet: string; diff: number; battle: number; score: number; kills: number;
+  maxHp: number; fireRate: number; gunDmg: number; maxMissiles: number; reloadTime: number; maxFlares: number; speedMul: number; regen: number;
+}
 /** How tough the enemy is. k makes them faster, sharper, better at aiming and tougher. */
 const DIFFS = [
   { name: "Really Easy", emoji: "🍼", color: "#5ad85a", k: 0.45 },
@@ -642,6 +647,14 @@ export class JetGame {
         `<div style="font-size:13px;font-weight:normal;margin-top:4px">❤️ ${d.hp} · 🚀 ${d.missiles} · 🎆 ${d.flares}</div>`, hex, row, () => this.start(d));
       Object.assign(b.style, { width: "175px", padding: "8px 10px", fontSize: "19px" });
     }
+    const saved = this.loadProgress();
+    if (saved) {
+      const j = JETS.find((x) => x.id === saved.jet)!;
+      const d = DIFFS[saved.diff] ?? DIFFS[1];
+      const b = this.button(`▶ Continue your saved game<div style="font-size:15px;font-weight:normal">${j.emoji} ${j.name} · ${d.emoji} ${d.name} · Battle ${saved.battle} · ⭐ ${saved.score}</div>`, "#3aa84a", m, () => this.continueGame(saved));
+      b.style.fontSize = "24px";
+      m.insertBefore(b, m.children[1]);
+    }
     if (this.best) this.div({ fontSize: "20px", fontWeight: "900" }, m, `🏆 Best score: ${this.best}`);
     this.button("⬅ All games", "#4a6a8a", m, () => (location.search = ""));
   }
@@ -664,7 +677,9 @@ export class JetGame {
     this.chute = null;
   }
 
-  private start(d: JetDef) {
+  private battleScore = 0;
+  private battleKills = 0;
+  private start(d: JetDef, go = true) {
     this.def = d;
     this.maxHp = d.hp;
     this.maxMissiles = this.missiles = d.missiles;
@@ -678,7 +693,7 @@ export class JetGame {
     this.score = 0;
     this.kills = 0;
     this.closeMenu();
-    this.startBattle();
+    if (go) this.startBattle();
   }
 
   /** Line up both teams and start a new battle. */
@@ -706,6 +721,10 @@ export class JetGame {
     const boss = b % 3 === 0;
     if (boss) this.addPlane(1, new THREE.Vector3(0, 240, 1700), south, "Sky Fortress", 0, true);
     this.takeOver(first!, false);
+    // Save by itself at the start of every battle.
+    this.battleScore = this.score;
+    this.battleKills = this.kills;
+    this.saveProgress();
     this.boost = 1;
     this.flares = this.maxFlares;
     this.missiles = this.maxMissiles;
@@ -727,9 +746,45 @@ export class JetGame {
     const m = this.openMenu();
     this.div({ fontSize: "56px", fontWeight: "900" }, m, "⏸️ Paused");
     const row = this.div({ display: "flex", gap: "14px" }, m);
+    row.style.flexWrap = "wrap";
+    row.style.justifyContent = "center";
     this.button("▶ Keep flying", "#3aa84a", row, () => this.resume());
+    this.button("💾 Save", "#2a8ad8", row, () => {
+      this.saveProgress();
+      this.showPause();
+      this.toast(`💾 Saved! You can keep going from Battle ${this.battle} any time.`, 2.5);
+    });
     this.button("🔄 Start over", "#d8a03a", row, () => this.start(this.def));
-    this.button("🏠 Pick a jet", "#d8483a", row, () => this.showTitle());
+    this.button("🏠 Title screen", "#d8483a", row, () => { this.saveProgress(); this.showTitle(); });
+    this.div({ fontSize: "16px", opacity: "0.85" }, m, "💾 Your game also saves by itself at the start of every battle.");
+  }
+  /** Save your jet, difficulty, battle, score and upgrades. Continuing starts the saved battle again. */
+  private saveProgress() {
+    if (!this.battle) return;
+    const p: Progress = {
+      jet: this.def.id, diff: this.diff, battle: this.battle, score: this.battleScore, kills: this.battleKills,
+      maxHp: this.maxHp, fireRate: this.fireRate, gunDmg: this.gunDmg, maxMissiles: this.maxMissiles, reloadTime: this.reloadTime,
+      maxFlares: this.maxFlares, speedMul: this.speedMul, regen: this.regen,
+    };
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch { /* can't save */ }
+  }
+  private loadProgress(): Progress | null {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw) as Progress;
+      return JETS.some((j) => j.id === p.jet) && p.battle > 0 ? p : null;
+    } catch { return null; }
+  }
+  private continueGame(p: Progress) {
+    this.start(JETS.find((j) => j.id === p.jet)!, false);
+    this.diff = Math.min(DIFFS.length - 1, Math.max(0, p.diff));
+    Object.assign(this, { maxHp: p.maxHp, fireRate: p.fireRate, gunDmg: p.gunDmg, maxMissiles: p.maxMissiles, reloadTime: p.reloadTime, maxFlares: p.maxFlares, speedMul: p.speedMul, regen: p.regen });
+    this.battle = p.battle - 1;
+    this.score = p.score;
+    this.kills = p.kills;
+    this.startBattle();
+    this.toast(`💾 Welcome back! Battle ${p.battle} · ⭐ ${p.score}`, 3);
   }
   private resume() {
     this.paused = false;
