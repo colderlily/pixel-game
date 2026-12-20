@@ -122,21 +122,19 @@ import {
 import { drawMinimap } from "./minimap";
 import { Collision } from "./collision";
 import { BASIC_KINDS, ELITE_KINDS, Enemy, setMonsterLevel, type EnemyKind } from "./Enemy";
-import { GrassField, PAINTERLY_SKY, SkyDome, toonify } from "../render/painterly";
-import { ACHIEVEMENTS, addDecor, buildBoat, buildPet, PETS, rareFishFor, readAchievements, writeAchievements, type PetInfo } from "./extras";
 import { BIRD_EXPERT_HEARTS, BIRDS, buildBird, FEED_REWARD, JOURNAL_REWARD, type BirdInfo, type BirdModel } from "./birds";
 import { hideBirdCard, MIN_NOTE_LENGTH, preloadBirdPhotos, setBinocularView, showBirdCard } from "./birdUi";
 import { buildInterior, type InteriorRoom } from "./Interior";
 import { Npc } from "./Npc";
 import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
-import { addPlayerHouse, removePlayerHouse, questsFinished, playerLevel, swordLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
+import { addPlayerHouse, removePlayerHouse, playerLevel, swordLevel, getPlayerHouses, isPickaxeGranted, markPickaxeGranted } from "../gameState";
 import { GEM_PRICES, HOUSE_ROCKS, HOUSE_WOOD } from "../inventory";
 import { hideShop, showShop, type ShopPopup, type ShopSection, type ShopSlot, type ShopView } from "./shopUi";
 import { hideChest, showChest, type ChestView } from "./chestUi";
 import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
-type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS" | "PETS" | "DECOR";
+type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
 import { isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
 import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
@@ -197,11 +195,6 @@ const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
   { id: "iceGem", price: 22 },
   { id: "starShard", price: 40 },
   { id: "diamond", price: 80 },
-  { id: "goldTrout", price: 30 },
-  { id: "dragonKoi", price: 40 },
-  { id: "sunsetSnapper", price: 40 },
-  { id: "frostPike", price: 50 },
-  { id: "rainbowFish", price: 120 },
   { id: "copper", price: 4 },
   { id: "iron", price: 6 },
   { id: "crystal", price: 15 },
@@ -270,7 +263,7 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
   "Trader Tobias": {
     title: "🏪 THE GRAND BAZAAR · STARTER VILLAGE",
     greeting: "Trader Tobias: Welcome to the Grand Bazaar! Armor, hats, materials, supplies, and I buy anything!",
-    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS", "PETS", "DECOR"],
+    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS"],
     stock: [
       { id: "food", price: 16, count: 5 }, { id: "healPotion", price: 18, count: 1 }, { id: "speedPotion", price: 22, count: 1 },
       { id: "strengthPotion", price: 26, count: 1 }, { id: "wood", price: 14, count: 10 }, { id: "rock", price: 22, count: 10 },
@@ -326,12 +319,12 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
   "Outfitter Olivia": {
     title: "🎽 THE SET BAZAAR · SUNSET VILLAGE",
     greeting: "Outfitter Olivia: Welcome to the Set Bazaar! Matching armor and hats, and every upgrade there is.",
-    pages: ["SETS", "ARMOR", "HATS", "UPGRADES", "PETS", "DECOR", "SELL"],
+    pages: ["SETS", "ARMOR", "HATS", "UPGRADES", "SELL"],
     stock: [],
   },
   "Star Smith Nova": {
     title: "⭐ NOVA'S STAR FORGE · STARFALL VILLAGE",
-    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS", "PETS"],
+    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS"],
     greeting: "Star Smith Nova: Welcome to the Star Forge! Star upgrades, armor and hats, made with the materials of the north.",
     stock: [
       { id: "food", price: 18, count: 5 }, { id: "healPotion", price: 20, count: 1 }, { id: "strengthPotion", price: 28, count: 1 },
@@ -341,7 +334,7 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
   },
   "Dragon Trader Drake": {
     title: "🐉 DRAKE'S DRAGON SHOP · DRAGON VILLAGE",
-    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS", "PETS"],
+    pages: ["BUY", "SELL", "UPGRADES", "ARMOR", "HATS"],
     greeting: "Dragon Trader Drake: Welcome to Dragon Village! Check out my dragon upgrades, the best in all the seas.",
     stock: [
       { id: "food", price: 18, count: 5 }, { id: "healPotion", price: 20, count: 1 }, { id: "strengthPotion", price: 28, count: 1 },
@@ -368,7 +361,7 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
 };
 
 const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyS", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyN", "KeyM", "KeyL"];
-const SHOP_PAGES: ShopPage[] = ["BUY", "SELL", "UPGRADES", "HATS", "PETS", "DECOR"];
+const SHOP_PAGES: ShopPage[] = ["BUY", "SELL", "UPGRADES", "HATS"];
 /** Really rare finds when a boulder breaks (twice as likely down in the cave). */
 const GOLD_CHANCE = 0.004; // gold is rare!
 const EMERALD_CHANCE = 0.005;
@@ -1073,8 +1066,7 @@ export class Game {
     this.collision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => {
       const tx = Math.floor(x);
       const tz = Math.floor(z);
-      // With a boat, the player (only) can go out on the sea.
-      return (isWaterTile(tx, tz) && !this.sailingNow) || isPondWater(tx, tz);
+      return isWaterTile(tx, tz) || isPondWater(tx, tz);
     });
     // Your level (from quests you've finished) decides how tough the monsters are.
     this.shownLevel = playerLevel();
@@ -1354,14 +1346,7 @@ export class Game {
   private buildOverworld() {
     const scene = this.worldScene;
     scene.background = DAY.sky.clone();
-    // The Painterly look: a soft blue haze that fades out faraway islands.
-    scene.fog = this.painterly ? new THREE.Fog(PAINTERLY_SKY.clone(), 40, 150) : new THREE.Fog(DAY.sky.clone(), 60, 140);
-    if (this.painterly) {
-      this.skyDome = new SkyDome();
-      scene.add(this.skyDome.group);
-      this.camera.far = 220;
-      this.camera.updateProjectionMatrix();
-    }
+    scene.fog = new THREE.Fog(DAY.sky.clone(), 60, 140);
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
@@ -1952,7 +1937,7 @@ export class Game {
     } else if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
     input.mouseLook = settings.camera === "mouse" && this.area === "world";
-    if (!this.busy && !this.updateCooking() && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
+    if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.updateLighting();
@@ -1994,9 +1979,7 @@ export class Game {
     // Height under the player (stairs, balconies, lofts), applied when the model is placed this frame.
     const before = { x: this.player.pos.x, z: this.player.pos.z };
     this.player.elevation = this.heightAt(before.x, before.z, this.player.elevation);
-    this.sailingNow = this.area === "world" && upgradeActive("boat") && !this.player.isDead;
     const { attacking, spin } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
-    this.sailingNow = false;
     this.keepOnLevel(before);
     if (this.area === "world") this.keepOutOfWater();
     SLOT_KEYS.forEach((code, index) => {
@@ -2009,13 +1992,6 @@ export class Game {
     else if (spin) playSpin();
     if (this.area === "world") this.updateWorld(dt, attacking);
     else this.updateInterior(attacking, dt);
-    this.updatePainterly(dt);
-    this.updateStaminaWheel();
-    this.updateBolts(dt);
-    this.updatePet(dt);
-    this.updateBoat();
-    this.updateSecretStash();
-    this.checkAchievements();
 
     if (this.player.isDead && input.justPressed("KeyR")) this.retry();
     if (input.justPressed("KeyK")) this.toast(this.player.isDead ? "You can't save while defeated." : this.saveCurrentGame());
@@ -2073,7 +2049,7 @@ export class Game {
     const p = this.player.pos;
     const tx = Math.floor(p.x);
     const tz = Math.floor(p.z);
-    if ((isWaterTile(tx, tz) && !upgradeActive("boat")) || isPondWater(tx, tz)) {
+    if (isWaterTile(tx, tz) || isPondWater(tx, tz)) {
       this.player.setPosition(this.lastSafePos.x, this.lastSafePos.z);
     } else {
       this.lastSafePos.x = p.x;
@@ -2137,8 +2113,7 @@ export class Game {
       else if (item === "axe") this.chopTree();
       else if (item === "rock") this.throwRock();
       else if (item === "pickaxe") this.mineBoulder();
-      else if (item === "bow") this.shootBow();
-      else if (item === "fishingRod" || item === "shield") p.swing(now);
+      else if (item === "fishingRod" || item === "bow" || item === "shield") p.swing(now);
     }
 
     if (p.takeSlamLanding()) this.jumpSlashLand();
@@ -2409,29 +2384,6 @@ export class Game {
     const lasts = upgradeActive("potionBelt") ? 90000 : 45000;
     if (id === "speedPotion") this.speedUntil = this.now + lasts;
     if (id === "strengthPotion") this.strengthUntil = this.now + lasts;
-    // Cooked meals
-    if (id === "fishSkewer") p.heal(3);
-    if (id === "applePie") {
-      p.heal(4);
-      this.speedUntil = this.now + 45000;
-    }
-    if (id === "heartyStew") p.heal(p.maxHp);
-    if (id === "fireGrill") {
-      p.heal(2);
-      this.strengthUntil = Math.max(this.strengthUntil, this.now + 60000);
-    }
-    if (id === "frostSoup") {
-      p.heal(p.maxHp);
-      this.strengthUntil = Math.max(this.strengthUntil, this.now + 60000);
-      this.speedUntil = this.now + 60000;
-    }
-    if (id === "appleSalad") { p.heal(2); }
-    if (id === "shellChowder") { p.heal(4); this.speedUntil = this.now + 30000; }
-    if (id === "troutFeast") { p.heal(p.maxHp); this.strengthUntil = Math.max(this.strengthUntil, this.now + 90000); }
-    if (id === "koiCurry") { p.heal(3); this.strengthUntil = Math.max(this.strengthUntil, this.now + 120000); }
-    if (id === "sunsetSkillet") { p.heal(p.maxHp); this.speedUntil = this.now + 90000; }
-    if (id === "starPudding") { p.heal(p.maxHp); this.strengthUntil = Math.max(this.strengthUntil, this.now + 120000); this.speedUntil = this.now + 120000; }
-    if (id === "rainbowSushi") { p.heal(p.maxHp); this.strengthUntil = Math.max(this.strengthUntil, this.now + 180000); this.speedUntil = this.now + 180000; }
     this.applyUpgrades();
     this.floatText(`${this.itemLabel(id)}!`, p.pos.x, 2.4, p.pos.z, "#9fe6ff", 1200);
     this.toast(`${this.itemLabel(id)}: ${info.what}.`, 3000);
@@ -2675,13 +2627,6 @@ export class Game {
       }
       el.appendChild(box);
     }
-    // Achievements: badges you've earned (✅) and the ones still to get (⬜).
-    const ach = readAchievements();
-    const badges = document.createElement("div");
-    badges.textContent = `🏆 ACHIEVEMENTS ${ACHIEVEMENTS.filter((a) => ach.done.includes(a.id)).length}/${ACHIEVEMENTS.length}\n` +
-      ACHIEVEMENTS.map((a) => `${ach.done.includes(a.id) ? "✅" : "⬜"} ${a.name}: ${a.what}`).join("   ");
-    Object.assign(badges.style, { whiteSpace: "pre-wrap", fontSize: "12px", color: "#ffe08a", background: "rgba(0,0,0,0.35)", borderRadius: "8px", padding: "8px 10px", maxWidth: "900px", lineHeight: "1.6" });
-    el.appendChild(badges);
     const foot = document.createElement("div");
     foot.textContent = `⭐ Level ${playerLevel()} · Press O, Esc or B to close`;
     Object.assign(foot.style, { fontSize: "13px", color: "#cfe8ef" });
@@ -2798,366 +2743,6 @@ export class Game {
       height += 0.4;
     }
     return got;
-  }
-
-  // --- Cooking --------------------------------------------------------------------------
-
-  private cooking = false;
-  private static readonly RECIPES: Array<{ id: InventoryItemId; emoji: string; needs: Array<[InventoryItemId, number]> }> = [
-    { id: "fishSkewer", emoji: "🍢", needs: [["fish", 2]] },
-    { id: "applePie", emoji: "🥧", needs: [["apple", 3], ["food", 1]] },
-    { id: "heartyStew", emoji: "🍲", needs: [["food", 2], ["fish", 1], ["apple", 1]] },
-    { id: "fireGrill", emoji: "🔥", needs: [["fish", 2], ["coal", 1]] },
-    { id: "frostSoup", emoji: "❄️", needs: [["fish", 1], ["iceGem", 1], ["apple", 1]] },
-    { id: "appleSalad", emoji: "🥗", needs: [["apple", 2]] },
-    { id: "shellChowder", emoji: "🐚", needs: [["fish", 2], ["shell", 1]] },
-    { id: "troutFeast", emoji: "✨", needs: [["goldTrout", 1], ["apple", 1]] },
-    { id: "koiCurry", emoji: "🌶️", needs: [["dragonKoi", 1], ["coal", 1]] },
-    { id: "sunsetSkillet", emoji: "🍳", needs: [["sunsetSnapper", 1], ["food", 1]] },
-    { id: "starPudding", emoji: "🌟", needs: [["starShard", 1], ["apple", 1], ["food", 1]] },
-    { id: "rainbowSushi", emoji: "🌈", needs: [["rainbowFish", 1], ["fish", 1]] },
-  ];
-
-  /** The cooking menu at a bonfire: pick a recipe, and if you have what it needs, it's cooked. */
-  private updateCooking(): boolean {
-    if (!this.cooking) return false;
-    const input = this.input;
-    if (input.justPressed("Escape") || input.justPressed("KeyB") || input.justPressed("KeyE") || this.player.isDead) {
-      this.cooking = false;
-      hideShop();
-      return true;
-    }
-    const inv = this.inventory;
-    const can = (r: (typeof Game.RECIPES)[number]) => r.needs.every(([id, n]) => inv[id] >= n);
-    const cook = (r: (typeof Game.RECIPES)[number]) => {
-      if (!can(r)) {
-        this.cookMessage = `You need ${r.needs.map(([id, n]) => `${n} ${this.itemLabel(id)}`).join(" + ")} for ${this.itemLabel(r.id)}.`;
-        return;
-      }
-      let next = this.inventory;
-      for (const [id, n] of r.needs) for (let i = 0; i < n; i++) next = removeInventoryItem(next, id);
-      this.inventory = addInventoryItem(next, r.id);
-      playChestOpen();
-      this.cookMessage = `${r.emoji} Sizzle! You cooked a ${this.itemLabel(r.id)}. Eat it from the ITEMS page.`;
-    };
-    Game.RECIPES.forEach((r, i) => {
-      if (i < 9 && input.justPressed(`Digit${i + 1}`)) cook(r);
-    });
-    showShop({
-      title: "🍳 COOKING AT THE BONFIRE",
-      coins: getCoins(this.registry.get("coins")),
-      message: this.cookMessage || "Mix food and materials into tasty meals!",
-      sections: [
-        {
-          title: "RECIPES",
-          slots: Game.RECIPES.map((r, i) => ({
-            key: i < 9 ? String(i + 1) : "",
-            label: this.itemLabel(r.id),
-            emoji: r.emoji,
-            price: r.needs.map(([id, n]) => `${n} ${this.itemLabel(id)}`).join(" + "),
-            note: `${POTIONS[r.id]?.what ?? ""} · you have ${inv[r.id]}`,
-            disabled: !can(r),
-            onPick: () => cook(r),
-          })),
-          color: "#ffc890",
-        },
-      ],
-      footer: "Tap a recipe (or press its number) to cook · B or Esc to stop",
-    });
-    setHudLineVisible("prompt", false);
-    return true;
-  }
-  private cookMessage = "";
-
-  // --- Painterly graphics -------------------------------------------------------------
-
-  private readonly painterly = settings.graphics === "painterly";
-  private grass?: GrassField;
-  private skyDome?: SkyDome;
-  private grassLight = 1;
-  /** In the Painterly look the camera sits low behind you and looks out toward the horizon. */
-  private get lookLift(): number {
-    return this.painterly && this.area === "world" ? 2.4 : 0;
-  }
-  private grassExclusions?: ReturnType<typeof getOpenGroundExclusions>;
-  private nextToonAt = 0;
-
-  /** The stamina wheel: a green ring that shows while climbing or gliding uses stamina up. */
-  private staminaEl?: HTMLDivElement;
-
-  private updateStaminaWheel() {
-    const p = this.player;
-    if (!this.staminaEl) {
-      const el = document.createElement("div");
-      Object.assign(el.style, { position: "fixed", left: "calc(50% + 60px)", top: "calc(50% - 90px)", width: "46px", height: "46px", borderRadius: "50%", pointerEvents: "none", zIndex: "5", display: "none", boxShadow: "0 0 0 3px rgba(0,0,0,0.35)" });
-      const inner = document.createElement("div");
-      Object.assign(inner.style, { position: "absolute", inset: "9px", borderRadius: "50%", background: "rgba(20,30,26,0.75)", color: "#fff", font: "bold 12px monospace", display: "flex", alignItems: "center", justifyContent: "center" });
-      inner.textContent = "💪";
-      el.appendChild(inner);
-      document.body.appendChild(el);
-      this.staminaEl = el;
-    }
-    const show = p.stamina < 0.999 && !p.isDead;
-    this.staminaEl.style.display = show ? "block" : "none";
-    if (!show) return;
-    const deg = Math.round(p.stamina * 360);
-    const color = p.stamina < 0.25 ? "#ff5a4a" : p.climbing || p.gliding ? "#8aff6a" : "#5ad04a";
-    this.staminaEl.style.background = `conic-gradient(${color} ${deg}deg, rgba(255,255,255,0.15) ${deg}deg)`;
-  }
-
-  /** Cel-shade everything (new things too, a little later), and keep the grass waving around you. */
-  private updatePainterly(dt: number) {
-    if (!this.painterly) return;
-    if (this.now >= this.nextToonAt) {
-      this.nextToonAt = this.now + 1000;
-      toonify(this.scene);
-    }
-    if (this.area !== "world") return;
-    if (!this.grass) {
-      this.grass = new GrassField();
-      this.grassExclusions = getOpenGroundExclusions();
-      this.worldScene.add(this.grass.mesh);
-    }
-    const ex = this.grassExclusions!;
-    this.grass.update(dt, this.player.pos.x, this.player.pos.z, (tx, tz) => isOpenGround(tx, tz, ex) && !isPondWater(tx, tz) && !this.collision.hits(tx + 0.5, tz + 0.5, 0.3), this.grassLight);
-  }
-
-  // --- Bow and Magic Wand ----------------------------------------------------------
-
-  private sailingNow = false;
-  private bolts: Array<{ mesh: THREE.Object3D; x: number; z: number; vx: number; vz: number; until: number; damage: number }> = [];
-  private nextBowAt = 0;
-
-  /** The bow shoots arrows (with the Magic Wand: glowing magic bolts that hit 3 times as hard). */
-  private shootBow() {
-    const p = this.player;
-    if (this.now < this.nextBowAt) return;
-    this.nextBowAt = this.now + 450;
-    p.swing(this.now);
-    const magic = upgradeActive("magicWand");
-    const mesh = new THREE.Group();
-    if (magic) {
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshStandardMaterial({ color: 0xc8a0ff, emissive: 0xa07aff, emissiveIntensity: 1.5 }));
-      mesh.add(orb);
-    } else {
-      mesh.add(boxMesh(0.05, 0.05, 0.7, 0x8a5a32, 0, -0.025, -0.35));
-      mesh.add(boxMesh(0.1, 0.1, 0.12, 0xb9c3c9, 0, -0.05, 0.02));
-    }
-    const start = p.ahead(0.6);
-    mesh.position.set(start.x, 1.0 + p.elevation, start.z);
-    mesh.rotation.y = Math.atan2(p.facing.x, p.facing.z);
-    this.scene.add(mesh);
-    const damage = (magic ? 3 : 1) * (this.now < this.strengthUntil ? 2 : 1);
-    this.bolts.push({ mesh, x: start.x, z: start.z, vx: p.facing.x * 16, vz: p.facing.z * 16, until: this.now + 900, damage });
-    playSwing();
-  }
-
-  private updateBolts(dt: number) {
-    this.bolts = this.bolts.filter((b) => {
-      const pos = { x: b.x, z: b.z };
-      const blocked = this.activeCollision.move(pos, b.vx * dt, b.vz * dt, 0.08);
-      b.x = pos.x;
-      b.z = pos.z;
-      b.mesh.position.x = b.x;
-      b.mesh.position.z = b.z;
-      let hit = false;
-      for (const enemy of this.fightEnemies) {
-        if (enemy.dead || enemy.asleep || distance(b.x, b.z, enemy.pos.x, enemy.pos.z) > (enemy.boss ? 1.2 : 0.7)) continue;
-        enemy.takeDamage(b.damage * this.bossBoost(enemy), b.x - b.vx, b.z - b.vz, this.now);
-        if (enemy.dead) this.onEnemyKilled(enemy);
-        hit = true;
-        break;
-      }
-      if (hit || blocked || this.now > b.until || b.mesh.parent !== this.scene) {
-        b.mesh.parent?.remove(b.mesh);
-        return false;
-      }
-      return true;
-    });
-  }
-
-  // --- Pets ---------------------------------------------------------------------------
-
-  private pet?: { info: PetInfo; root: THREE.Group; x: number; z: number; nextBite: number; target?: Enemy };
-
-  /** The strongest pet you own follows you around and bites monsters near you. */
-  private updatePet(dt: number) {
-    const info = [...PETS].reverse().find((p) => upgradeActive(p.id));
-    if (!info) return;
-    const p = this.player;
-    if (!this.pet || this.pet.info.id !== info.id) {
-      this.pet?.root.parent?.remove(this.pet.root);
-      const root = buildPet(info.id);
-      this.pet = { info, root, x: p.pos.x - 1, z: p.pos.z, nextBite: 0 };
-    }
-    const pet = this.pet;
-    // Keep the pet in the same place as you (outside, or inside a house or dungeon).
-    if (pet.root.parent !== this.scene) {
-      this.scene.add(pet.root);
-      pet.x = p.pos.x - 1;
-      pet.z = p.pos.z + 0.5;
-      pet.target = undefined;
-    }
-    pet.root.visible = !p.isDead;
-    // Pick a monster close to you to fight.
-    if (!pet.target || pet.target.dead || pet.target.asleep || distance(pet.target.pos.x, pet.target.pos.z, p.pos.x, p.pos.z) > 9) {
-      pet.target = undefined;
-      let best = 7;
-      for (const enemy of this.fightEnemies) {
-        if (enemy.dead || enemy.asleep) continue;
-        const d = distance(enemy.pos.x, enemy.pos.z, p.pos.x, p.pos.z);
-        if (d < best) {
-          best = d;
-          pet.target = enemy;
-        }
-      }
-    }
-    const goal = pet.target ? { x: pet.target.pos.x, z: pet.target.pos.z } : { x: p.pos.x - p.facing.x * 1.4 + p.facing.z * 0.8, z: p.pos.z - p.facing.z * 1.4 - p.facing.x * 0.8 };
-    const dx = goal.x - pet.x;
-    const dz = goal.z - pet.z;
-    const d = Math.hypot(dx, dz);
-    if (d > 20) {
-      pet.x = p.pos.x;
-      pet.z = p.pos.z;
-    } else if (d > (pet.target ? 0.9 : 0.4)) {
-      const speed = Math.min(d, (pet.target ? 7 : Math.max(4, d * 2)) * dt);
-      pet.x += (dx / d) * speed;
-      pet.z += (dz / d) * speed;
-      pet.root.rotation.y = Math.atan2(dx, dz);
-    }
-    if (pet.target && d <= 1.1 && this.now >= pet.nextBite) {
-      pet.nextBite = this.now + info.cooldown;
-      const enemy = pet.target;
-      enemy.takeDamage(info.damage, pet.x, pet.z, this.now);
-      this.floatText(`${info.name.split(" ")[0]} ${info.damage}`, enemy.pos.x, 1.6, enemy.pos.z, "#c8f5b0", 0);
-      if (enemy.dead) {
-        this.onEnemyKilled(enemy);
-        pet.target = undefined;
-      }
-    }
-    const t = this.now / 1000;
-    pet.root.position.set(pet.x, (info.flies ? 1.4 + Math.sin(t * 4) * 0.15 : Math.abs(Math.sin(t * 10)) * (d > 0.5 ? 0.08 : 0)), pet.z);
-  }
-
-  // --- Boat ---------------------------------------------------------------------------
-
-  private boatMesh?: THREE.Group;
-
-  /** Out on the sea with your boat: you ride in it. */
-  private updateBoat() {
-    const p = this.player;
-    const onSea = this.area === "world" && upgradeActive("boat") && isWaterTile(Math.floor(p.pos.x), Math.floor(p.pos.z));
-    if (!onSea) {
-      if (this.boatMesh) this.boatMesh.visible = false;
-      return;
-    }
-    if (!this.boatMesh) {
-      this.boatMesh = buildBoat();
-      this.worldScene.add(this.boatMesh);
-    }
-    this.boatMesh.visible = true;
-    this.boatMesh.position.set(p.pos.x, -0.15 + Math.sin(this.now / 400) * 0.04, p.pos.z);
-    this.boatMesh.rotation.y = Math.atan2(p.facing.x, p.facing.z);
-  }
-
-  // --- Rare fish ----------------------------------------------------------------------
-
-  /** Sometimes a rare fish bites instead: each island group has its own (and the Rainbow Fish is super rare). */
-  private maybeRareFish(x: number, z: number) {
-    const luck = upgradeActive("luck") ? 2 : 1;
-    const roll = Math.random();
-    const id = islandAt(this.player.pos.x, this.player.pos.z)?.id ?? "";
-    const group = NORTH_SET.has(id) ? "north" : WEST_SET.has(id) ? "sunset" : AWAY_ISLANDS.has(id) && id !== "starter" ? "dragon" : "meadow";
-    const fish: InventoryItemId | undefined = roll < 0.01 * luck ? "rainbowFish" : roll < 0.09 * luck ? rareFishFor(group) : undefined;
-    if (!fish) return;
-    this.inventory = addInventoryItem(this.inventory, fish);
-    this.rareFishCaught++;
-    playQuestComplete();
-    this.floatText(`✨ ${this.itemLabel(fish)}!`, x, 1.2, z, "#ffe08a", 300);
-    this.toast(`✨ RARE FISH! You caught a ${this.itemLabel(fish)}! Sell it at a shop for lots of coins.`, 3500);
-  }
-  private rareFishCaught = 0;
-
-  // --- Secret stashes in dungeons ------------------------------------------------------
-
-  private secret?: { key: string; x: number; z: number; mesh: THREE.Object3D };
-  private foundSecrets = new Set<string>();
-
-  /** Half the dungeons hide a secret stash under a cracked floor tile: walk over it to find it. */
-  private placeSecretStash(key: string, room: InteriorRoom, rng: Rng) {
-    this.secret = undefined;
-    if (!key || this.foundSecrets.has(key) || rng.frac() > 0.5 || room.monsterSpots.length < 3) return;
-    const spot = room.monsterSpots[rng.between(0, room.monsterSpots.length - 1)];
-    const mesh = new THREE.Group();
-    for (const [w, d, x, z] of [[0.5, 0.06, 0, 0], [0.06, 0.4, 0.1, 0.1], [0.3, 0.05, -0.15, 0.2]] as const) mesh.add(boxMesh(w, 0.015, d, 0x1a1820, x, 0.002, z));
-    mesh.position.set(spot.x, 0, spot.z);
-    room.group.add(mesh);
-    this.secret = { key, x: spot.x, z: spot.z, mesh };
-  }
-
-  private updateSecretStash() {
-    const s = this.secret;
-    if (!s || this.area !== "interior" || distance(this.player.pos.x, this.player.pos.z, s.x, s.z) > 0.8) return;
-    this.secret = undefined;
-    this.foundSecrets.add(s.key);
-    s.mesh.parent?.remove(s.mesh);
-    const rewards: Array<[InventoryItemId, number]> = [
-      [Math.random() < 0.3 ? "diamond" : "emerald", 1],
-      ["goldenApple", 1],
-      [Math.random() < 0.5 ? "healPotion" : "strengthPotion", 1],
-      ...(Math.random() < 0.4 ? ([["gold", 1]] as Array<[InventoryItemId, number]>) : []),
-    ];
-    let inv = this.inventory;
-    for (const [id, n] of rewards) for (let i = 0; i < n; i++) inv = addInventoryItem(inv, id);
-    this.inventory = inv;
-    const coins = randomBetween(40, 90);
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
-    const ach = readAchievements();
-    ach.secrets++;
-    writeAchievements(ach);
-    playChestOpen();
-    this.toast(`🗝 SECRET STASH! Under the cracked floor: ${rewards.map(([id, n]) => `${n} ${this.itemLabel(id)}`).join(", ")} and ${coins} coins!`, 4500);
-  }
-
-  // --- Achievements -------------------------------------------------------------------
-
-  private nextAchievementCheck = 0;
-
-  private checkAchievements() {
-    if (this.now < this.nextAchievementCheck) return;
-    this.nextAchievementCheck = this.now + 1500;
-    const ach = readAchievements();
-    // Which groups of islands you've been to.
-    const region = this.area === "world" ? Game.REGIONS.find((r) => r.ids.includes(islandAt(this.player.pos.x, this.player.pos.z)?.id ?? "")) : undefined;
-    let changed = false;
-    if (region && !ach.regions.includes(region.title)) {
-      ach.regions.push(region.title);
-      changed = true;
-    }
-    const claimed = readClaimedChests(this.registry.get("claimedChests"));
-    const inv = this.inventory;
-    const stats = {
-      quests: questsFinished(),
-      kills: this.kills,
-      bosses: Game.WORLD_BOSSES.filter((b) => claimed.includes(b.id)).length,
-      level: playerLevel(),
-      coins: getCoins(this.registry.get("coins")),
-      diamonds: inv.diamond,
-      rareFish: this.rareFishCaught + inv.goldTrout + inv.dragonKoi + inv.sunsetSnapper + inv.frostPike + inv.rainbowFish,
-      hasPet: PETS.some((p) => upgradeActive(p.id)),
-      hasBoat: upgradeActive("boat"),
-      fullSet: !!activeSet(),
-      regionsVisited: ach.regions.length,
-      secretsFound: ach.secrets,
-    };
-    for (const a of ACHIEVEMENTS) {
-      if (ach.done.includes(a.id) || !a.done(stats)) continue;
-      ach.done.push(a.id);
-      changed = true;
-      playQuestComplete();
-      this.toast(`🏆 ACHIEVEMENT: ${a.name}! (${a.what})`, 4000, "#ffe08a");
-    }
-    if (changed) writeAchievements(ach);
   }
 
   /** Coins from monsters: ×3 with the Star Purse, ×2 with the Coin Pouch. */
@@ -3576,7 +3161,6 @@ export class Game {
     const pondFish = upgradeActive("fishNet") ? 2 : 1;
     for (let i = 0; i < pondFish; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     this.floatText(`+${pondFish} fish`, this.fishSpot.x, 0.6, this.fishSpot.z, "#b9f1f1");
-    this.maybeRareFish(this.fishSpot.x, this.fishSpot.z);
     this.nextFishAt = this.now + 1800;
     this.clearFishBubbles();
     this.nextFishBubblesAt = this.nextFishAt + randomBetween(2000, 4500);
@@ -3671,7 +3255,6 @@ export class Game {
     const count = (Math.random() < 0.2 ? 2 : 1) + (upgradeActive("fishNet") ? 1 : 0);
     for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
-    this.maybeRareFish(line.x, line.z);
     const shell = this.gainMaterials([["shell", 0.3, 1, 1]], line.x, line.z);
     this.setMessage((count >= 2 ? `Great catch! ${count} fish.` : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
   }
@@ -3788,14 +3371,6 @@ export class Game {
     if (this.onBinocularDeck) {
       setHudLine("prompt", this.showingMessage ? this.message : `E  Look through the binoculars (Bird Journal ${foundBirdCount()}/${BIRDS.length})`, PROMPT);
       if (!this.showingMessage && e) this.startBinoculars();
-      return;
-    }
-
-    // Cooking: stand by one of your bonfires.
-    const nearFire = Array.from({ length: this.inventory.bonfire }, (_, i) => bonfirePosition(i)).some((b) => distance(p.pos.x, p.pos.z, b.x, b.z) < 1.6);
-    if (nearFire) {
-      setHudLine("prompt", this.showingMessage ? this.message : "E  Cook a meal at the bonfire 🍳", PROMPT);
-      if (!this.showingMessage && e) this.cooking = true;
       return;
     }
 
@@ -4001,11 +3576,11 @@ export class Game {
     // The Dragon Village shop's own upgrades come first there.
     const bazaarShop = this.shopkeeper() === "Trader Tobias";
     const dragonShop = this.shopkeeper() === "Dragon Trader Drake";
-    const classic = UPGRADES.filter((u) => !u.bazaar && !u.dragon && !u.star && !u.pet && !u.decor);
+    const classic = UPGRADES.filter((u) => !u.bazaar && !u.dragon && !u.star);
     const outfitter = this.shopkeeper() === "Outfitter Olivia";
     const starShop = this.shopkeeper() === "Star Smith Nova";
     const upgradeList = starShop ? [...UPGRADES.filter((u) => u.star), ...classic] : outfitter ? [...UPGRADES.filter((u) => u.star), ...UPGRADES.filter((u) => u.dragon), ...UPGRADES.filter((u) => u.bazaar), ...classic] : bazaarShop ? [...UPGRADES.filter((u) => u.bazaar), ...classic] : dragonShop ? [...UPGRADES.filter((u) => u.dragon), ...classic] : classic;
-    const upgradeSlot = (u: UpgradeInfo): ShopSlot => {
+    const upgrades: ShopSlot[] = upgradeList.map((u) => {
       const have = upgradeCount(u.id);
       const full = have >= u.max;
       return {
@@ -4018,10 +3593,7 @@ export class Game {
         active: full,
         onPick: () => this.buyUpgrade(u),
       };
-    };
-    const upgrades: ShopSlot[] = upgradeList.map(upgradeSlot);
-    const pets: ShopSlot[] = UPGRADES.filter((u) => u.pet).map(upgradeSlot);
-    const decor: ShopSlot[] = UPGRADES.filter((u) => u.decor).map(upgradeSlot);
+    });
     const bazaar = this.shopkeeper() === "Trader Tobias";
     const dragonStore = this.shopkeeper() === "Dragon Trader Drake";
     // The Dragon Village shop has its new armor first, then the rest; the Grand Bazaar has the classic armor.
@@ -4095,8 +3667,6 @@ export class Game {
       HATS: { title: "HATS", slots: hats },
       ARMOR: { title: "ARMOR (wear one at a time; monster hits hurt you less)", slots: suits },
       SETS: { title: "MATCHING SETS (armor + hat: hits hurt 15% less on top!)", slots: sets, color: "#ffd6f0" },
-      PETS: { title: "PETS (your strongest pet follows you and fights monsters!)", slots: pets, color: "#c8f5b0" },
-      DECOR: { title: "DECORATIONS (they show up inside the houses you build)", slots: decor, color: "#ffe0b0" },
     };
     const page = this.shop?.page ?? 0;
     const store = STORES[this.shop?.store ?? ""];
@@ -4912,8 +4482,6 @@ export class Game {
         dungeonLevel: level || undefined,
       };
       if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
-      if (ownHouse) addDecor(room.group, (id) => upgradeActive(id), room.cols, room.rows);
-      this.placeSecretStash(level ? chestKey : "", room, rng);
       if (claimed) room.chest.lid.rotation.x = -1.2;
       this.area = "interior";
       if (fromBalcony && room.balconyDoor) {
@@ -4993,7 +4561,6 @@ export class Game {
       else if (this.selectedItem === "sword" && state.dungeonLevel) this.swingSword();
       else if (this.selectedItem === "sword") p.slash(this.now);
       else if (this.selectedItem === "pickaxe") this.mineBoulder();
-      else if (this.selectedItem === "bow" && state.dungeonLevel) this.shootBow();
       else p.swing(this.now);
     }
     this.updateBoulders();
@@ -5505,11 +5072,9 @@ export class Game {
       r.toneMappingExposure = 1.1;
       return;
     }
-    const sky = (this.painterly ? PAINTERLY_SKY : DAY.sky).clone().lerp(NIGHT.sky, night);
+    const sky = DAY.sky.clone().lerp(NIGHT.sky, night);
     (this.worldScene.background as THREE.Color).copy(sky);
     this.worldScene.fog!.color.copy(sky);
-    this.skyDome?.update(this.camera, sky, night);
-    this.grassLight = 1 - night * 0.72;
     this.sun.intensity = DAY.sun + (NIGHT.sun - DAY.sun) * night;
     this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night);
     this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
@@ -5563,7 +5128,6 @@ export class Game {
     const inside = this.area === "interior";
     const z = this.zoom * (inside ? 0.7 : 1);
     const yaw = this.activeYaw;
-    if (this.lookLift > 0) return new THREE.Vector3(Math.sin(yaw) * 11.5 * z, 2.6 * z + Math.max(0, z - 1) * 8, Math.cos(yaw) * 11.5 * z);
     return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
   }
 
@@ -5574,7 +5138,7 @@ export class Game {
 
   private snapCamera() {
     const p = this.player.pos;
-    this.camTarget.set(p.x, 0.6 + this.player.elevation + this.lookLift, p.z);
+    this.camTarget.set(p.x, 0.6 + this.player.elevation, p.z);
     this.camOffset.copy(this.cameraOffset());
     this.camera.position.copy(this.camTarget).add(this.camOffset);
     this.camera.lookAt(this.camTarget);
@@ -5613,7 +5177,7 @@ export class Game {
     const p = this.player.pos;
     this.camTarget.x = p.x;
     this.camTarget.z = p.z;
-    this.camTarget.y += (0.6 + this.player.elevation + this.lookLift - this.camTarget.y) * (1 - Math.exp(-dt * 10));
+    this.camTarget.y += (0.6 + this.player.elevation - this.camTarget.y) * (1 - Math.exp(-dt * 10));
     // Turning snaps the offset straight to the new angle; zoom still eases in.
     const wanted = this.cameraOffset();
     if (turned) this.camOffset.copy(wanted);

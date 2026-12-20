@@ -36,25 +36,6 @@ export const INVENTORY_ITEMS = [
   { id: "starShard", label: "Star Shard" },
   // The rarest ore of all: any boulder might have one (more often up north)
   { id: "diamond", label: "Diamond" },
-  // Rare fish: once in a while you catch one instead of an ordinary fish
-  { id: "goldTrout", label: "Golden Trout" },
-  { id: "dragonKoi", label: "Dragon Koi" },
-  { id: "sunsetSnapper", label: "Sunset Snapper" },
-  { id: "frostPike", label: "Frost Pike" },
-  { id: "rainbowFish", label: "Rainbow Fish" },
-  // Meals you cook at a bonfire: eat them from the ITEMS page
-  { id: "fishSkewer", label: "Fish Skewer" },
-  { id: "applePie", label: "Apple Pie" },
-  { id: "heartyStew", label: "Hearty Stew" },
-  { id: "fireGrill", label: "Fire Grill" },
-  { id: "frostSoup", label: "Frost Soup" },
-  { id: "appleSalad", label: "Crunchy Apple Salad" },
-  { id: "shellChowder", label: "Seashell Chowder" },
-  { id: "troutFeast", label: "Golden Trout Feast" },
-  { id: "koiCurry", label: "Dragon Koi Curry" },
-  { id: "sunsetSkillet", label: "Sunset Skillet" },
-  { id: "starPudding", label: "Starlight Pudding" },
-  { id: "rainbowSushi", label: "Rainbow Sushi Roll" },
 ] as const;
 
 /** Things you can drink or eat for a boost, and their quick keys. */
@@ -63,26 +44,13 @@ export const POTIONS: Partial<Record<InventoryItemId, { key: string; code: strin
   speedPotion: { key: "X", code: "KeyX", what: "Run 50% faster for 45 seconds" },
   strengthPotion: { key: "V", code: "KeyV", what: "Double damage for 45 seconds" },
   goldenApple: { key: "N", code: "KeyN", what: "Heals 3 hearts and makes you glow with strength for 20 seconds" },
-  // Cooked meals (no quick key: eat them from the ITEMS page)
-  fishSkewer: { key: "", code: "", what: "Heals 3 hearts" },
-  applePie: { key: "", code: "", what: "Heals 4 hearts and makes you faster for 45 seconds" },
-  heartyStew: { key: "", code: "", what: "Heals all your hearts" },
-  fireGrill: { key: "", code: "", what: "Heals 2 hearts and doubles your damage for 60 seconds" },
-  frostSoup: { key: "", code: "", what: "Heals all your hearts, and makes you stronger and faster for 60 seconds" },
-  appleSalad: { key: "", code: "", what: "Heals 2 hearts" },
-  shellChowder: { key: "", code: "", what: "Heals 4 hearts and makes you faster for 30 seconds" },
-  troutFeast: { key: "", code: "", what: "Heals all your hearts and doubles your damage for 90 seconds" },
-  koiCurry: { key: "", code: "", what: "Heals 3 hearts and doubles your damage for 2 minutes" },
-  sunsetSkillet: { key: "", code: "", what: "Heals all your hearts and makes you faster for 90 seconds" },
-  starPudding: { key: "", code: "", what: "Heals all your hearts, and makes you stronger and faster for 2 minutes" },
-  rainbowSushi: { key: "", code: "", what: "Heals all your hearts, and makes you stronger and faster for 3 minutes" },
 };
 
 /** The item bar shows the first this-many items; the materials after them live on the ITEMS page. */
 export const BAR_ITEM_COUNT = 15;
 
 /** Materials you collect for quests and selling. */
-export const MATERIALS = new Set<InventoryItemId>(["coal", "copper", "iron", "crystal", "apple", "feather", "shell", "bone", "silk", "mithril", "meteorite", "iceGem", "starShard", "diamond", "goldTrout", "dragonKoi", "sunsetSnapper", "frostPike", "rainbowFish"]);
+export const MATERIALS = new Set<InventoryItemId>(["coal", "copper", "iron", "crystal", "apple", "feather", "shell", "bone", "silk", "mithril", "meteorite", "iceGem", "starShard", "diamond"]);
 
 /** Treasure from mining: shown on the item bar with how many you have (dim and empty at 0). */
 export const TREASURE = new Set<InventoryItemId>(["gold", "foolsGold", "emerald"]);
@@ -138,23 +106,6 @@ export function readInventory(value: unknown): Inventory {
     iceGem: 0,
     starShard: 0,
     diamond: 0,
-    goldTrout: 0,
-    dragonKoi: 0,
-    sunsetSnapper: 0,
-    frostPike: 0,
-    rainbowFish: 0,
-    fishSkewer: 0,
-    applePie: 0,
-    heartyStew: 0,
-    fireGrill: 0,
-    frostSoup: 0,
-    appleSalad: 0,
-    shellChowder: 0,
-    troutFeast: 0,
-    koiCurry: 0,
-    sunsetSkillet: 0,
-    starPudding: 0,
-    rainbowSushi: 0,
   };
   if (typeof value !== "object" || value === null) return inventory;
 

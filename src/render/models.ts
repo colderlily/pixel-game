@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { settings } from "../settings";
 import type { InventoryItemId } from "../inventory";
 import type { Look } from "../world/layout";
 import { boxMesh, mat, unitBox } from "./voxel";
@@ -48,117 +47,7 @@ function part(group: THREE.Object3D, w: number, h: number, d: number, color: num
   return mesh;
 }
 
-// --- Smooth people (Painterly look) -------------------------------------------------------
-
-/** The dark outline drawn round smooth people: the same shape, a little bigger, inside out. */
-const INK = (() => {
-  const m = new THREE.MeshBasicMaterial({ color: 0x2c3a34, side: THREE.BackSide });
-  m.userData.keepLook = true;
-  return m;
-})();
-
-/** The hero's Painterly colors: a red tunic, slate trousers and a backpack with a bedroll. */
-const HERO_SMOOTH: Palette = { shirt: 0xc4583a, legs: 0x4e5a6e, skin: 0xe8b48c, hair: 0x5a3a26, belt: 0xd8b46a };
-
-/** A round, outlined person (no blocks), with the same joints as the blocky one. */
-function buildSmoothPerson(look: Look | "hero"): PersonRig {
-  const hero = look === "hero";
-  const p = hero ? HERO_SMOOTH : LOOKS[look];
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
-  const smooth = (parent: THREE.Object3D, geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, rot?: [number, number, number], ink = 1.07) => {
-    const m = new THREE.Mesh(geo, mat(color));
-    m.position.set(x, y, z);
-    if (rot) m.rotation.set(rot[0], rot[1], rot[2]);
-    m.castShadow = true;
-    const o = new THREE.Mesh(geo, INK);
-    o.scale.setScalar(ink);
-    m.add(o);
-    parent.add(m);
-    return m;
-  };
-  const darker = (c: number, k: number) => new THREE.Color(c).multiplyScalar(k).getHex();
-
-  const leg = (x: number) => {
-    const g = new THREE.Group();
-    g.position.set(x, 0.5, 0);
-    smooth(g, new THREE.CylinderGeometry(0.11, 0.1, 0.46, 10), p.legs, 0, -0.25, 0);
-    smooth(g, new THREE.CapsuleGeometry(0.11, 0.12, 4, 8), 0x5a3e2c, 0, -0.46, 0.04, [Math.PI / 2, 0, 0], 1.1);
-    body.add(g);
-    return g;
-  };
-  const legL = leg(-0.14);
-  const legR = leg(0.14);
-
-  // Tunic: a rounded body, a flared skirt and a belt.
-  smooth(body, new THREE.CylinderGeometry(0.27, 0.31, 0.6, 14), p.shirt, 0, 0.92, 0);
-  smooth(body, new THREE.SphereGeometry(0.27, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), p.shirt, 0, 1.2, 0, undefined, 1.05);
-  smooth(body, new THREE.CylinderGeometry(0.32, p.robe ? 0.46 : 0.39, p.robe ? 0.6 : 0.26, 14, 1, true), darker(p.shirt, 0.8), 0, p.robe ? 0.42 : 0.6, 0);
-  if (p.belt) smooth(body, new THREE.CylinderGeometry(0.315, 0.315, 0.08, 14), p.belt, 0, 0.7, 0, undefined, 1.03);
-
-  const arm = (x: number) => {
-    const g = new THREE.Group();
-    g.position.set(x, 1.14, 0);
-    smooth(g, new THREE.CapsuleGeometry(0.08, 0.42, 4, 8), p.shirt, 0, -0.3, 0);
-    smooth(g, new THREE.SphereGeometry(0.085, 10, 8), p.skin, 0, -0.62, 0);
-    body.add(g);
-    return g;
-  };
-  const armL = arm(-0.37);
-  const armR = arm(0.37);
-  const hand = new THREE.Group();
-  hand.position.set(0, -0.62, 0.04);
-  armR.add(hand);
-  const shieldMount = new THREE.Group();
-  shieldMount.position.set(-0.14, -0.4, 0.05);
-  armL.add(shieldMount);
-
-  // Head, ears, eyes and hair.
-  const headY = 1.5;
-  smooth(body, new THREE.SphereGeometry(0.29, 18, 14), p.skin, 0, headY, 0, undefined, 1.05);
-  for (const ex of [-0.29, 0.29]) smooth(body, new THREE.SphereGeometry(0.075, 8, 6), p.skin, ex, headY, -0.02);
-  for (const ex of [-0.1, 0.1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), mat(0x1d1d1d));
-    eye.position.set(ex, headY + 0.03, 0.265);
-    eye.scale.set(1, 1.35, 0.5);
-    body.add(eye);
-  }
-  if (p.hair !== undefined) {
-    smooth(body, new THREE.SphereGeometry(0.31, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), p.hair, 0, headY + 0.03, -0.03, [-0.3, 0, 0], 1.04);
-    if (hero) {
-      // Messy tufts sticking out all over.
-      const tufts: Array<[number, number, number, number, number]> = [
-        [0, 0.3, -0.12, 0.5, 0], [-0.15, 0.25, -0.18, 0.9, 0.5], [0.16, 0.25, -0.18, 0.9, -0.5],
-        [0.06, 0.08, -0.29, 1.7, 0.1], [-0.12, 0.04, -0.27, 1.9, 0.3], [0.22, 0.32, 0.02, 0.2, -0.9], [-0.05, 0.3, 0.16, -0.6, 0.3],
-      ];
-      for (const [x, y, z, rx, rz] of tufts) smooth(body, new THREE.ConeGeometry(0.09, 0.28, 6), p.hair, x, headY + y, z, [rx, 0, rz], 1.1);
-    }
-    if (p.longHair) smooth(body, new THREE.CapsuleGeometry(0.22, 0.5, 4, 10), p.hair, 0, 1.05, -0.2, undefined, 1.04);
-  }
-  if (p.beard !== undefined) smooth(body, new THREE.ConeGeometry(0.2, 0.42, 10), p.beard, 0, headY - 0.3, 0.17, [Math.PI, 0, 0], 1.05);
-  if (p.hat !== undefined) {
-    smooth(body, new THREE.CylinderGeometry(0.5, 0.5, 0.06, 18), p.hat, 0, headY + 0.24, 0, undefined, 1.04);
-    smooth(body, new THREE.ConeGeometry(0.3, 0.85, 14), p.hat, 0, headY + 0.68, -0.05, [-0.15, 0, 0], 1.05);
-  }
-
-  if (hero) {
-    // Backpack with a rolled-up blanket on top, and the two straps.
-    smooth(body, new THREE.BoxGeometry(0.42, 0.46, 0.22), 0x8a6440, 0, 1.0, -0.3, undefined, 1.05);
-    smooth(body, new THREE.CylinderGeometry(0.1, 0.1, 0.56, 10), 0xd9cdb0, 0, 1.3, -0.32, [0, 0, Math.PI / 2]);
-    for (const sx of [-0.17, 0.17]) smooth(body, new THREE.BoxGeometry(0.06, 0.6, 0.04), 0x5a3e2c, sx, 1.0, 0.28, [-0.12, 0, 0], 1.05);
-  }
-
-  const armor = new THREE.Group();
-  armor.visible = false;
-  body.add(armor);
-
-  root.scale.setScalar(PERSON_SCALE);
-  return { root, body, legL, legR, armL, armR, hand, shieldMount, armor };
-}
-
 export function buildPerson(look: Look | "hero"): PersonRig {
-  if (settings.graphics === "painterly") return buildSmoothPerson(look);
   const p = LOOKS[look];
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -442,49 +331,6 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       for (const [w, h] of [[0.36, 0.12], [0.12, 0.36]] as const) add(w, h, 0.1, mat(0xffe84a, { emissive: 0xffc020, emissiveIntensity: 0.9 }), 0, 0, 0);
       add(0.2, 0.2, 0.11, mat(0xfff6b0, { emissive: 0xffe060, emissiveIntensity: 1 }), 0, 0, 0).rotation.z = 0.785;
       break;
-    case "fishSkewer":
-      add(0.04, 0.04, 0.6, 0x8a6446, 0, 0, 0).rotation.x = 0.3;
-      for (const z of [-0.15, 0.05, 0.22]) add(0.16, 0.12, 0.14, 0xd9a06a, 0, z * 0.3, z);
-      break;
-    case "applePie":
-      add(0.42, 0.12, 0.42, 0xd9a050, 0, -0.05, 0);
-      add(0.36, 0.06, 0.36, 0xc0392b, 0, 0.04, 0);
-      add(0.4, 0.04, 0.06, 0xe8c070, 0, 0.08, 0);
-      add(0.06, 0.04, 0.4, 0xe8c070, 0, 0.08, 0);
-      break;
-    case "heartyStew":
-    case "fireGrill":
-    case "frostSoup":
-    case "appleSalad":
-    case "shellChowder":
-    case "troutFeast":
-    case "koiCurry":
-    case "sunsetSkillet":
-    case "starPudding":
-    case "rainbowSushi":
-    {
-      const SOUPS: Record<string, number> = { heartyStew: 0xb0703a, fireGrill: 0xe8542a, frostSoup: 0x9fe6ff, appleSalad: 0x8fd05a, shellChowder: 0xf3e2c0, troutFeast: 0xf5c542, koiCurry: 0xe0601c, sunsetSkillet: 0xff8a50, starPudding: 0xc8b8ff, rainbowSushi: 0xff7fd0 };
-      const soup = SOUPS[id] ?? 0xb0703a;
-      add(0.44, 0.18, 0.44, 0x8a6446, 0, -0.06, 0);
-      add(0.36, 0.04, 0.36, mat(soup, { emissive: id === "heartyStew" ? 0 : soup, emissiveIntensity: 0.3 }), 0, 0.05, 0);
-      add(0.08, 0.06, 0.08, 0x4fae4f, 0.08, 0.08, 0.05);
-      break;
-    }
-    case "goldTrout":
-    case "dragonKoi":
-    case "sunsetSnapper":
-    case "frostPike":
-    case "rainbowFish": {
-      // A fish shape: body, tail and an eye, in each rare fish's colors.
-      const [body, fin] =
-        id === "goldTrout" ? [0xffd84a, 0xd9a520] : id === "dragonKoi" ? [0xe8342b, 0xf4f1e8] : id === "sunsetSnapper" ? [0xff8a5a, 0xc04a8a] : id === "frostPike" ? [0xbfefff, 0x4a8ad9] : [0xff6ab0, 0x6ad0ff];
-      add(0.42, 0.22, 0.14, mat(body, { emissive: body, emissiveIntensity: 0.25 }), 0, 0, 0);
-      add(0.14, 0.24, 0.08, fin, -0.26, 0, 0);
-      add(0.12, 0.08, 0.06, fin, 0.02, 0.14, 0);
-      if (id === "rainbowFish") for (const [c, x] of [[0xffe84a, -0.08], [0x4ad96a, 0.04], [0xa06aff, 0.14]] as const) add(0.06, 0.23, 0.15, c, x, 0, 0);
-      add(0.04, 0.04, 0.16, 0x1d1d1d, 0.14, 0.03, 0);
-      break;
-    }
     case "silk":
       add(0.3, 0.3, 0.3, 0xf2f2f8, 0, 0, 0);
       add(0.34, 0.05, 0.34, 0xd8d8e8, 0, 0.06, 0);
@@ -877,10 +723,9 @@ export class TreeField {
 
   constructor(count: number) {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    this.meshes = Array.from({ length: 4 }, (_, i) => {
+    this.meshes = Array.from({ length: 4 }, () => {
       // Own geometry per mesh: each carries per-tree bounds for see-through trees.
-      // The Painterly look has round, soft treetops instead of boxes.
-      const geometry = i > 0 && settings.graphics === "painterly" ? new THREE.IcosahedronGeometry(0.62, 1) : unitBox.clone();
+      const geometry = unitBox.clone();
       geometry.setAttribute("occBoxMin", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
       geometry.setAttribute("occBoxMax", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
       const mesh = new THREE.InstancedMesh(geometry, material, count);
