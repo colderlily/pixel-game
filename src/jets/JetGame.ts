@@ -15,10 +15,10 @@ const JETS: JetDef[] = [
   { id: "rhino", name: "Rhino", emoji: "🦏", desc: "Slow but super tough, with extra missiles", body: 0x5a7a4a, accent: 0xc8a050, hp: 150, speed: 0.9, turn: 0.85, missiles: 9 },
 ];
 const FLYABLE = 9; // Jets 1-9: you can jump into these
-const WINGMEN = 16; // the rest of your team flies on its own
-const ENEMIES = 25;
+const WINGMEN = 116; // the rest of your team flies on its own
+const ENEMIES = 125;
 const WING_BODY = 0x8aa8c8, WING_ACCENT = 0x2a5ad8;
-const WORLD_R = 1500;
+const WORLD_R = 3600;
 const BEST_KEY = "sky-aces-best";
 
 interface Island { x: number; z: number; r: number; h: number }
@@ -45,8 +45,8 @@ const BOOM_MATS = [glow(0xffd23a, 0.95), glow(0xff8a2a, 0.9), glow(0xff3a1a, 0.8
 const SMOKE_MAT = glow(0xdddddd, 0.45);
 const SPLASH_MAT = glow(0xe0f4ff, 0.7);
 const FLAME_MAT = glow(0xffa030, 0.85);
-const MAX_SHOTS = 900;
-const MAX_BITS = 700;
+const MAX_SHOTS = 3000;
+const MAX_BITS = 900;
 
 // --- Models (every jet's nose points along +Z) -------------------------------------------------
 function part(geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, parent: THREE.Object3D, ink = true): THREE.Mesh {
@@ -170,7 +170,7 @@ function buildParachute(): THREE.Group {
 export class JetGame {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(70, 1, 0.5, 5000);
+  private camera = new THREE.PerspectiveCamera(70, 1, 0.5, 7000);
   private last = performance.now();
   private keys = new Set<string>();
   private mouseFire = false;
@@ -245,7 +245,7 @@ export class JetGame {
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh" });
     const sky = 0x9acef0;
     this.scene.background = new THREE.Color(sky);
-    this.scene.fog = new THREE.Fog(sky, 500, 2800);
+    this.scene.fog = new THREE.Fog(sky, 700, 3800);
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a6a8a, 1.3));
     const sun = new THREE.DirectionalLight(0xfff4e0, 1.7);
     sun.position.set(300, 500, 200);
@@ -270,15 +270,15 @@ export class JetGame {
   // --- The world ---
   private buildWorld() {
     const s = this.scene;
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), toon(0x2a7ab8));
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), toon(0x2a7ab8));
     sea.rotation.x = -Math.PI / 2;
     s.add(sea);
     // Islands: sandy beach, green hills, some with snowy peaks.
     let seed = 7;
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     const land = new THREE.Group();
-    for (let i = 0; i < 34; i++) {
-      const a = r() * Math.PI * 2, d = 150 + r() * 1700;
+    for (let i = 0; i < 95; i++) {
+      const a = r() * Math.PI * 2, d = 200 + r() * 4200;
       const isl: Island = { x: Math.cos(a) * d, z: Math.sin(a) * d, r: 60 + r() * 140, h: 25 + r() * 110 };
       this.islands.push(isl);
       const beach = new THREE.Mesh(new THREE.CylinderGeometry(isl.r * 1.08, isl.r * 1.15, 4, 20), toon(0xf0d890));
@@ -305,8 +305,8 @@ export class JetGame {
     const clouds = new THREE.Group();
     const cloudMat = toon(0xffffff, { transparent: true, opacity: 0.88 });
     const puff = new THREE.SphereGeometry(1, 10, 8);
-    for (let i = 0; i < 70; i++) {
-      const a = r() * Math.PI * 2, d = r() * 2200;
+    for (let i = 0; i < 200; i++) {
+      const a = r() * Math.PI * 2, d = r() * 4800;
       const cx = Math.cos(a) * d, cy = 160 + r() * 260, cz = Math.sin(a) * d;
       for (let k = 0; k < 5; k++) {
         const m = new THREE.Mesh(puff, cloudMat);
@@ -346,7 +346,7 @@ export class JetGame {
     if (slot > 0) model.g.add(numberTag(slot));
     this.scene.add(model.g);
     const b = this.battle;
-    const max = boss ? 60 + b * 10 : team === 1 ? 6 + b : 8;
+    const max = boss ? 60 + b * 10 : team === 1 ? 9 + b : slot > 0 ? 12 : 8;
     const p: Plane = {
       g: model.g, flames: model.flames, pos: pos.clone(), dir: dir.clone().normalize(), speed: boss ? 38 : team === 1 ? Math.min(82, 60 + b * 2) : 64,
       hp: max, max, team, slot, boss, name, turn: boss ? 0.35 : team === 1 ? Math.min(1.5, 0.8 + b * 0.07) : 0.95,
@@ -362,8 +362,8 @@ export class JetGame {
     if (this.me && this.me !== p) {
       // The jet you leave keeps flying on its own.
       const old = this.me;
-      old.hp = Math.max(1, (old.hp / old.max) * 8);
-      old.max = 8;
+      old.hp = Math.max(1, (old.hp / old.max) * 12);
+      old.max = 12;
       old.g.visible = true;
     }
     const frac = p.hp / p.max;
@@ -520,20 +520,20 @@ export class JetGame {
     let first: Plane | null = null;
     for (let i = 0; i < FLYABLE; i++) {
       const row = Math.floor(i / 5), col = i % 5;
-      const p = this.addPlane(0, new THREE.Vector3((col - 2) * 34, 160 + row * 12, -650 - row * 34), north, `Jet ${i + 1}`, i + 1);
+      const p = this.addPlane(0, new THREE.Vector3((col - 2) * 34, 160 + row * 12, -1250 - row * 34), north, `Jet ${i + 1}`, i + 1);
       first ??= p;
     }
     for (let i = 0; i < WINGMEN; i++) {
-      const row = Math.floor(i / 4), col = i % 4;
-      this.addPlane(0, new THREE.Vector3((col - 1.5) * 38, 150 + row * 12, -730 - row * 34), north, `Wingman ${i + 1}`);
+      const row = Math.floor(i / 12), col = i % 12;
+      this.addPlane(0, new THREE.Vector3((col - 5.5) * 36, 140 + (row % 4) * 14, -1330 - row * 36), north, `Wingman ${i + 1}`);
     }
     // The enemy team lines up in the north, facing south.
     for (let i = 0; i < ENEMIES; i++) {
-      const row = Math.floor(i / 5), col = i % 5;
-      this.addPlane(1, new THREE.Vector3((col - 2) * 34, 150 + row * 12, 690 + row * 34), south, `Red ${i + 1}`);
+      const row = Math.floor(i / 12), col = i % 12;
+      this.addPlane(1, new THREE.Vector3((col - 5.5) * 36, 140 + (row % 4) * 14, 1250 + row * 36), south, `Red ${i + 1}`);
     }
     const boss = b % 3 === 0;
-    if (boss) this.addPlane(1, new THREE.Vector3(0, 220, 900), south, "Sky Fortress", 0, true);
+    if (boss) this.addPlane(1, new THREE.Vector3(0, 240, 1700), south, "Sky Fortress", 0, true);
     this.takeOver(first!, false);
     this.boost = 1;
     this.flares = this.maxFlares;
@@ -543,7 +543,7 @@ export class JetGame {
     this.mode = "play";
     this.paused = false;
     this.last = performance.now();
-    this.camera.position.set(0, 170, -680);
+    this.camera.position.set(0, 170, -1280);
     this.renderer.domElement.requestPointerLock?.();
     if (boss) {
       this.toast(`⚠️ Battle ${b}: the enemy brought the SKY FORTRESS! ⚠️`, 3.5);
@@ -924,6 +924,8 @@ export class JetGame {
       }
     }
     for (const p of [...this.planes]) if (p !== this.me && !p.dead) this.aiFly(p, dt);
+    const camAt = this.camera.position;
+    for (const p of this.planes) if (p.hitFlash <= 0) p.g.visible = p.pos.distanceToSquared(camAt) < 3900 * 3900;
     this.updateShots(dt);
     this.updateMissiles(dt);
     this.updateBits(dt);
@@ -1299,7 +1301,7 @@ export class JetGame {
   }
   private drawRadar() {
     const c = this.ui.radar, g = c.getContext("2d")!;
-    const R = 85, range = 1000;
+    const R = 85, range = 1600;
     g.clearRect(0, 0, 170, 170);
     g.fillStyle = "rgba(10,40,20,0.65)";
     g.strokeStyle = "#7aff9a";
