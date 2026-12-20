@@ -48,6 +48,8 @@ if (mode === "islands") {
   launch("Dragon Sky", () => import("./dragon/DragonGame").then(({ DragonGame }) => new DragonGame(app)));
 } else if (mode === "jets") {
   launch("Sky Aces", () => import("./jets/JetGame").then(({ JetGame }) => new JetGame(app)));
+} else if (mode === "tanks") {
+  launch("Tank Blitz", () => import("./tanks/TankGame").then(({ TankGame }) => new TankGame(app)));
 } else if (mode === "sprout") {
   launch("Sprout's Sky Garden", () => import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app)));
 } else {
@@ -78,6 +80,7 @@ if (mode === "islands") {
   button("🏝️", "Greenmeadow", "The blocky island adventure: quests, shops, bosses, dragons and the Starfall Isles.", "islands", "#3a9a6a");
   button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
   button("✈️", "Sky Aces", "NEW! Fighter jet team battle: 50 vs 50 jets! 10 jets to pick from, Guns, lock-on missiles, and press 1-9 to switch jets.", "jets", "#2a5ad8");
+  button("🪖", "Tank Blitz", "NEW! Tank team battle: 20 vs 20 tanks on big hills. Lob shells, switch tanks with 1-9!", "tanks", "#5a7a3a");
   button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 5 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }
