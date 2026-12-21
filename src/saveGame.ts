@@ -95,6 +95,8 @@ export function loadSavedGame(
     const raw = window.localStorage.getItem(SAVE_KEY);
     if (!raw) return { player: null, status: "No saved game yet." };
 
+    // Keep a copy of every save we open, so progress can always be brought back.
+    try { window.localStorage.setItem(`${SAVE_KEY}-backup`, raw); } catch { /* full */ }
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.version !== 1 || !isSavedPlayer(parsed.player)) {
       return { player: null, status: "Saved game data is invalid." };
