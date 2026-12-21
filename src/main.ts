@@ -50,8 +50,6 @@ if (mode === "islands") {
   launch("Sky Aces", () => import("./jets/JetGame").then(({ JetGame }) => new JetGame(app)));
 } else if (mode === "castle") {
   launch("Castle Defense", () => import("./castle/CastleGame").then(({ CastleGame }) => new CastleGame(app)));
-} else if (mode === "glider") {
-  launch("Sky Island Glider trailer", () => import("./glider/GliderTrailer").then(({ GliderTrailer }) => new GliderTrailer(app)));
 } else if (mode === "sprout") {
   launch("Sprout's Sky Garden", () => import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app)));
 } else {
@@ -83,7 +81,6 @@ if (mode === "islands") {
   button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
   button("✈️", "Sky Aces", "NEW! Fighter jet team battle: 50 vs 50 jets! 10 jets to pick from, Guns, lock-on missiles, and press 1-9 to switch jets.", "jets", "#2a5ad8");
   button("🏰", "Castle Defense", "NEW! Build towers to stop waves of goblins from reaching your castle. Archers, cannons, ice and lightning!", "castle", "#2a5ad8");
-  button("🎬", "Sky Island Glider (trailer)", "NEW! Watch the 1-minute movie trailer for Sky Island Glider. Turn your sound on!", "glider", "#d86a20");
   button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 5 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }
