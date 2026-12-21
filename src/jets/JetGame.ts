@@ -259,7 +259,6 @@ export class JetGame {
   private keys = new Set<string>();
   private mouseFire = false;
   private audio: AudioContext | null = null;
-  private engine: { o: OscillatorNode; g: GainNode } | null = null;
 
   private mode: "title" | "play" | "pick" | "bail" | "dead" = "title";
   private paused = false;
@@ -1084,14 +1083,6 @@ export class JetGame {
     if (!this.audio) {
       try {
         this.audio = new AudioContext();
-        const o = this.audio.createOscillator();
-        const g = this.audio.createGain();
-        o.type = "sawtooth";
-        o.frequency.value = 60;
-        g.gain.value = 0;
-        o.connect(g).connect(this.audio.destination);
-        o.start();
-        this.engine = { o, g };
       } catch { /* no sound */ }
     }
     if (this.audio?.state === "suspended") void this.audio.resume();
@@ -1322,10 +1313,6 @@ export class JetGame {
     }
     const fov = 70 + (this.speed - 72) * 0.15;
     if (Math.abs(cam.fov - fov) > 0.1) { cam.fov = fov; cam.updateProjectionMatrix(); }
-    if (this.engine && this.audio) {
-      this.engine.o.frequency.value = 45 + this.speed * 0.5;
-      this.engine.g.gain.value = me ? 0.025 : 0;
-    }
   }
 
   private updateLock(me: Plane, dt: number) {

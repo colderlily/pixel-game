@@ -5,17 +5,24 @@ import * as THREE from "three";
 import { glow, toon } from "../sprout/look";
 import { bake } from "../dragon/models";
 
-const LENGTH = 60;
+const LENGTH = 68;
 const WORDS: { at: number; end: number; text: string; big?: boolean }[] = [
   { at: 1, end: 5.5, text: "A kingdom lost in darkness..." },
   { at: 6.5, end: 11.5, text: "One brave knight rises." },
   { at: 12.5, end: 16.5, text: "Storm the castle.", big: true },
   { at: 20.5, end: 25, text: "Battle through dungeons.", big: true },
   { at: 28.5, end: 33.5, text: "Find legendary treasure." },
-  { at: 36.5, end: 39.8, text: "Face the Shadow King!", big: true },
-  { at: 46.5, end: 51, text: "Bring back the light." },
+  { at: 36.5, end: 39.5, text: "Face the Shadow King!", big: true },
+  { at: 49.9, end: 51, text: "FINAL STRIKE!", big: true },
+  { at: 55, end: 59.5, text: "Bring back the light." },
 ];
-const CUTS = [6, 12, 20, 28, 36, 46, 52];
+const CUTS = [6, 12, 20, 28, 36, 54, 60];
+/** Comic hit words that pop up on screen. */
+const POPS: { at: number; text: string; color: string }[] = [
+  { at: 43.6, text: "CLANG!", color: "#8ae8ff" }, { at: 44.1, text: "CLANG!", color: "#8ae8ff" }, { at: 44.6, text: "CLANG!", color: "#8ae8ff" },
+  { at: 45.85, text: "POW!", color: "#ffd23a" }, { at: 46.45, text: "WHAM!", color: "#ffd23a" }, { at: 47.05, text: "BAM!", color: "#ffd23a" },
+  { at: 48.65, text: "SPIN ATTACK!", color: "#ffffff" }, { at: 51.05, text: "KA-BOOM!", color: "#ff8a3a" },
+];
 // Where each set is built.
 const HILL = new THREE.Vector3(0, 0, 0);
 const CASTLE = new THREE.Vector3(0, 0, -160);
@@ -35,7 +42,7 @@ function put(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numbe
   return m;
 }
 
-interface Rig { root: THREE.Group; body: THREE.Group; armR: THREE.Group; armL: THREE.Group; legs: THREE.Group[]; cape: THREE.Mesh; eyes: THREE.Mesh[] }
+interface Rig { root: THREE.Group; body: THREE.Group; armR: THREE.Group; armL: THREE.Group; legs: THREE.Group[]; cape: THREE.Mesh; eyes: THREE.Mesh[]; swoosh: THREE.Mesh }
 function buildKnight(dark: boolean): Rig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -74,6 +81,7 @@ function buildKnight(dark: boolean): Rig {
     return a;
   };
   const armR = arm(0.48), armL = arm(-0.48);
+  armR.rotation.order = "YXZ";
   // The sword sticks out of the right hand along the arm, so raising the arm raises the sword.
   const blade = new THREE.MeshStandardMaterial({ color: dark ? 0x4a3a5a : 0xeef4ff, metalness: 0.9, roughness: 0.15, emissive: dark ? 0x3a0a1a : 0x1a2a3a });
   put(new THREE.BoxGeometry(0.4, 0.06, 0.08), trim, 0, -0.86, 0, armR);
@@ -87,9 +95,14 @@ function buildKnight(dark: boolean): Rig {
   const cape = new THREE.Mesh(capeGeo, toon(dark ? 0x1a0a1a : 0xd8283a, { side: THREE.DoubleSide }));
   cape.position.set(0, 1.72, -0.24);
   body.add(cape);
-  return { root, body, armR, armL, legs, cape, eyes };
+  // A white swoosh that shows the path of a sideways sword swing.
+  const swoosh = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.3, 24, 1, -0.2, Math.PI * 1.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: dark ? 0xc86aff : 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+  swoosh.position.set(0, 1.55, 0);
+  swoosh.rotation.y = Math.PI;
+  body.add(swoosh);
+  return { root, body, armR, armL, legs, cape, eyes, swoosh };
 }
-function pose(r: Rig, t: number, o: { run?: number; swing?: number; raise?: number; idle?: boolean }) {
+function pose(r: Rig, t: number, o: { run?: number; swing?: number; raise?: number; idle?: boolean; spin?: boolean }) {
   const run = o.run ?? 0;
   const ph = t * 12;
   r.legs[0].rotation.x = Math.sin(ph) * 0.8 * run;
@@ -98,8 +111,23 @@ function pose(r: Rig, t: number, o: { run?: number; swing?: number; raise?: numb
   r.armL.rotation.x = -0.6 + Math.sin(ph) * 0.3 * run;
   let ax = -0.5 - Math.sin(ph) * 0.3 * run;
   if (o.raise) ax = THREE.MathUtils.lerp(ax, -Math.PI, o.raise);
-  if (o.swing !== undefined) ax = THREE.MathUtils.lerp(-2.9, -0.5, o.swing);
   r.armR.rotation.x = ax;
+  r.armR.rotation.y = 0;
+  r.body.rotation.y = 0;
+  const sw = r.swoosh.material as THREE.MeshBasicMaterial;
+  sw.opacity = 0;
+  if (o.swing !== undefined) {
+    // Swing the sword sideways, from the left all the way across to the right.
+    r.armR.rotation.x = -1.45;
+    r.armR.rotation.y = THREE.MathUtils.lerp(-1.5, 1.2, o.swing);
+    r.body.rotation.y = THREE.MathUtils.lerp(0.5, -0.5, o.swing);
+    sw.opacity = Math.sin(o.swing * Math.PI) * 0.75;
+  }
+  if (o.spin) {
+    r.armR.rotation.x = -1.45;
+    r.armR.rotation.y = 1.3;
+    sw.opacity = 0.6;
+  }
   r.cape.rotation.x = 0.15 + run * 0.6 + Math.sin(t * 5) * 0.08;
   r.body.rotation.x = run * 0.15;
 }
@@ -140,6 +168,9 @@ export class KnightTrailer {
   private knight!: Rig;
   private boss!: Rig;
   private skeletons: { g: THREE.Group; z: number; dead: boolean }[] = [];
+  private risers: THREE.Group[] = [];
+  private fireballs: { m: THREE.Mesh; at: number }[] = [];
+  private popEl!: HTMLDivElement;
   private gate!: THREE.Mesh;
   private lid!: THREE.Group;
   private torches: THREE.PointLight[] = [];
@@ -238,7 +269,7 @@ export class KnightTrailer {
       for (let z = 0; z > -95; z -= 4) put(new THREE.BoxGeometry(0.7, 0.3, 3.8), darkStone, d.x + s * 4.9, rnd(1, 6), d.z + z, world);
     }
     for (const [s, z] of [[-1, -5], [1, -18], [-1, -31], [1, -44], [-1, -57]] as const) this.torch(d.x + s * 4.4, 3, d.z + z, world);
-    for (const z of [-24, -38, -52]) {
+    for (const z of [-12, -19, -26, -33, -40, -47]) {
       const sk = buildSkeleton();
       sk.position.set(d.x + rnd(-1, 1), 0.2, d.z + z);
       sk.rotation.y = Math.PI;
@@ -314,6 +345,7 @@ export class KnightTrailer {
     this.ui.title = this.div({ position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "10px", pointerEvents: "none", zIndex: "4", textAlign: "center" });
     this.ui.title.innerHTML = `<div style="font-size:min(13vw,104px);font-weight:900;color:#f8e8b0;text-shadow:0 5px 0 #6a4a1a,0 10px 24px rgba(0,0,0,0.7)">⚔️ KNIGHT<br>QUEST</div><div id="soon" style="font-size:30px;font-weight:900;text-shadow:0 2px 8px #000;opacity:0;transition:opacity 1s">Coming soon to Pixel Game</div>`;
     this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", background: "rgba(10,10,30,0.6)", zIndex: "5", textAlign: "center" });
+    this.popEl = this.div({ position: "fixed", left: "62%", top: "38%", fontSize: "min(10vw,84px)", fontWeight: "900", fontFamily: "'Trebuchet MS', sans-serif", textShadow: "0 0 4px #000, 4px 4px 0 #000", opacity: "0", pointerEvents: "none", zIndex: "4" });
   }
   private showStart() {
     const m = this.ui.menu;
@@ -331,6 +363,12 @@ export class KnightTrailer {
     for (const s of this.skeletons) { s.dead = false; s.g.visible = true; }
     this.boss.root.visible = true;
     this.boss.root.scale.setScalar(4);
+    for (const r of this.risers) this.scene.remove(r);
+    this.risers = [];
+    for (const f of this.fireballs) this.scene.remove(f.m);
+    this.fireballs = [];
+    this.popAt = -10;
+    this.popText = "";
   }
   private play() {
     this.ui.menu.style.display = "none";
@@ -398,10 +436,10 @@ export class KnightTrailer {
     // D minor, B flat, F, C: brave and a bit spooky.
     const chords = [[146.8, 174.6, 220], [116.5, 146.8, 174.6], [174.6, 220, 261.6], [130.8, 164.8, 196]];
     const beat = 0.5;
-    for (let bar = 0; bar * 4 * beat < 52; bar++) {
+    for (let bar = 0; bar * 4 * beat < 60; bar++) {
       const at = bar * 4 * beat;
       const ch = chords[bar % 4];
-      const boss = at >= 36 && at < 46;
+      const boss = at >= 36 && at < 54;
       const loud = boss ? 1.4 : at >= 12 ? 1 : 0.6;
       for (const f of ch) note(f, at, 4 * beat, "sawtooth", 0.018 * loud);
       note(ch[0] / 2, at, 4 * beat, "triangle", 0.09 * loud);
@@ -412,12 +450,17 @@ export class KnightTrailer {
       }
     }
     // Sword clangs, the slam and the boss falling.
-    for (const at of [9, 22.5, 24.2, 25.9, 43, 44.3]) { note(1800, at, 0.5, "square", 0.04); note(2400, at, 0.3, "sine", 0.05); drum(at, 0.3, 6000, 0.2); }
-    drum(40, 1, 90, 1.5);
-    drum(45.5, 1, 70, 2.5);
+    // Sword clangs and whooshes.
+    for (const at of [9, 43.6, 44.1, 44.6, 45.85, 46.45, 47.05]) { note(1800, at, 0.5, "square", 0.04); note(2400, at, 0.3, "sine", 0.05); drum(at, 0.3, 6000, 0.2); }
+    for (const at of [21.6, 22.7, 23.8, 24.8, 25.9, 27, 41.4, 48.4]) drum(at, 0.35, 1800, 0.35);
+    drum(36, 0.8, 60, 1.6); // roar
+    drum(40, 1, 90, 1.5); // slam
+    drum(48.75, 0.6, 1400, 0.6); // spin
+    drum(51.05, 1, 80, 2); // final strike
+    drum(53.05, 1, 70, 2.5); // he bursts
     note(220, 30, 1.5, "sine", 0.06); note(330, 30.2, 1.5, "sine", 0.05); note(440, 30.4, 1.5, "sine", 0.05);
-    for (const f of [146.8, 293.7, 349.2, 440, 587.3]) note(f, 52, 6, "sawtooth", 0.03);
-    drum(52, 1, 110, 2);
+    for (const f of [146.8, 293.7, 349.2, 440, 587.3]) note(f, 60, 7, "sawtooth", 0.03);
+    drum(60, 1, 110, 2);
   }
   private stopMusic() {
     if (!this.music || !this.audio) return;
@@ -459,7 +502,7 @@ export class KnightTrailer {
     const now = performance.now() / 1000;
     for (const [i, l] of this.torches.entries()) l.intensity = 5 + Math.sin(now * 13 + i * 3) * 1.2 + Math.sin(now * 7 + i) * 0.8;
     // Dawn at the end.
-    const dawn = smooth(46, 51, t);
+    const dawn = smooth(54, 59, t);
     this.sky.uniforms.top.value.setHex(0x050a20).lerp(new THREE.Color(0x3a6ac8), dawn);
     this.sky.uniforms.bottom.value.setHex(0x1a2a5a).lerp(new THREE.Color(0xffb070), dawn);
     (this.scene.fog as THREE.Fog).color.copy(this.sky.uniforms.bottom.value);
@@ -472,15 +515,15 @@ export class KnightTrailer {
       k.root.visible = false;
       cam.position.set(30 - u * 20, 22 - u * 6, 80 - u * 50);
       look.set(CASTLE.x, 20, CASTLE.z);
-    } else if (t < 12 || (t >= 46 && t < 52)) {
+    } else if (t < 12 || (t >= 54 && t < 60)) {
       // On the hill. Raises the sword at 9 (and again at sunrise).
       k.root.visible = true;
       k.root.position.copy(HILL);
       k.root.rotation.y = Math.PI;
-      const raise = t < 12 ? smooth(8.5, 9.3, t) : smooth(47, 48, t);
+      const raise = t < 12 ? smooth(8.5, 9.3, t) : smooth(55, 56, t);
       pose(k, t, { raise });
-      this.once("glint", t, t < 12 ? 9.3 : 48, () => this.burst(new THREE.Vector3(HILL.x, 4.4, HILL.z), SPARK_MAT, 14, 0.12, 4, false, -0.5));
-      const a = t < 12 ? 0.9 - (t - 6) * 0.1 : 2.6 + (t - 46) * 0.08;
+      this.once(t < 12 ? "glint" : "glint2", t, t < 12 ? 9.3 : 56, () => this.burst(new THREE.Vector3(HILL.x, 4.4, HILL.z), SPARK_MAT, 14, 0.12, 4, false, -0.5));
+      const a = t < 12 ? 0.9 - (t - 6) * 0.1 : 2.6 + (t - 54) * 0.08;
       const r = t < 12 ? 6.5 - (t - 6) * 0.25 : 12;
       cam.position.set(HILL.x + Math.sin(a) * r, 1.2 + (t < 12 ? 0 : 3), HILL.z + Math.cos(a) * r);
       look.set(HILL.x, 2 + raise * 0.6, HILL.z);
@@ -510,8 +553,11 @@ export class KnightTrailer {
         const gap = z - s.z;
         s.g.position.y = 0.2 + Math.abs(Math.sin(now * 6 + i)) * 0.05;
         s.g.rotation.z = Math.sin(now * 4 + i) * 0.05;
+        // They lunge at the knight when he gets close.
+        if (!s.dead && gap < 7) s.g.position.z = s.z + Math.min(2, (7 - gap) * 0.5);
         if (!s.dead && gap < 3.5 && gap > 0.8) swing = 1 - (gap - 0.8) / 2.7;
         if (!s.dead && gap < 2) {
+          this.pop("SMASH!", "#ffffff");
           s.dead = true;
           s.g.visible = false;
           this.burst(new THREE.Vector3(s.g.position.x, 1.2, s.z), BONE_MAT, 18, 0.18, 6);
@@ -535,61 +581,142 @@ export class KnightTrailer {
       const u = (t - 28) / 8;
       cam.position.set(v.x + 5 - u * 3, 2.2 + u, v.z + 4 - u * 2);
       look.set(v.x, 1.2, v.z - 3);
-    } else if (t < 46) {
-      // The Shadow King!
+    } else if (t < 54) {
+      // The Shadow King! A real fight: slam, sword sweep, fireballs, combo, skeletons, final strike.
       const a = ARENA, b = this.boss;
       k.root.visible = true;
-      // The boss wakes up, lifts the giant sword and slams it down at 40.
-      const lift = smooth(38, 39.6, t) * (1 - smooth(39.8, 40.05, t));
-      pose(b, t, { raise: lift, run: t > 41 && t < 45 ? 0.15 : 0 });
-      if (t >= 39.8 && t < 41.5) b.armR.rotation.x = -0.4;
-      for (const e of b.eyes) (e.material as THREE.MeshBasicMaterial).color.setHex(t > 37 ? 0xff2a2a : 0x3a0a0a);
       b.root.position.set(a.x, 0.3, a.z - 14);
       b.root.rotation.y = 0;
+      for (const e of b.eyes) (e.material as THREE.MeshBasicMaterial).color.setHex(t > 37 ? 0xff2a2a : 0x3a0a0a);
+      // His moves.
+      const lift = smooth(38, 39.6, t) * (1 - smooth(39.8, 40.05, t));
+      const bossSweep = t > 41.4 && t < 42.4 ? (t - 41.4) / 1 : undefined;
+      const throwArm = t > 43.2 && t < 44.8 ? 0.6 + Math.sin((t - 43.2) * 12) * 0.2 : 0;
+      pose(b, t, { raise: Math.max(lift, throwArm), swing: bossSweep });
+      if (t >= 39.8 && t < 41.3) b.armR.rotation.x = -0.4;
+      if (t > 36 && t < 37.5) shake = 0.15; // his roar
       this.once("slam", t, 40, () => {
         this.ring.visible = true;
         this.burst(new THREE.Vector3(a.x, 0.6, a.z - 4), SHADOW_MAT, 30, 0.5, 10, true);
       });
       if (this.ring.visible) {
-        const u = (t - 40) / 1;
+        const u = t - 40;
         this.ring.position.set(a.x, 0.4, a.z - 4);
         this.ring.scale.setScalar(1 + u * 22);
         (this.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - u * 0.8);
         if (u > 1) this.ring.visible = false;
       }
       if (t > 40 && t < 40.6) shake = 0.6;
-      // The knight jumps over the shockwave, then charges in and strikes twice.
-      const jump = t > 40 && t < 41 ? Math.sin((t - 40) * Math.PI) * 3 : 0;
-      const charge = smooth(41.3, 42.8, t);
-      k.root.position.set(a.x + 3 - charge * 3, 0.3 + jump, a.z + 10 - charge * 18);
-      k.root.rotation.y = Math.PI;
-      const strike = t > 42.8 && t < 43.3 ? (t - 42.8) / 0.5 : t > 44.1 && t < 44.6 ? (t - 44.1) / 0.5 : undefined;
-      pose(k, t, { run: t > 41.3 && t < 42.8 ? 1 : 0, swing: strike, raise: t > 42.6 && t < 42.8 ? 1 : 0 });
-      for (const [key, at] of [["hit1", 43.05], ["hit2", 44.35]] as const) this.once(key, t, at, () => {
-        this.burst(new THREE.Vector3(a.x, 4, a.z - 10), SPARK_MAT, 25, 0.15, 9, false);
-        b.body.position.x = 0.15;
+      // Fireballs: three shadow balls fly at the knight, who blocks them with the shield.
+      for (const [i, at] of [43.2, 43.7, 44.2].entries()) this.once(`fb${i}`, t, at, () => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), glow(0xb86aff, 0.9));
+        this.scene.add(m);
+        this.fireballs.push({ m, at });
       });
-      if (t > 43.05 && t < 43.4 || t > 44.35 && t < 44.7) for (const e of b.eyes) (e.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
-      b.body.position.x *= 0.85;
-      // He falls apart in a cloud of shadow.
-      if (t > 45) {
-        b.root.scale.setScalar(4 * Math.max(0.01, 1 - (t - 45) * 1.2));
-        b.root.rotation.y = (t - 45) * 6;
+      // Skeletons climb out of the floor around the knight.
+      if (t > 47.4 && !this.risers.length) for (let i = 0; i < 5; i++) {
+        const sk = buildSkeleton();
+        const ang = (i / 5) * Math.PI * 2;
+        sk.position.set(a.x + Math.sin(ang) * 3.2, -2, a.z - 6 + Math.cos(ang) * 3.2);
+        sk.lookAt(a.x, 0, a.z - 6);
+        this.scene.add(sk);
+        this.risers.push(sk);
       }
-      this.once("fall", t, 45.2, () => {
+      // Where the knight is: jumps the slam, ducks the sweep, blocks, charges in, combos, spins, then the big jump.
+      const kx = a.x + 3 - smooth(41, 41.4, t) * 3, kzBase = a.z + 10 - smooth(45, 45.7, t) * 16 + smooth(47.2, 47.5, t) * 0;
+      const jump = t > 40 && t < 41 ? Math.sin((t - 40) * Math.PI) * 3 : 0;
+      // The final strike: a huge leap in slow motion.
+      const leap = t > 49.8 && t < 51.05 ? Math.sin(((t - 49.8) / 1.25) * Math.PI * 0.5) * 9 * (t < 50.9 ? 1 : 1 - (t - 50.9) / 0.15) : 0;
+      const leapZ = smooth(49.8, 51, t) * -2.5;
+      k.root.position.set(kx, 0.3 + jump + leap, kzBase + leapZ);
+      k.root.rotation.y = Math.PI;
+      const duck = t > 41.4 && t < 42.4 ? Math.sin(((t - 41.4) / 1) * Math.PI) : 0;
+      const combo = [45.7, 46.3, 46.9].map((s0) => (t > s0 && t < s0 + 0.4 ? (t - s0) / 0.4 : -1)).find((v) => v >= 0);
+      const spinning = t > 48.4 && t < 49.1;
+      pose(k, t, {
+        run: (t > 45 && t < 45.7) || (t > 49.2 && t < 49.8) ? 1 : 0,
+        swing: combo,
+        raise: leap > 0 ? 1 : t > 43 && t < 45 ? 0.3 : 0,
+        spin: spinning,
+      });
+      if (spinning) k.root.rotation.y = Math.PI + ((t - 48.4) / 0.7) * Math.PI * 2;
+      k.body.position.y -= duck * 0.6;
+      k.body.rotation.x += duck * 0.9;
+      // Shield up for the fireballs.
+      if (t > 43 && t < 45) k.armL.rotation.set(-1.5, 0.6, 0);
+      else k.armL.rotation.set(k.armL.rotation.x, 0, 0);
+      const shield = k.root.position.clone().add(new THREE.Vector3(0, 1.6, -1));
+      const hand = b.root.position.clone().add(new THREE.Vector3(1.9, 7, 1.5));
+      this.fireballs = this.fireballs.filter((f) => {
+        const u = (t - f.at) / 0.45;
+        f.m.position.lerpVectors(hand, shield, Math.min(1, u));
+        f.m.rotation.y += dt * 10;
+        if (u < 1) return true;
+        this.burst(shield, SPARK_MAT, 14, 0.12, 7, false);
+        this.burst(shield, SHADOW_MAT, 8, 0.25, 4, false);
+        this.scene.remove(f.m);
+        return false;
+      });
+      if (POPS.some((p) => p.text === "CLANG!" && t > p.at && t < p.at + 0.12)) shake = 0.25;
+      // Combo hits.
+      for (const [i, at] of [45.85, 46.45, 47.05].entries()) this.once(`hit${i}`, t, at, () => {
+        this.burst(new THREE.Vector3(a.x, 4, a.z - 10.5), SPARK_MAT, 20, 0.15, 9, false);
+        b.body.position.x = i % 2 ? -0.2 : 0.2;
+      });
+      if ([45.85, 46.45, 47.05].some((at) => t > at && t < at + 0.25)) { shake = 0.3; for (const e of b.eyes) (e.material as THREE.MeshBasicMaterial).color.setHex(0xffffff); }
+      b.body.position.x *= 0.85;
+      // He staggers to one knee after the combo.
+      const kneel = smooth(47.1, 47.4, t) * (1 - smooth(48, 48.4, t)) + smooth(51.05, 51.3, t);
+      b.body.rotation.x = kneel * 0.35;
+      b.root.position.y = 0.3 - kneel * 1.2;
+      // The risers come up, then the spin attack wipes them out.
+      for (const [i, sk] of this.risers.entries()) {
+        sk.position.y = Math.min(0.3, -2 + (t - 47.4) * 3);
+        sk.rotation.z = Math.sin(now * 5 + i) * 0.08;
+      }
+      this.once("spin", t, 48.75, () => {
+        for (const sk of this.risers) {
+          this.burst(sk.position.clone().add(new THREE.Vector3(0, 1.2, 0)), BONE_MAT, 14, 0.18, 7);
+          sk.visible = false;
+        }
+      });
+      // FINAL STRIKE!
+      this.once("final", t, 51.05, () => {
+        this.burst(new THREE.Vector3(a.x, 8, a.z - 12), SPARK_MAT, 40, 0.25, 15, false);
+        this.ring.visible = true;
+      });
+      if (t > 51.05 && t < 51.8) shake = 0.8;
+      // He cracks with light, then bursts.
+      if (t > 51.3 && t < 53) for (const e of b.eyes) (e.material as THREE.MeshBasicMaterial).color.setHex(Math.floor(t * 12) % 2 ? 0xffffff : 0xffe060);
+      if (t > 51.6 && t < 53 && Math.random() < 0.6) this.burst(b.root.position.clone().add(new THREE.Vector3(rand(-2, 2), rand(2, 9), rand(-1, 1))), SPARK_MAT, 2, 0.15, 6, false);
+      if (t > 53) {
+        b.root.scale.setScalar(4 * Math.max(0.01, 1 - (t - 53) * 1.5));
+        b.root.rotation.y = (t - 53) * 6;
+      }
+      this.once("fall", t, 53.05, () => {
         this.burst(new THREE.Vector3(a.x, 5, a.z - 14), SHADOW_MAT, 60, 0.8, 12, false, 0.8);
         this.burst(new THREE.Vector3(a.x, 5, a.z - 14), SPARK_MAT, 30, 0.2, 14, false);
       });
-      if (t > 45.8) b.root.visible = false;
+      if (t > 53.6) b.root.visible = false;
+      // Cameras.
       if (t < 40) {
         cam.position.set(a.x + 4, 1.5, a.z + 16);
         look.set(a.x, 6 + smooth(36, 39, t) * 6, a.z - 14);
-      } else if (t < 42.8) {
-        cam.position.set(a.x + 16, 4, a.z + 2);
-        look.copy(k.root.position).add(new THREE.Vector3(0, 1.5, -4));
+      } else if (t < 43) {
+        cam.position.set(a.x + 16, 4, a.z + 4);
+        look.copy(k.root.position).add(new THREE.Vector3(-1, 2, -5));
+      } else if (t < 45) {
+        cam.position.copy(k.root.position).add(new THREE.Vector3(2.5, 2.2, 4));
+        look.copy(k.root.position).add(new THREE.Vector3(0, 2.5, -8));
+      } else if (t < 49.8) {
+        cam.position.set(a.x - 7, 2.5, a.z + 1);
+        look.set(a.x, 3.5, a.z - 9);
+      } else if (t < 51.3) {
+        cam.position.set(a.x + 5, 0.8, a.z - 1);
+        look.copy(k.root.position).add(new THREE.Vector3(0, 1, 0));
       } else {
-        cam.position.set(a.x - 7, 2.5, a.z + 2);
-        look.set(a.x, 4.5, a.z - 10);
+        cam.position.set(a.x + 10, 5, a.z + 6);
+        look.set(a.x, 5, a.z - 12);
       }
     } else {
       // The title, over the castle at sunrise.
@@ -633,9 +760,25 @@ export class KnightTrailer {
     this.ui.fade.style.opacity = String(Math.max(0, Math.min(1, fade)));
     this.ui.fade.style.background = t > 39.9 && t < 40.3 ? "#b86aff" : "#000";
     if (t > 39.9 && t < 40.3) this.ui.fade.style.opacity = "0.5";
-    const showTitle = t >= 52;
+    const showTitle = t >= 60;
     this.ui.title.style.display = showTitle ? "flex" : "none";
-    if (showTitle) (this.ui.title.querySelector("#soon") as HTMLElement).style.opacity = t > 54 ? "1" : "0";
+    if (showTitle) (this.ui.title.querySelector("#soon") as HTMLElement).style.opacity = t > 62 ? "1" : "0";
+    // Comic hit words.
+    const p = POPS.find((x) => t >= x.at && t < x.at + 0.55);
+    if (p) this.pop(p.text, p.color, p.at);
+    const age = t - this.popAt;
+    this.popEl.style.opacity = String(age < 0.55 ? 1 - Math.max(0, age - 0.35) / 0.2 : 0);
+    this.popEl.style.transform = `translate(-50%,-50%) rotate(-8deg) scale(${0.6 + Math.min(1, age * 8) * 0.6})`;
+  }
+  private popAt = -10;
+  private popText = "";
+  /** Show a comic word like POW! on screen. */
+  private pop(text: string, color: string, at = this.t) {
+    if (this.popText === text && Math.abs(this.popAt - at) < 0.01) return;
+    this.popText = text;
+    this.popAt = at;
+    this.popEl.textContent = text;
+    this.popEl.style.color = color;
   }
   private makeGate(): THREE.Mesh {
     const g = new THREE.Mesh(new THREE.BoxGeometry(10, 12, 0.4), new THREE.MeshStandardMaterial({ color: 0x3a3a42, metalness: 0.7, roughness: 0.4 }));
