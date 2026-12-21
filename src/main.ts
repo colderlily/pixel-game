@@ -1,5 +1,20 @@
 import "./style.css";
 
+// No sounds in any game: every sound player starts paused and can never be unpaused.
+{
+  const Real = window.AudioContext;
+  if (Real) {
+    class SilentAudio extends Real {
+      constructor(opts?: AudioContextOptions) {
+        super(opts);
+        void super.suspend();
+      }
+      resume(): Promise<void> { return Promise.resolve(); }
+    }
+    window.AudioContext = SilentAudio;
+  }
+}
+
 // Pick a game: the island adventure, Dragon Sky, or Sprout's Sky Garden.
 const app = document.getElementById("app")!;
 const mode = new URLSearchParams(location.search).get("game");
