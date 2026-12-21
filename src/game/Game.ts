@@ -1,5 +1,4 @@
 import { playWhistle, playPop } from "../sound";
-import { makeBalloon, popBits, type Balloon } from "./balloons";
 import { POTIONS } from "../inventory";
 import { settings } from "../settings";
 import * as THREE from "three";
@@ -994,10 +993,6 @@ export class Game {
   private toastUntil = 0;
   private busy = false;
   private zoom = 1;
-  /** Treasure Balloons floating near you, and the bits flying out of popped ones. */
-  private balloons: Balloon[] = [];
-  private balloonBits: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number }[] = [];
-  private balloonSpawnAt = 0;
   /** Arrows and magic bolts flying through the air. */
   private shots: { mesh: THREE.Object3D; pos: { x: number; z: number }; y: number; vx: number; vz: number; until: number; dmg: number; magic: boolean }[] = [];
   private shootAt = -1e9;
@@ -2076,7 +2071,6 @@ export class Game {
     const now = this.now;
     const p = this.player;
     this.updateSnow(dt);
-    this.updateBalloons(dt, attacking);
 
     // Skeletons burn up in daylight and rise again after dark.
     const night = getNightAmount();
@@ -5347,60 +5341,6 @@ export class Game {
       const face = Math.atan2(tx - pet.x, tz - pet.z);
       if (d > 0.05) pet.root.rotation.y = face;
       if (flyer) pet.root.children.forEach((c) => { if (c.name === "wing") c.rotation.z = Math.sin(now / 90) * 0.5 * (c.userData.side as number); });
-    });
-  }
-
-  // --- Treasure Balloons ---
-  private updateBalloons(dt: number, attacking: boolean) {
-    const p = this.player;
-    const now = this.now;
-    // Keep about 10 balloons floating somewhere near you.
-    if (now >= this.balloonSpawnAt && this.balloons.length < 10) {
-      this.balloonSpawnAt = now + 1200;
-      for (let tries = 0; tries < 8; tries++) {
-        const a = Math.random() * Math.PI * 2, d = 10 + Math.random() * 26;
-        const x = p.pos.x + Math.cos(a) * d, z = p.pos.z + Math.sin(a) * d;
-        const tx = Math.floor(x), tz = Math.floor(z);
-        if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isCoastTile(tx, tz) || isBridgeTile(tx, tz) || this.collision.hits(x, z, 0.7)) continue;
-        const b = makeBalloon(x, z, groundHeightAt(x, z, 0) + 0.6, Math.random() < 0.06);
-        this.worldGroup.add(b.root);
-        this.balloons.push(b);
-        break;
-      }
-    }
-    const py = p.elevation + p.jumpY;
-    for (const b of this.balloons) {
-      b.bob += dt;
-      b.root.position.y = b.y + Math.sin(b.bob * 1.6) * 0.18;
-      b.root.rotation.y += dt * 0.6;
-      const d = Math.hypot(b.x - p.pos.x, b.z - p.pos.z);
-      if (d > 60) { b.popped = true; continue; }
-      // Pop it with a swing, or by jumping into it!
-      const swing = attacking && d < 2.4 && Math.abs(b.y - py) < 2.5;
-      const bump = d < 0.9 && p.jumpY > 0.25;
-      if (!p.isDead && (swing || bump)) {
-        b.popped = true;
-        const coins = b.golden ? 25 : 2 + Math.floor(Math.random() * 3);
-        this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
-        const at = new THREE.Vector3(b.x, b.y + 0.9, b.z);
-        for (const bit of popBits(at, b.golden)) { this.worldGroup.add(bit.mesh); this.balloonBits.push(bit); }
-        this.floatText(b.golden ? `🌟 GOLDEN! +${coins} coins` : `🎈 Pop! +${coins} coins`, b.x, b.y + 1.6, b.z, b.golden ? "#ffd23a" : "#ffffff", 1100);
-        playPop(b.golden);
-      }
-    }
-    this.balloons = this.balloons.filter((b) => {
-      if (b.popped) this.worldGroup.remove(b.root);
-      return !b.popped;
-    });
-    this.balloonBits = this.balloonBits.filter((bit) => {
-      bit.life -= dt;
-      bit.vel.y -= 12 * dt;
-      bit.mesh.position.addScaledVector(bit.vel, dt);
-      bit.mesh.rotation.x += dt * 8;
-      (bit.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, bit.life * 2);
-      if (bit.life > 0) return true;
-      this.worldGroup.remove(bit.mesh);
-      return false;
     });
   }
 
