@@ -1,4 +1,5 @@
-import { playWhistle } from "../sound";
+import { playWhistle, playPop } from "../sound";
+import { makeBalloon, popBits, type Balloon } from "./balloons";
 import { POTIONS } from "../inventory";
 import { settings } from "../settings";
 import * as THREE from "three";
@@ -993,6 +994,10 @@ export class Game {
   private toastUntil = 0;
   private busy = false;
   private zoom = 1;
+  /** Treasure Balloons floating near you, and the bits flying out of popped ones. */
+  private balloons: Balloon[] = [];
+  private balloonBits: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number }[] = [];
+  private balloonSpawnAt = 0;
   private camTarget = new THREE.Vector3();
   /** How far the camera has been turned with the mouse (radians, 0 = looking north). */
   private cameraYaw = 0;
@@ -1978,6 +1983,8 @@ export class Game {
 
     // Height under the player (stairs, balconies, lofts), applied when the model is placed this frame.
     const before = { x: this.player.pos.x, z: this.player.pos.z };
+    // Hold Shift to sprint (outside).
+    this.player.sprint = this.area === "world" && input.isDown("ShiftLeft", "ShiftRight") ? 1.6 : 1;
     this.player.elevation = this.heightAt(before.x, before.z, this.player.elevation);
     const { attacking, spin } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
     this.keepOnLevel(before);
@@ -2061,6 +2068,7 @@ export class Game {
     const now = this.now;
     const p = this.player;
     this.updateSnow(dt);
+    this.updateBalloons(dt, attacking);
 
     // Skeletons burn up in daylight and rise again after dark.
     const night = getNightAmount();
@@ -5128,7 +5136,71 @@ export class Game {
     const inside = this.area === "interior";
     const z = this.zoom * (inside ? 0.7 : 1);
     const yaw = this.activeYaw;
-    return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
+    // Indoors the camera stays high (rooms are built to be seen from the front).
+    // Outdoors it sits lower and behind you, so you can see far across the island.
+    if (inside) return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
+    return new THREE.Vector3(Math.sin(yaw) * 10.5 * z, 7.5 * z, Math.cos(yaw) * 10.5 * z);
+  }
+
+  /** Where the camera looks: a little ahead of you outdoors, so more of the world is in view. */
+  private lookPoint(): THREE.Vector3 {
+    if (this.area === "interior") return this.camTarget;
+    const yaw = this.activeYaw;
+    return this.camTarget.clone().add(new THREE.Vector3(-Math.sin(yaw) * 3, 1.2, -Math.cos(yaw) * 3));
+  }
+
+  // --- Treasure Balloons ---
+  private updateBalloons(dt: number, attacking: boolean) {
+    const p = this.player;
+    const now = this.now;
+    // Keep about 10 balloons floating somewhere near you.
+    if (now >= this.balloonSpawnAt && this.balloons.length < 10) {
+      this.balloonSpawnAt = now + 1200;
+      for (let tries = 0; tries < 8; tries++) {
+        const a = Math.random() * Math.PI * 2, d = 10 + Math.random() * 26;
+        const x = p.pos.x + Math.cos(a) * d, z = p.pos.z + Math.sin(a) * d;
+        const tx = Math.floor(x), tz = Math.floor(z);
+        if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isCoastTile(tx, tz) || isBridgeTile(tx, tz) || this.collision.hits(x, z, 0.7)) continue;
+        const b = makeBalloon(x, z, groundHeightAt(x, z, 0) + 0.6, Math.random() < 0.06);
+        this.worldGroup.add(b.root);
+        this.balloons.push(b);
+        break;
+      }
+    }
+    const py = p.elevation + p.jumpY;
+    for (const b of this.balloons) {
+      b.bob += dt;
+      b.root.position.y = b.y + Math.sin(b.bob * 1.6) * 0.18;
+      b.root.rotation.y += dt * 0.6;
+      const d = Math.hypot(b.x - p.pos.x, b.z - p.pos.z);
+      if (d > 60) { b.popped = true; continue; }
+      // Pop it with a swing, or by jumping into it!
+      const swing = attacking && d < 2.4 && Math.abs(b.y - py) < 2.5;
+      const bump = d < 0.9 && p.jumpY > 0.25;
+      if (!p.isDead && (swing || bump)) {
+        b.popped = true;
+        const coins = b.golden ? 25 : 2 + Math.floor(Math.random() * 3);
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+        const at = new THREE.Vector3(b.x, b.y + 0.9, b.z);
+        for (const bit of popBits(at, b.golden)) { this.worldGroup.add(bit.mesh); this.balloonBits.push(bit); }
+        this.floatText(b.golden ? `🌟 GOLDEN! +${coins} coins` : `🎈 Pop! +${coins} coins`, b.x, b.y + 1.6, b.z, b.golden ? "#ffd23a" : "#ffffff", 1100);
+        playPop(b.golden);
+      }
+    }
+    this.balloons = this.balloons.filter((b) => {
+      if (b.popped) this.worldGroup.remove(b.root);
+      return !b.popped;
+    });
+    this.balloonBits = this.balloonBits.filter((bit) => {
+      bit.life -= dt;
+      bit.vel.y -= 12 * dt;
+      bit.mesh.position.addScaledVector(bit.vel, dt);
+      bit.mesh.rotation.x += dt * 8;
+      (bit.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, bit.life * 2);
+      if (bit.life > 0) return true;
+      this.worldGroup.remove(bit.mesh);
+      return false;
+    });
   }
 
   /** Camera turn: only with the mouse option on, and only outdoors (rooms are built to be seen from the front). */
@@ -5141,7 +5213,7 @@ export class Game {
     this.camTarget.set(p.x, 0.6 + this.player.elevation, p.z);
     this.camOffset.copy(this.cameraOffset());
     this.camera.position.copy(this.camTarget).add(this.camOffset);
-    this.camera.lookAt(this.camTarget);
+    this.camera.lookAt(this.lookPoint());
   }
 
   private updateCamera(dt: number) {
@@ -5183,7 +5255,7 @@ export class Game {
     if (turned) this.camOffset.copy(wanted);
     else this.camOffset.lerp(wanted, 1 - Math.exp(-dt * 10));
     this.camera.position.copy(this.camTarget).add(this.camOffset);
-    this.camera.lookAt(this.camTarget);
+    this.camera.lookAt(this.lookPoint());
   }
 
   private updateOverlays() {

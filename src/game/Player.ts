@@ -51,6 +51,8 @@ export class Player {
   hp: number;
   maxHp: number;
   speed = 5.6;
+  /** Holding Shift to sprint makes you this much faster. */
+  sprint = 1;
 
   private invulnerableUntil = 0;
   private hurtUntil = 0;
@@ -483,8 +485,8 @@ export class Player {
     }
     const blocked = collision.move(
       this.pos,
-      (mx * this.speed * (charging ? 0.55 : 1) + this.knock.x) * dt,
-      (mz * this.speed * (charging ? 0.55 : 1) + this.knock.z) * dt,
+      (mx * this.speed * this.sprint * (charging ? 0.55 : 1) + this.knock.x) * dt,
+      (mz * this.speed * this.sprint * (charging ? 0.55 : 1) + this.knock.z) * dt,
       PLAYER_RADIUS,
       true,
     );

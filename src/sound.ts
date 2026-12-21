@@ -31,6 +31,11 @@ function beep(freq: number, duration: number, type: OscillatorType, volume: numb
   }
 }
 
+export function playPop(golden = false) {
+  beep(golden ? 700 : 900, 0.09, "square", 0.06, golden ? 1600 : 1400);
+  if (golden) setTimeout(() => beep(1046, 0.25, "triangle", 0.07, 1568), 90);
+}
+
 export function playSwing() {
   beep(500, 0.08, "square", 0.05, 250);
 }
