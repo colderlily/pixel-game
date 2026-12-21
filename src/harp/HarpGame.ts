@@ -12,15 +12,21 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 // --- Songs: press H (or F), then play the notes with keys 1-5 ---
-type SongId = "opening" | "sun" | "healing" | "wind";
+type SongId = "opening" | "sun" | "healing" | "wind" | "swift" | "fortune" | "home" | "thunder";
 const SONGS: Record<SongId, { name: string; notes: number[]; emoji: string; what: string }> = {
-  opening: { name: "Song of Opening", notes: [3, 1, 3, 5], emoji: "🚪", what: "Opens magic doors" },
-  sun: { name: "Song of Sun", notes: [5, 3, 5, 1], emoji: "🌗", what: "Swaps day and night" },
-  healing: { name: "Song of Healing", notes: [2, 4, 2, 1], emoji: "💖", what: "Heals 2 hearts" },
-  wind: { name: "Song of Wind", notes: [4, 1, 4, 1], emoji: "🌪️", what: "Opens the Sky Tower" },
+  opening: { name: "Song of Opening", notes: [3, 1, 3, 5, 4, 5], emoji: "🚪", what: "Opens magic doors" },
+  sun: { name: "Song of Sun", notes: [5, 3, 5, 1, 2, 1], emoji: "🌗", what: "Swaps day and night" },
+  healing: { name: "Song of Healing", notes: [2, 4, 2, 1, 3, 1], emoji: "💖", what: "Heals 2 hearts" },
+  wind: { name: "Song of Wind", notes: [4, 1, 4, 1, 5, 3], emoji: "🌪️", what: "Opens the Sky Tower" },
+  swift: { name: "Song of Swiftness", notes: [3, 4, 5, 3, 4, 5], emoji: "💨", what: "Run super fast for 20 seconds" },
+  fortune: { name: "Song of Fortune", notes: [2, 3, 2, 5, 4, 1], emoji: "🪙", what: "Makes coins rain down" },
+  home: { name: "Song of Home", notes: [5, 4, 3, 2, 1, 3], emoji: "🏘️", what: "Takes you back to the village" },
+  thunder: { name: "Song of Thunder", notes: [1, 5, 1, 5, 3, 2], emoji: "⚡", what: "Zaps all monsters near you" },
 };
 const NOTE_HZ = [0, 523, 587, 659, 784, 880];
 const NOTE_COLOR = ["", "#ff6a6a", "#ffb84a", "#ffe84a", "#6ad86a", "#6ab8ff"];
+const SONG_LEN = 6;
+const notesText = (id: SongId) => SONGS[id].notes.join(" ");
 
 // --- Dungeons ---
 // '#' wall, '.' floor, '@' start, 'E' exit, '~' hazard (lava, water, pits), 'K' key chest, 'I' item chest,
@@ -306,8 +312,12 @@ export class HarpGame {
   private caveEye!: THREE.Mesh;
   private stairs: THREE.Group | null = null;
   private healCd = 0;
+  private songCd: Partial<Record<SongId, number>> = {};
+  private swiftT = 0;
   private arrowT = 0;
   private notes: number[] = [];
+  private teaching: SongId | null = null;
+  private songBusy = false;
   private spawnT = 0;
   private dialogLines: string[] = [];
   private dialogDone: (() => void) | null = null;
@@ -391,7 +401,10 @@ export class HarpGame {
       if (this.state === "harp") {
         const n = Number(e.key);
         if (n >= 1 && n <= 5) this.playNote(n);
-        if (e.code === "KeyH" || e.code === "KeyF" || e.code === "Escape") this.closeHarp();
+        if ((e.code === "KeyH" || e.code === "KeyF" || e.code === "Escape") && !this.songBusy) {
+          if (this.teaching) this.toastOnce("🎓 Finish playing the song to learn it!");
+          else this.closeHarp();
+        }
         return;
       }
       if (this.state !== "play") return;
@@ -523,7 +536,7 @@ export class HarpGame {
     juniper.scale.setScalar(0.7);
     juniper.position.set(-8, 0, 70);
     g.add(juniper);
-    this.npcs.push({ pos: juniper.position, g: juniper, name: "Juniper", talk: () => this.say(this.juniperLines()) });
+    this.npcs.push({ pos: juniper.position, g: juniper, name: "Juniper", talk: () => { const teach = this.save.done[0] && !this.save.songs.includes("swift"); this.say(this.juniperLines(), teach ? () => this.teach("swift") : undefined); } });
     this.pos.copy(at);
     this.spawnT = 0;
     for (let i = 0; i < 8; i++) this.spawnFieldEnemy();
@@ -1197,14 +1210,14 @@ export class HarpGame {
     this.store();
     this.makePortal(this.bossCenter().add(new THREE.Vector3(0, 0, 3)));
     const lines: string[][] = [
-      ["✨ A gentle voice fills the room... ✨", "Lumi the Spirit: Thank you, Arlo. The forest can breathe again.", "Lumi: Take this song with you. When you're hurt, play it to heal.", "🎵 You learned the SONG OF HEALING! (H, then 2 4 2 1)", "Lumi: Next, find the stone tablet in the north field. And the cave in the east mountain... its eye only opens under the moon."],
+      ["✨ A gentle voice fills the room... ✨", "Lumi the Spirit: Thank you, Arlo. The forest can breathe again.", "Lumi: Take this song with you. When you're hurt, play it to heal.", "🎵 Lumi plays a gentle song on your harp... Now you try!", "Lumi: Next, find the stone tablet in the north field. And the cave in the east mountain... its eye only opens under the moon."],
       ["Lumi: Two shards! You're getting strong, Arlo.", "Lumi: Far to the north there's an icy peak. A cracked boulder blocks its cave. I bet your new bombs could fix that!"],
-      ["Lumi: The ice cave is free! Here's a song the wind taught me.", "🎵 You learned the SONG OF WIND! (H, then 4 1 4 1)", "Lumi: Play it at the door of the Sky Tower, south-west of the village."],
-      ["Lumi: Four shards! The silver light suits you.", "Lumi: The last shard on the ground is in the crypt, in the south-east graveyard. Its door only opens at night, with the Song of Opening."],
+      ["Lumi: The ice cave is free! Here's a song the wind taught me.", "🎵 Lumi hums a windy tune... Play it on your harp!", "Lumi: Play it at the door of the Sky Tower, south-west of the village."],
+      ["Lumi: Four shards! The silver light suits you.", "Lumi: You'll face scary monsters now. Take the Song of Thunder: it zaps every monster near you!", "⚡ Lumi's song crackles like a storm... Play it on your harp!", "Lumi: The last shard on the ground is in the crypt, in the south-east graveyard. Its door only opens at night, with the Song of Opening."],
       ["Lumi: Five shards! Look up, Arlo...", "Lumi: A stairway of light has appeared in the middle of the field. It leads to the Sky Castle, where the Void Sorcerer is hiding!"],
       ["✨ The Sky Crystal shines again! ✨", "Lumi: Arlo, you did it! All six shards are home, and the Void Sorcerer is gone.", "Lumi: The whole kingdom thanks you, hero!", "🎉 YOU WIN! You can keep exploring as long as you want."],
     ];
-    setTimeout(() => this.say(lines[i], () => { if (i === 0) this.learn("healing"); if (i === 2) this.learn("wind"); }), 1500);
+    setTimeout(() => this.say(lines[i], () => { if (i === 0) this.teach("healing"); if (i === 2) this.teach("wind"); if (i === 3) this.teach("thunder"); }), 1500);
   }
   private makePortal(p: THREE.Vector3) {
     const g = new THREE.Group();
@@ -1425,8 +1438,8 @@ export class HarpGame {
   private interact() {
     for (const n of this.npcs) if (n.pos.distanceTo(this.pos) < 3) { n.g.rotation.y = Math.atan2(this.pos.x - n.pos.x, this.pos.z - n.pos.z); n.talk(); return; }
     if (this.area === "world" && this.pos.distanceTo(TABLET) < 3.5) {
-      if (this.save.songs.includes("sun")) this.say(["The tablet says: 🎵 5 3 5 1 🎵, the Song of Sun."]);
-      else this.say(["An old stone tablet. Some notes are carved on it...", "\"Play this song, and the sun and moon will trade places.\"", "🎵 You learned the SONG OF SUN! (H, then 5 3 5 1)"], () => this.learn("sun"));
+      if (this.save.songs.includes("sun")) this.say([`The tablet says: 🎵 ${notesText("sun")} 🎵, the Song of Sun.`]);
+      else this.say(["An old stone tablet. Some notes are carved on it...", "\"Play this song, and the sun and moon will trade places.\"", "🎵 Try playing the notes on your harp!"], () => this.teach("sun"));
       return;
     }
     for (const c of this.chests) {
@@ -1480,23 +1493,37 @@ export class HarpGame {
         "Grandma Wren: The Sky Crystal that kept our kingdom safe has broken into six shards. Monsters are everywhere now!",
         "Grandma Wren: The shards are hidden in six dungeons. The first one is in the Mossroot Temple, in the west woods.",
         "Grandma Wren: Take this. It's the Sky Harp. It's been in our village for a hundred years.",
-        "🎵 You got the SKY HARP! Press H to play it, then use the keys 1 2 3 4 5.",
-        "Grandma Wren: The temple door only opens for a special song. Listen closely: 3, 1, 3, 5.",
-        "🎵 You learned the SONG OF OPENING! (H, then 3 1 3 5)",
+        "🪕 You got the SKY HARP! Press H to play it, then use the number keys 1 2 3 4 5.",
+        "Grandma Wren: The temple door only opens for a special song: the Song of Opening. Listen closely...",
+        "🎵 Now you play it! Follow the notes on the screen.",
         "Grandma Wren: Go west, and play it at the temple door. Be brave!",
-      ], () => this.learn("opening"));
+      ], () => this.teach("opening"));
+    } else if (this.shards() >= 2 && !s.songs.includes("home")) {
+      this.say(["Grandma Wren: Two shards already! You must get tired walking so far.", "Grandma Wren: Here's an old lullaby. Play it anywhere, even in a dungeon, and it will bring you home to the village.", "🎵 Grandma Wren hums softly... Now you play it!"], () => this.teach("home"));
     } else this.say([`Grandma Wren: You have ${this.shards()} of the 6 Sky Shards, Arlo.`, `Grandma Wren: ${this.goal().replace("🎯 ", "")}`]);
   }
   private juniperLines(): string[] {
     const s = this.save;
+    if (s.done[0] && !s.songs.includes("swift")) return ["Juniper: Arlo, I made up a song! When I play it, I run SO fast.", "Juniper: Here, I'll teach you. It goes up, up, up, twice!"];
     if (!s.done[0]) return ["Juniper: Arlo! At night, skeletons come out in the field. Be careful!", "Juniper: Mr. Bramble's shop is right behind the well. He sells all kinds of stuff!"];
     if (!s.songs.includes("sun")) return ["Juniper: The old stone tablet in the north field has a song carved on it. You should go read it!"];
     return ["Juniper: When I grow up, I want to be a hero like you!", "Juniper: Did you know you can roll with Space? Rolling makes you dodge everything!"];
   }
 
   // --- The harp ---
+  /** Learn a song by playing it: the notes show on screen and you must play them all. */
+  private teach(id: SongId) {
+    if (this.save.songs.includes(id)) return;
+    this.teaching = id;
+    this.state = "harp";
+    this.notes = [];
+    this.hero.harp.visible = true;
+    this.drawHarp();
+    this.ui.harp.style.display = "block";
+  }
   private openHarp() {
     if (!this.save.songs.length) { this.toast("You don't have the harp yet. Talk to Grandma Wren!"); return; }
+    this.teaching = null;
     this.state = "harp";
     this.notes = [];
     this.hero.harp.visible = true;
@@ -1509,18 +1536,62 @@ export class HarpGame {
     this.ui.harp.style.display = "none";
   }
   private playNote(n: number) {
+    if (this.songBusy) return;
     this.pluck(NOTE_HZ[n]);
-    this.notes.push(n);
-    if (this.notes.length > 4) this.notes.shift();
-    this.drawHarp();
-    if (this.notes.length < 4) return;
-    for (const id of this.save.songs) {
-      if (SONGS[id].notes.every((x, i) => x === this.notes[i])) { setTimeout(() => this.songPlayed(id), 450); return; }
+    if (this.teaching) {
+      const want = SONGS[this.teaching].notes;
+      if (want[this.notes.length] !== n) {
+        this.notes = [];
+        this.drawHarp(true);
+        this.beep(200, 150, 0.25, 0.05);
+        return;
+      }
+      this.notes.push(n);
+      this.drawHarp();
+      if (this.notes.length === want.length) {
+        const id = this.teaching;
+        this.songBusy = true;
+        setTimeout(() => {
+          this.playBack(id);
+          setTimeout(() => {
+            this.songBusy = false;
+            this.teaching = null;
+            this.learn(id);
+            this.closeHarp();
+            this.fanfare();
+            this.say([`🎵 You learned the ${SONGS[id].name.toUpperCase()}! ${SONGS[id].emoji}`, `${SONGS[id].what}. Notes: ${notesText(id)}. Press H any time to play it.`]);
+          }, 2300);
+        }, 350);
+      }
+      return;
     }
+    this.notes.push(n);
+    if (this.notes.length > SONG_LEN) this.notes.shift();
+    this.drawHarp();
+    if (this.notes.length < SONG_LEN) return;
+    for (const id of this.save.songs) {
+      if (SONGS[id].notes.every((x, i) => x === this.notes[i])) {
+        this.songBusy = true;
+        setTimeout(() => { this.playBack(id); setTimeout(() => { this.songBusy = false; this.songPlayed(id); }, 2300); }, 350);
+        return;
+      }
+    }
+  }
+  /** The harp plays the whole song back, with a little harmony and an ending chord. */
+  private playBack(id: SongId) {
+    const notes = SONGS[id].notes;
+    notes.forEach((n, i) => {
+      const t = i * 0.28;
+      this.pluck(NOTE_HZ[n], t, 0.06);
+      this.pluck(NOTE_HZ[n] * 1.5, t + 0.02, 0.025);
+    });
+    const end = notes.length * 0.28 + 0.15;
+    const last = NOTE_HZ[notes[notes.length - 1]];
+    for (const m of [1, 1.25, 1.5, 2]) this.pluck(last * m, end, 0.04);
+    this.ui.harp.innerHTML += `<div style="font-size:22px;font-weight:900;margin-top:8px;color:#ffe08a">✨ ${SONGS[id].emoji} ${SONGS[id].name}! ✨</div>`;
   }
   private songPlayed(id: SongId) {
     this.closeHarp();
-    this.jingle(SONGS[id].notes.map((n) => NOTE_HZ[n] * 2), 0.15, 0.05);
     const s = this.save;
     const near = (p: THREE.Vector3) => this.area === "world" && this.pos.distanceTo(p) < 12;
     if (id === "opening") {
@@ -1547,6 +1618,38 @@ export class HarpGame {
       this.burst(this.pos.clone().setY(1.5), 0xff8ab8, 20);
       this.toast("💖 You feel better!");
     }
+    const wait = (secs: number) => {
+      const left = this.songCd[id] ?? 0;
+      if (left > 0) { this.toast(`${SONGS[id].emoji} The song needs ${Math.ceil(left)} more seconds to work again.`); return true; }
+      this.songCd[id] = secs;
+      return false;
+    };
+    if (id === "swift") {
+      this.swiftT = 20;
+      this.burst(this.pos.clone().setY(1), 0xaaffff, 16);
+      this.toast("💨 Your feet feel light! Super speed for 20 seconds!", 2.5);
+    }
+    if (id === "fortune") {
+      if (wait(60)) return;
+      for (let i = 0; i < 8; i++) this.drop(this.pos.clone().add(new THREE.Vector3(rand(-2, 2), 4, rand(-2, 2))), "coin");
+      this.toast("🪙 Coins rain from the sky!", 2.5);
+    }
+    if (id === "home") {
+      this.toast("🏘️ The song carries you home...", 2);
+      this.fadeTo(() => this.loadWorld(VILLAGE.clone().add(new THREE.Vector3(0, 0, 4))));
+    }
+    if (id === "thunder") {
+      if (wait(20)) return;
+      let hit = 0;
+      for (const e of [...this.enemies]) {
+        if (BOSSES.includes(e.kind) || Math.hypot(e.pos.x - this.pos.x, e.pos.z - this.pos.z) > 14) continue;
+        this.burst(e.pos.clone().setY(1.5), 0xfff27a, 12);
+        if (this.damageEnemy(e, 3, this.pos, "sword")) hit++;
+      }
+      this.burst(this.pos.clone().setY(3), 0xfff27a, 24);
+      this.beep(120, 40, 0.5, 0.08);
+      this.toast(hit ? `⚡ KABOOM! Thunder zapped ${hit} monster${hit > 1 ? "s" : ""}!` : "⚡ Thunder rumbles... but no monsters are close.", 2.5);
+    }
   }
   private openDoor(key: string, at: THREE.Vector3, color: number, msg: string) {
     this.store();
@@ -1555,10 +1658,21 @@ export class HarpGame {
     this.fanfare();
     this.toast(msg, 3);
   }
-  private drawHarp() {
+  private drawHarp(oops = false) {
+    if (this.teaching) {
+      const id = this.teaching;
+      const want = SONGS[id].notes;
+      const slots = want.map((n, i) => {
+        const done = i < this.notes.length;
+        const next = i === this.notes.length;
+        return `<span style="display:inline-block;width:52px;height:52px;line-height:52px;border-radius:50%;margin:4px;font-size:26px;background:${done ? NOTE_COLOR[n] : "transparent"};color:${done ? "#000" : NOTE_COLOR[n]};border:3px ${next ? "solid #fff" : "dashed " + NOTE_COLOR[n]};${next ? "box-shadow:0 0 14px #fff;" : ""}">${n}</span>`;
+      }).join("");
+      this.ui.harp.innerHTML = `<div style="font-size:26px;font-weight:900">🎓 Learn the ${SONGS[id].emoji} ${SONGS[id].name}</div><div style="font-size:17px;margin:6px 0">Press the number keys in order to finish the song! The glowing circle is your next note.</div><div style="font-weight:900">${slots}</div><div style="font-size:18px;min-height:24px;color:#ff8a8a;font-weight:900">${oops ? "Oops, wrong note! Start again from the first one." : ""}</div>`;
+      return;
+    }
     const songs = this.save.songs.map((id) => `<div>${SONGS[id].emoji} <b>${SONGS[id].name}</b>: ${SONGS[id].notes.map((n) => `<span style="color:${NOTE_COLOR[n]}">${n}</span>`).join(" ")} <span style="opacity:0.7;font-size:14px">${SONGS[id].what}</span></div>`).join("");
-    const played = [0, 1, 2, 3].map((i) => this.notes[i] ? `<span style="display:inline-block;width:44px;height:44px;line-height:44px;border-radius:50%;background:${NOTE_COLOR[this.notes[i]]};color:#000;margin:3px">${this.notes[i]}</span>` : `<span style="display:inline-block;width:44px;height:44px;border-radius:50%;border:2px dashed #fff;margin:3px;vertical-align:middle"></span>`).join("");
-    this.ui.harp.innerHTML = `<div style="font-size:26px;font-weight:900">🪕 Sky Harp</div><div style="font-size:16px;margin:4px 0">Press 1 2 3 4 5 to play notes · H or Esc to put it away</div><div style="font-size:24px;font-weight:900">${played}</div><div style="text-align:left;margin-top:8px;font-size:18px;line-height:1.6">${songs}</div>`;
+    const played = [0, 1, 2, 3, 4, 5].map((i) => this.notes[i] ? `<span style="display:inline-block;width:44px;height:44px;line-height:44px;border-radius:50%;background:${NOTE_COLOR[this.notes[i]]};color:#000;margin:3px">${this.notes[i]}</span>` : `<span style="display:inline-block;width:44px;height:44px;border-radius:50%;border:2px dashed #fff;margin:3px;vertical-align:middle"></span>`).join("");
+    this.ui.harp.innerHTML = `<div style="font-size:26px;font-weight:900">🪕 Sky Harp</div><div style="font-size:16px;margin:4px 0">Press 1 2 3 4 5 to play notes (6 notes make a song) · H or Esc to put it away</div><div style="font-size:24px;font-weight:900">${played}</div><div style="text-align:left;margin-top:8px;font-size:18px;line-height:1.6">${songs}</div>`;
   }
 
   // --- Each frame ---
@@ -1622,7 +1736,7 @@ export class HarpGame {
       this.tryMove(this.rollDir.x * 11 * dt, this.rollDir.y * 11 * dt);
       if (this.rollT >= 1) this.rollT = -1;
     } else if (mv.lengthSq() > 0) {
-      const speed = this.blocking ? 3 : this.swingT >= 0 ? 3.5 : 7;
+      const speed = (this.blocking ? 3 : this.swingT >= 0 ? 3.5 : 7) * (this.swiftT > 0 ? 1.7 : 1);
       this.tryMove(mv.x * speed * dt, mv.y * speed * dt);
       if (!this.lock && !this.blocking && this.swingT < 0) this.yaw = Math.atan2(mv.x, mv.y);
       moving = true;
@@ -1640,6 +1754,8 @@ export class HarpGame {
     }
     this.hurtT = Math.max(0, this.hurtT - dt);
     this.healCd = Math.max(0, this.healCd - dt);
+    this.swiftT = Math.max(0, this.swiftT - dt);
+    for (const k in this.songCd) this.songCd[k as SongId] = Math.max(0, this.songCd[k as SongId]! - dt);
     // Magic arrows: if you're almost out, they slowly come back so you never get stuck.
     if (this.has("bow") && this.save.arrows < 5) { this.arrowT += dt; if (this.arrowT > 3) { this.arrowT = 0; this.save.arrows++; } }
     this.poseHero(moving);
@@ -1835,15 +1951,15 @@ export class HarpGame {
     }
     const [d1, d2, d3, d4, d5, d6] = s.done;
     if (!s.songs.includes("opening")) return "🎯 Talk to Grandma Wren (purple robe) in the village. Walk up and press E.";
-    if (!d1) return s.templeOpen ? "🎯 Go into the Mossroot Temple in the west woods 🌲" : "🎯 Go west to the temple in the woods. Press H and play 3 1 3 5 at its door.";
+    if (!d1) return s.templeOpen ? "🎯 Go into the Mossroot Temple in the west woods 🌲" : "🎯 Go west to the temple in the woods. Press H and play the Song of Opening at its door.";
     if (!s.songs.includes("sun")) return "🎯 Find the old stone tablet in the north of the field.";
-    if (!s.gateOpen) return s.night ? "🎯 It's night! Shoot the big eye over the east cave gate with your bow (R)." : "🎯 The east cave's eye only opens at night. Play the Song of Sun (H, 5 3 5 1).";
+    if (!s.gateOpen) return s.night ? "🎯 It's night! Shoot the big eye over the east cave gate with your bow (R)." : "🎯 The east cave's eye only opens at night. Play the Song of Sun (press H).";
     if (!d2) return "🎯 Go into the Ember Depths cave in the east mountain ⛰️";
     if (!s.boulderOpen) return "🎯 Go to the icy peak in the far north. Blow up the cracked boulder with a bomb (B)!";
     if (!d3) return "🎯 Go into Frostfang Cavern in the icy north ❄️";
-    if (!s.towerOpen) return "🎯 Play the Song of Wind (H, 4 1 4 1) at the Sky Tower door, south-west of the village.";
+    if (!s.towerOpen) return "🎯 Play the Song of Wind (press H) at the Sky Tower door, south-west of the village.";
     if (!d4) return "🎯 Go into the Sky Tower 🌪️";
-    if (!s.cryptOpen) return s.night ? "🎯 Play the Song of Opening (3 1 3 5) at the crypt door in the south-east graveyard 💀" : "🎯 The crypt only opens at night. Play the Song of Sun, then the Song of Opening at the crypt door.";
+    if (!s.cryptOpen) return s.night ? "🎯 Play the Song of Opening at the crypt door in the south-east graveyard 💀" : "🎯 The crypt only opens at night. Play the Song of Sun, then the Song of Opening at the crypt door.";
     if (!d5) return "🎯 Go into the Shadow Crypt 💀";
     if (!d6) return "🎯 Climb the stairway of light in the middle of the field to the Sky Castle 🏯";
     return "🎉 You saved the kingdom! Explore as much as you want.";
@@ -1910,15 +2026,16 @@ export class HarpGame {
   }
   private showShop() {
     const s = this.save;
-    const items: [string, number, () => void, boolean][] = [
+    const items: [string, number, () => void | boolean, boolean][] = [
       ["❤️ Fill up your hearts", 10, () => { this.hp = s.maxHp; }, this.hp >= s.maxHp],
       ["🏹 10 arrows", 15, () => { s.arrows = Math.min(this.maxArrows(), s.arrows + 10); }, !this.has("bow")],
       ["💣 5 bombs", 25, () => { s.bombs = Math.min(10, s.bombs + 5); }, !this.has("bombs")],
+      ["🎼 Song of Fortune sheet music", 40, () => { this.resume(); this.teach("fortune"); return true; }, s.songs.includes("fortune") || !s.songs.length],
       ["💗 Heart Container (+1 heart)", 150, () => { s.maxHp += 2; this.hp = s.maxHp; s.heartBought = true; }, s.heartBought],
     ];
     this.state = "menu";
     this.menu(`<div style="font-size:44px">🛒 Mr. Bramble's Shop</div><div style="font-size:22px">🪙 ${s.coins} coins</div>`, [
-      ...items.map(([label, cost, buy, off]): [string, string, () => void, boolean] => [`${label} · 🪙 ${cost}`, "#a87a1a", () => { if (s.coins < cost) return; s.coins -= cost; buy(); this.store(); this.beep(1000, 1500, 0.1, 0.05); this.showShop(); }, off || s.coins < cost]),
+      ...items.map(([label, cost, buy, off]): [string, string, () => void, boolean] => [`${label} · 🪙 ${cost}`, "#a87a1a", () => { if (s.coins < cost) return; s.coins -= cost; const closed = buy() === true; this.store(); this.beep(1000, 1500, 0.1, 0.05); if (!closed) this.showShop(); }, off || s.coins < cost]),
       ["⬅ Leave", "#3a4a6a", () => this.resume()],
     ]);
   }
