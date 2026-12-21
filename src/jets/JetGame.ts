@@ -1120,16 +1120,16 @@ export class JetGame {
   }
   private sound(kind: string) {
     switch (kind) {
-      case "gun": this.noise(0.06, 0.12, 2500); break;
-      case "missile": this.noise(0.6, 0.2, 1200); this.beep(200, 600, 0.4, "sawtooth", 0.05); break;
+      case "gun": this.noise(0.04, 0.05, 900); break;
+      case "missile": this.noise(0.6, 0.2, 1200); this.beep(200, 600, 0.4, "sine", 0.04); break;
       case "boom": this.noise(1.1, 0.4, 600); this.beep(90, 30, 0.8, "sine", 0.25); break;
       case "hit": this.noise(0.15, 0.25, 1500); break;
       case "flare": this.beep(1200, 400, 0.5, "triangle", 0.08); break;
       case "whoosh": this.noise(0.5, 0.15, 900); break;
-      case "lock": this.beep(1500, 1500, 0.05, "square", 0.05); break;
-      case "locked": this.beep(1800, 1800, 0.15, "square", 0.06); break;
-      case "warn": this.beep(900, 900, 0.08, "square", 0.07); this.beep(700, 700, 0.08, "square", 0.07, 0.1); break;
-      case "alarm": for (let i = 0; i < 4; i++) this.beep(600, 900, 0.25, "sawtooth", 0.08, i * 0.3); break;
+      case "lock": break;
+      case "locked": this.beep(1800, 1800, 0.15, "sine", 0.05); break;
+      case "warn": this.beep(900, 900, 0.08, "sine", 0.06); this.beep(700, 700, 0.08, "sine", 0.06, 0.1); break;
+      case "alarm": for (let i = 0; i < 4; i++) this.beep(600, 900, 0.25, "sine", 0.06, i * 0.3); break;
       case "power": [523, 659, 784, 1046].forEach((f, i) => this.beep(f, f, 0.15, "triangle", 0.12, i * 0.08)); break;
     }
   }
