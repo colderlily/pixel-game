@@ -1,4 +1,3 @@
-import { hasUpgrade } from "../upgrades";
 import * as THREE from "three";
 import type { InventoryItemId } from "../inventory";
 import type { Look } from "../world/layout";
@@ -211,21 +210,14 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       add(0.05, 1.7, 0.05, 0x8a5a32, 0, -0.1, 0);
       add(0.1, 0.1, 0.1, 0x3a3a3a, 0, 0.1, 0.06);
       break;
-    case "bow":
-      if (hasUpgrade("magicWand")) {
-        // The Magic Wand: a dark stick with a glowing star on the end.
-        add(0.07, 1.0, 0.07, 0x4a2a5a, 0, -0.1, 0);
-        add(0.1, 0.08, 0.1, 0xffd23a, 0, 0.35, 0);
-        const star = new THREE.MeshBasicMaterial({ color: 0xe0a8ff });
-        add(0.2, 0.2, 0.2, star, 0, 0.52, 0).rotation.set(0.6, 0.6, 0);
-        add(0.1, 0.1, 0.1, new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, 0.52, 0);
-        break;
-      }
-      add(0.06, 0.5, 0.06, 0x8a5a32, 0, 0.0, 0.12);
-      add(0.06, 0.5, 0.06, 0x8a5a32, 0, -0.45, 0.12).rotation.x = 0.5;
-      add(0.06, 0.5, 0.06, 0x8a5a32, 0, 0.42, 0.12).rotation.x = -0.5;
-      add(0.02, 1.2, 0.02, 0xe8e2cc, 0, -0.55, -0.05);
+    case "bow": {
+      // The Wand: a dark stick with a glowing star on the end.
+      add(0.07, 1.0, 0.07, 0x4a2a5a, 0, -0.1, 0);
+      add(0.1, 0.08, 0.1, 0xffd23a, 0, 0.35, 0);
+      add(0.2, 0.2, 0.2, new THREE.MeshBasicMaterial({ color: 0xe0a8ff }), 0, 0.52, 0).rotation.set(0.6, 0.6, 0);
+      add(0.1, 0.1, 0.1, new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, 0.52, 0);
       break;
+    }
     case "food":
       add(0.36, 0.2, 0.22, 0xc98a42, 0, -0.1, 0.05);
       add(0.3, 0.06, 0.18, 0xe2b06a, 0, 0.1, 0.05);

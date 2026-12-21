@@ -1305,6 +1305,10 @@ export class Game {
       if (inventory.shield === 0) inventory = addInventoryItem(inventory, "shield");
       r.set("starterShieldGranted", true);
     }
+    if (r.get("starterWandGranted") !== true) {
+      if (inventory.bow === 0 && INVENTORY_ITEMS[this.selectedItemIndex].id !== "bow") inventory = addInventoryItem(inventory, "bow");
+      r.set("starterWandGranted", true);
+    }
     if (!isPickaxeGranted()) {
       inventory = addInventoryItem(inventory, "pickaxe");
       markPickaxeGranted();
@@ -3729,8 +3733,7 @@ export class Game {
     this.registry.set("coins", changeCoins(coins, -u.price));
     addUpgrade(u.id);
     if (u.id === "magicWand") {
-      if (this.inventory.bow === 0) this.inventory = addInventoryItem(this.inventory, "bow");
-      this.player.setHeldItem(this.selectedItem);
+      if (this.ownedCount("bow") === 0) this.inventory = addInventoryItem(this.inventory, "bow");
     }
     if (u.id.startsWith("pet")) this.refreshPets();
     if (u.id === "heart" || u.id === "heartLocket") {
@@ -5159,33 +5162,23 @@ export class Game {
   // --- Bow and Magic Wand ---
   private shootBow() {
     const p = this.player;
-    if (this.inventory.bow === 0 || this.now - this.shootAt < 420) return;
+    if (this.now - this.shootAt < 420) return;
     this.shootAt = this.now;
     p.swing(this.now);
-    const magic = hasUpgrade("magicWand");
+    const magic = true;
     const start = p.ahead(0.6);
-    let mesh: THREE.Object3D;
-    if (magic) {
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.2), new THREE.MeshBasicMaterial({ color: 0xe0a8ff })));
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), new THREE.MeshBasicMaterial({ color: 0xb86aff, transparent: true, opacity: 0.4 })));
-      mesh = g;
-    } else {
-      const g = new THREE.Group();
-      g.add(boxMesh(0.05, 0.05, 0.8, 0x8a5a32, 0, 0, 0));
-      g.add(boxMesh(0.1, 0.1, 0.14, 0xdfe8ee, 0, 0, 0.42));
-      g.add(boxMesh(0.14, 0.02, 0.14, 0xffffff, 0, 0, -0.38));
-      mesh = g;
-    }
+    const superWand = hasUpgrade("magicWand");
+    const mesh = new THREE.Group();
+    mesh.add(new THREE.Mesh(new THREE.OctahedronGeometry(superWand ? 0.26 : 0.2), new THREE.MeshBasicMaterial({ color: superWand ? 0xffe07a : 0xe0a8ff })));
+    mesh.add(new THREE.Mesh(new THREE.SphereGeometry(superWand ? 0.42 : 0.32, 8, 6), new THREE.MeshBasicMaterial({ color: superWand ? 0xffb03a : 0xb86aff, transparent: true, opacity: 0.4 })));
     const y = p.elevation + 0.9;
     mesh.position.set(start.x, y, start.z);
     mesh.rotation.y = Math.atan2(p.facing.x, p.facing.z);
     this.activeGroup.add(mesh);
     const base = (1 + 0.1 * (swordLevel() - 1)) * (this.now < this.strengthUntil ? 2 : 1);
     const speed = magic ? 13 : 16;
-    this.shots.push({ mesh, pos: { x: start.x, z: start.z }, y, vx: p.facing.x * speed, vz: p.facing.z * speed, until: this.now + 900, dmg: magic ? base * 3 : base, magic });
-    if (magic) playPop(true);
-    else playSwing();
+    this.shots.push({ mesh, pos: { x: start.x, z: start.z }, y, vx: p.facing.x * speed, vz: p.facing.z * speed, until: this.now + 900, dmg: superWand ? base * 3 : base * 1.5, magic });
+    playPop(true);
   }
 
   private get activeGroup(): THREE.Object3D {

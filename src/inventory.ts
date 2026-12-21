@@ -1,7 +1,7 @@
 export const INVENTORY_ITEMS = [
   { id: "food", label: "Food" },
   { id: "sword", label: "Sword" },
-  { id: "bow", label: "Bow" },
+  { id: "bow", label: "Wand" },
   { id: "axe", label: "Axe" },
   { id: "armor", label: "Armor" },
   { id: "shield", label: "Shield" },
