@@ -1080,12 +1080,7 @@ export class JetGame {
 
   // --- Sound ---
   private wakeAudio() {
-    if (!this.audio) {
-      try {
-        this.audio = new AudioContext();
-      } catch { /* no sound */ }
-    }
-    if (this.audio?.state === "suspended") void this.audio.resume();
+    // Sky Aces has no sound: the sound player is never started.
   }
   private beep(freq: number, to: number, dur: number, type: OscillatorType = "sine", vol = 0.1, delay = 0) {
     const a = this.audio;
