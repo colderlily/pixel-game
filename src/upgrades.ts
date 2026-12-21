@@ -20,6 +20,11 @@ export type UpgradeId =
   | "racingSaddle"
   | "treasureCompass"
   | "coalBracelet"
+  | "magicWand"
+  | "petPuppy"
+  | "petKitten"
+  | "petFox"
+  | "petDragon"
   // Sold only at the Dragon Village shop
   | "dragonBlade"
   | "legendBlade"
@@ -68,6 +73,11 @@ export const UPGRADES: UpgradeInfo[] = [
   { id: "sharpSword", label: "Sword Sharpener", emoji: "⚔️", price: 70, max: 1, what: "Sword hits do double damage" },
   { id: "strongPickaxe", label: "Steel Pickaxe Tip", emoji: "⛏️", price: 60, max: 1, what: "Break boulders in 2 hits" },
   { id: "sharpAxe", label: "Sharp Axe Edge", emoji: "🪓", price: 50, max: 1, what: "Chop trees in 2 hits" },
+  { id: "magicWand", label: "Magic Wand", emoji: "🪄", price: 150, max: 1, what: "Your bow becomes a Magic Wand: it shoots glowing magic bolts that chase monsters and do 3 times the damage" },
+  { id: "petPuppy", label: "Pet Puppy", emoji: "🐶", price: 80, max: 1, what: "A puppy follows you everywhere and bites monsters" },
+  { id: "petKitten", label: "Pet Kitten", emoji: "🐱", price: 80, max: 1, what: "A kitten follows you everywhere and scratches monsters" },
+  { id: "petFox", label: "Pet Fox", emoji: "🦊", price: 140, max: 1, what: "A fast fox that follows you and bites hard" },
+  { id: "petDragon", label: "Pet Baby Dragon", emoji: "🐉", price: 350, max: 1, what: "A baby dragon flies next to you and breathes fire at monsters" },
   // New at the Grand Bazaar
   { id: "coinPouch", label: "Coin Pouch", emoji: "💰", price: 120, max: 1, what: "Monsters drop twice the coins", bazaar: true },
   { id: "healingRing", label: "Healing Ring", emoji: "💍", price: 150, max: 1, what: "Heal 1 heart every 20 seconds", bazaar: true },

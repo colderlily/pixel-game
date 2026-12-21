@@ -136,7 +136,7 @@ import { hideChest, showChest, type ChestView } from "./chestUi";
 import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
 type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
-import { isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
+import { hasUpgrade, isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
 import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
@@ -998,6 +998,11 @@ export class Game {
   private balloons: Balloon[] = [];
   private balloonBits: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number }[] = [];
   private balloonSpawnAt = 0;
+  /** Arrows and magic bolts flying through the air. */
+  private shots: { mesh: THREE.Object3D; pos: { x: number; z: number }; y: number; vx: number; vz: number; until: number; dmg: number; magic: boolean }[] = [];
+  private shootAt = -1e9;
+  /** Pets that follow you around. */
+  private pets: { id: string; root: THREE.Group; x: number; z: number; y: number; hop: number; nextBite: number; target?: Enemy }[] = [];
   private camTarget = new THREE.Vector3();
   /** How far the camera has been turned with the mouse (radians, 0 = looking north). */
   private cameraYaw = 0;
@@ -1987,6 +1992,9 @@ export class Game {
     this.player.sprint = this.area === "world" && input.isDown("ShiftLeft", "ShiftRight") ? 1.6 : 1;
     this.player.elevation = this.heightAt(before.x, before.z, this.player.elevation);
     const { attacking, spin } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
+    if (attacking && this.selectedItem === "bow" && !this.player.isDead) this.shootBow();
+    this.updateShots(dt);
+    this.updatePets(dt);
     this.keepOnLevel(before);
     if (this.area === "world") this.keepOutOfWater();
     SLOT_KEYS.forEach((code, index) => {
@@ -2121,7 +2129,7 @@ export class Game {
       else if (item === "axe") this.chopTree();
       else if (item === "rock") this.throwRock();
       else if (item === "pickaxe") this.mineBoulder();
-      else if (item === "fishingRod" || item === "bow" || item === "shield") p.swing(now);
+      else if (item === "fishingRod" || item === "shield") p.swing(now);
     }
 
     if (p.takeSlamLanding()) this.jumpSlashLand();
@@ -3726,6 +3734,11 @@ export class Game {
     this.takeMats(u.mats);
     this.registry.set("coins", changeCoins(coins, -u.price));
     addUpgrade(u.id);
+    if (u.id === "magicWand") {
+      if (this.inventory.bow === 0) this.inventory = addInventoryItem(this.inventory, "bow");
+      this.player.setHeldItem(this.selectedItem);
+    }
+    if (u.id.startsWith("pet")) this.refreshPets();
     if (u.id === "heart" || u.id === "heartLocket") {
       const hearts = u.id === "heartLocket" ? 2 : 1;
       addBonusMaxHp(hearts);
@@ -4569,7 +4582,7 @@ export class Game {
       else if (this.selectedItem === "sword" && state.dungeonLevel) this.swingSword();
       else if (this.selectedItem === "sword") p.slash(this.now);
       else if (this.selectedItem === "pickaxe") this.mineBoulder();
-      else p.swing(this.now);
+      else if (this.selectedItem !== "bow") p.swing(this.now);
     }
     this.updateBoulders();
     if (state.dungeonLevel) {
@@ -5147,6 +5160,194 @@ export class Game {
     if (this.area === "interior") return this.camTarget;
     const yaw = this.activeYaw;
     return this.camTarget.clone().add(new THREE.Vector3(-Math.sin(yaw) * 3, 1.2, -Math.cos(yaw) * 3));
+  }
+
+  // --- Bow and Magic Wand ---
+  private shootBow() {
+    const p = this.player;
+    if (this.inventory.bow === 0 || this.now - this.shootAt < 420) return;
+    this.shootAt = this.now;
+    p.swing(this.now);
+    const magic = hasUpgrade("magicWand");
+    const start = p.ahead(0.6);
+    let mesh: THREE.Object3D;
+    if (magic) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.2), new THREE.MeshBasicMaterial({ color: 0xe0a8ff })));
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), new THREE.MeshBasicMaterial({ color: 0xb86aff, transparent: true, opacity: 0.4 })));
+      mesh = g;
+    } else {
+      const g = new THREE.Group();
+      g.add(boxMesh(0.05, 0.05, 0.8, 0x8a5a32, 0, 0, 0));
+      g.add(boxMesh(0.1, 0.1, 0.14, 0xdfe8ee, 0, 0, 0.42));
+      g.add(boxMesh(0.14, 0.02, 0.14, 0xffffff, 0, 0, -0.38));
+      mesh = g;
+    }
+    const y = p.elevation + 0.9;
+    mesh.position.set(start.x, y, start.z);
+    mesh.rotation.y = Math.atan2(p.facing.x, p.facing.z);
+    this.activeGroup.add(mesh);
+    const base = (1 + 0.1 * (swordLevel() - 1)) * (this.now < this.strengthUntil ? 2 : 1);
+    const speed = magic ? 13 : 16;
+    this.shots.push({ mesh, pos: { x: start.x, z: start.z }, y, vx: p.facing.x * speed, vz: p.facing.z * speed, until: this.now + 900, dmg: magic ? base * 3 : base, magic });
+    if (magic) playPop(true);
+    else playSwing();
+  }
+
+  private get activeGroup(): THREE.Object3D {
+    return this.area === "world" ? this.worldGroup : (this.interior?.room.group ?? this.worldGroup);
+  }
+
+  private updateShots(dt: number) {
+    this.shots = this.shots.filter((s) => {
+      // Magic bolts curve toward the closest monster.
+      if (s.magic) {
+        let best: Enemy | undefined, bd = 7;
+        for (const e of this.fightEnemies) {
+          if (e.dead || e.asleep) continue;
+          const d = distance(s.pos.x, s.pos.z, e.pos.x, e.pos.z);
+          if (d < bd) { bd = d; best = e; }
+        }
+        if (best) {
+          const sp = Math.hypot(s.vx, s.vz), dx = best.pos.x - s.pos.x, dz = best.pos.z - s.pos.z, d = Math.hypot(dx, dz) || 1;
+          const k = Math.min(1, dt * 6);
+          s.vx += ((dx / d) * sp - s.vx) * k;
+          s.vz += ((dz / d) * sp - s.vz) * k;
+        }
+        s.mesh.rotation.x += dt * 8;
+        s.mesh.rotation.y += dt * 6;
+      }
+      const blocked = this.activeCollision.move(s.pos, s.vx * dt, s.vz * dt, 0.1);
+      s.mesh.position.set(s.pos.x, s.y, s.pos.z);
+      if (!s.magic) s.mesh.rotation.y = Math.atan2(s.vx, s.vz);
+      let hit = false;
+      for (const enemy of this.fightEnemies) {
+        if (enemy.dead || enemy.asleep || distance(s.pos.x, s.pos.z, enemy.pos.x, enemy.pos.z) > 0.75) continue;
+        enemy.takeDamage(s.dmg * this.bossBoost(enemy), s.pos.x - s.vx, s.pos.z - s.vz, this.now);
+        if (enemy.dead) this.onEnemyKilled(enemy);
+        hit = true;
+        break;
+      }
+      if (!hit && !blocked && this.now < s.until) return true;
+      if (s.magic) this.floatText("✨", s.pos.x, s.y + 0.3, s.pos.z, "#e0a8ff", 400);
+      s.mesh.removeFromParent();
+      return false;
+    });
+  }
+
+  // --- Pets ---
+  private refreshPets() {
+    const want = (["petPuppy", "petKitten", "petFox", "petDragon"] as const).filter((id) => hasUpgrade(id));
+    for (const id of want) {
+      if (this.pets.some((pt) => pt.id === id)) continue;
+      const root = this.buildPet(id);
+      const p = this.player;
+      root.position.set(p.pos.x, 0, p.pos.z);
+      this.worldGroup.add(root);
+      this.pets.push({ id, root, x: p.pos.x - 1, z: p.pos.z + 1, y: 0, hop: Math.random() * 6, nextBite: 0 });
+    }
+  }
+
+  private buildPet(id: string): THREE.Group {
+    const g = new THREE.Group();
+    const add = (w: number, h: number, d: number, c: number, x: number, y: number, z: number) => { const m = boxMesh(w, h, d, c, x, y, z); g.add(m); return m; };
+    const eyes = (y: number, z: number, gap: number) => { add(0.06, 0.06, 0.03, 0x111111, -gap, y, z); add(0.06, 0.06, 0.03, 0x111111, gap, y, z); };
+    if (id === "petPuppy" || id === "petFox") {
+      const fur = id === "petFox" ? 0xe8742a : 0xc8955a, light = id === "petFox" ? 0xffffff : 0xf0d8b0;
+      add(0.34, 0.26, 0.55, fur, 0, 0.3, 0);
+      add(0.3, 0.28, 0.3, fur, 0, 0.5, 0.33);
+      add(0.16, 0.12, 0.14, light, 0, 0.44, 0.52);
+      add(0.06, 0.05, 0.04, 0x111111, 0, 0.48, 0.6);
+      eyes(0.56, 0.48, 0.08);
+      for (const x of [-0.11, 0.11]) {
+        add(0.08, id === "petFox" ? 0.18 : 0.12, 0.06, id === "petFox" ? fur : 0x8a5a32, x, id === "petFox" ? 0.72 : 0.62, 0.3);
+        for (const z of [-0.18, 0.18]) add(0.08, 0.2, 0.08, fur, x, 0.1, z);
+      }
+      const tail = add(id === "petFox" ? 0.14 : 0.07, id === "petFox" ? 0.14 : 0.07, 0.3, fur, 0, 0.42, -0.36);
+      tail.rotation.x = 0.6;
+      if (id === "petFox") add(0.12, 0.12, 0.1, 0xffffff, 0, 0.5, -0.5);
+    } else if (id === "petKitten") {
+      const fur = 0x8a8a92;
+      add(0.28, 0.22, 0.42, fur, 0, 0.26, 0);
+      add(0.28, 0.26, 0.26, fur, 0, 0.46, 0.25);
+      add(0.08, 0.05, 0.03, 0xff9ab0, 0, 0.42, 0.39);
+      eyes(0.5, 0.39, 0.07);
+      for (const x of [-0.09, 0.09]) {
+        add(0.07, 0.1, 0.05, fur, x, 0.62, 0.24).rotation.z = x > 0 ? -0.3 : 0.3;
+        for (const z of [-0.14, 0.14]) add(0.07, 0.16, 0.07, fur, x, 0.08, z);
+      }
+      add(0.05, 0.05, 0.4, fur, 0, 0.45, -0.3).rotation.x = -0.9;
+    } else {
+      const scale = 0x3aa84a;
+      add(0.3, 0.3, 0.5, scale, 0, 0.3, 0);
+      add(0.26, 0.24, 0.3, scale, 0, 0.45, 0.35);
+      add(0.2, 0.12, 0.14, 0x9ad86a, 0, 0.38, 0.52);
+      eyes(0.52, 0.5, 0.07);
+      for (const x of [-0.08, 0.08]) add(0.05, 0.14, 0.05, 0xffe0a0, x, 0.63, 0.3);
+      for (const s of [-1, 1]) {
+        const wing = new THREE.Group();
+        wing.name = "wing";
+        wing.position.set(s * 0.15, 0.42, 0);
+        wing.add(boxMesh(0.45, 0.03, 0.3, 0x5ac85a, s * 0.24, 0, 0));
+        wing.userData.side = s;
+        g.add(wing);
+      }
+      add(0.1, 0.1, 0.35, scale, 0, 0.28, -0.38);
+    }
+    return g;
+  }
+
+  private updatePets(dt: number) {
+    if (!this.pets.length && ["petPuppy", "petKitten", "petFox", "petDragon"].some((id) => hasUpgrade(id as UpgradeId))) this.refreshPets();
+    const p = this.player;
+    const outside = this.area === "world";
+    const now = this.now;
+    this.pets.forEach((pet, i) => {
+      pet.root.visible = outside;
+      if (!outside) return;
+      const flyer = pet.id === "petDragon";
+      // Chase a nearby monster, or follow along behind you.
+      if (pet.target && (pet.target.dead || pet.target.asleep || distance(pet.target.pos.x, pet.target.pos.z, p.pos.x, p.pos.z) > 9)) pet.target = undefined;
+      if (!pet.target) {
+        for (const e of this.fightEnemies) {
+          if (!e.dead && !e.asleep && distance(e.pos.x, e.pos.z, pet.x, pet.z) < 5 && distance(e.pos.x, e.pos.z, p.pos.x, p.pos.z) < 8) { pet.target = e; break; }
+        }
+      }
+      let tx: number, tz: number;
+      if (pet.target) {
+        tx = pet.target.pos.x;
+        tz = pet.target.pos.z;
+      } else {
+        const a = Math.atan2(p.facing.x, p.facing.z) + Math.PI + (i - (this.pets.length - 1) / 2) * 0.7;
+        tx = p.pos.x + Math.sin(a) * 1.6;
+        tz = p.pos.z + Math.cos(a) * 1.6;
+      }
+      const dx = tx - pet.x, dz = tz - pet.z, d = Math.hypot(dx, dz);
+      // Too far behind (like after a warp): pop right next to you.
+      if (distance(pet.x, pet.z, p.pos.x, p.pos.z) > 25) { pet.x = p.pos.x - 1; pet.z = p.pos.z + 1; }
+      const reach = pet.target ? (flyer ? 3.2 : 0.8) : 0.3;
+      const fast = pet.id === "petFox" ? 1.5 : 1.25;
+      if (d > reach) {
+        const sp = Math.min(d * 3, p.speed * p.sprint * fast);
+        pet.x += (dx / d) * sp * dt;
+        pet.z += (dz / d) * sp * dt;
+        pet.hop += dt * 12;
+      }
+      // Bite (or breathe fire)!
+      if (pet.target && d <= reach + 0.3 && now >= pet.nextBite) {
+        pet.nextBite = now + (pet.id === "petFox" ? 800 : 1100);
+        const dmg = pet.id === "petDragon" ? 2 : pet.id === "petFox" ? 1.5 : 1;
+        pet.target.takeDamage(dmg, pet.x, pet.z, now);
+        this.floatText(flyer ? "🔥" : pet.id === "petKitten" ? "💢" : "💥", pet.target.pos.x, 1.6, pet.target.pos.z, "#ffb03a", 500);
+        if (pet.target.dead) { this.onEnemyKilled(pet.target); pet.target = undefined; }
+      }
+      const ground = groundHeightAt(pet.x, pet.z, 0);
+      pet.y = flyer ? ground + 1.4 + Math.sin(now / 300 + i) * 0.15 : ground + Math.abs(Math.sin(pet.hop)) * 0.12;
+      pet.root.position.set(pet.x, pet.y, pet.z);
+      const face = Math.atan2(tx - pet.x, tz - pet.z);
+      if (d > 0.05) pet.root.rotation.y = face;
+      if (flyer) pet.root.children.forEach((c) => { if (c.name === "wing") c.rotation.z = Math.sin(now / 90) * 0.5 * (c.userData.side as number); });
+    });
   }
 
   // --- Treasure Balloons ---

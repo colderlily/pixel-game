@@ -1,3 +1,4 @@
+import { hasUpgrade } from "./upgrades";
 import { TREASURE } from "./inventory";
 import { settings, setCameraMode, type CameraMode } from "./settings";
 import { BAR_ITEM_COUNT, POTIONS, INVENTORY_ITEMS, isHandEquipment, type Inventory, type InventoryItemId } from "./inventory";
@@ -251,7 +252,7 @@ function drawItemsPage(content: HTMLDivElement, state: InventoryModalState) {
           : selectedItem === item.id
             ? "SELECTED"
             : "";
-    return { id: item.id, label: item.label, count, status };
+    return { id: item.id, label: item.id === "bow" && hasUpgrade("magicWand") ? "Magic Wand" : item.label, count, status };
   });
   const birdsFound = state.birdJournal.entries.filter((e) => e.found).length;
   const birdsTotal = state.birdJournal.entries.length;
