@@ -347,7 +347,7 @@ export class JetGame {
       if (d >= 0 && d < DIFFS.length && localStorage.getItem(DIFF_KEY) !== null) this.diff = d;
     } catch { /* no saving */ }
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(1);
     host.appendChild(this.renderer.domElement);
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh" });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;

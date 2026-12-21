@@ -12,6 +12,12 @@ import "./style.css";
       resume(): Promise<void> { return Promise.resolve(); }
     }
     window.AudioContext = SilentAudio;
+    // Extra safety: nothing is ever plugged into the speakers.
+    const realConnect = AudioNode.prototype.connect as (...a: unknown[]) => unknown;
+    (AudioNode.prototype as unknown as { connect: unknown }).connect = function (this: AudioNode, ...a: unknown[]) {
+      if (a[0] instanceof AudioDestinationNode) return a[0];
+      return realConnect.apply(this, a);
+    };
   }
 }
 

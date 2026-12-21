@@ -240,7 +240,7 @@ export class CastleGame {
       if (d !== null && Number(d) >= 0 && Number(d) < DIFFS.length) this.diff = Number(d);
     } catch { /* no saving */ }
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(this.renderer.domElement);
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh" });
