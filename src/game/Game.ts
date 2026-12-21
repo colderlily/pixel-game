@@ -1067,6 +1067,7 @@ export class Game {
     this.selectedItemIndex = typeof savedIndex === "number" ? savedIndex : 1;
     this.registry.set("selectedItemIndex", this.selectedItemIndex);
     this.grantStarterItems();
+    this.giveComebackPack();
 
     this.collision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => {
       const tx = Math.floor(x);
@@ -1994,6 +1995,11 @@ export class Game {
     if (attacking && this.selectedItem === "bow" && !this.player.isDead) this.shootBow();
     this.updateShots(dt);
     this.updatePets(dt);
+    if (this.comebackToast) {
+      this.comebackToast = false;
+      this.toast("🎁 COMEBACK PACK! Horse (whistle with L), every upgrade, +5 hearts, Diamond Blade, Starlight Armor and 2000 coins!", 9000);
+      this.saveCurrentGame();
+    }
     this.keepOnLevel(before);
     if (this.area === "world") this.keepOutOfWater();
     SLOT_KEYS.forEach((code, index) => {
@@ -5158,6 +5164,34 @@ export class Game {
     const yaw = this.activeYaw;
     return this.camTarget.clone().add(new THREE.Vector3(-Math.sin(yaw) * 3, 1.2, -Math.cos(yaw) * 3));
   }
+
+  /**
+   * A one-time gift for players whose progress went missing: the horse and every move,
+   * every upgrade (not pets), all the extra hearts, the Diamond Blade, Starlight Armor and lots of coins.
+   */
+  private giveComebackPack() {
+    const KEY = "greenmeadow-comeback-pack";
+    try {
+      if (localStorage.getItem(KEY)) return;
+      localStorage.setItem(KEY, String(Date.now()));
+    } catch { return; }
+    for (const id of ["horse", "windCape", "doubleJump", "jumpSlash"] as const) addPerk(id);
+    for (const u of UPGRADES) {
+      if (u.id.startsWith("pet")) continue;
+      while (upgradeCount(u.id) < u.max) addUpgrade(u.id);
+    }
+    addBonusMaxHp(5); // 3 Heart Containers and the Heart Locket
+    addSuit("starSuit");
+    addSuit("dragonSuit");
+    wearSuit("starSuit");
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), 2000));
+    let inv = this.inventory;
+    for (let i = 0; i < 30; i++) inv = addInventoryItem(addInventoryItem(inv, "wood"), "rock");
+    for (let i = 0; i < 5; i++) inv = addInventoryItem(inv, "food");
+    this.inventory = inv;
+    this.comebackToast = true;
+  }
+  private comebackToast = false;
 
   // --- Bow and Magic Wand ---
   private shootBow() {
