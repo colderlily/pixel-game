@@ -122,6 +122,7 @@ export class SproutGame {
   private bossInfo?: { x: number; y: number; z: number; r: number };
   private baron?: { rig: BaronRig; x: number; z: number; facing: number; hp: number; state: "sleep" | "walk" | "windup" | "charge" | "dizzy" | "hurt" | "dead"; t: number; dir: [number, number] };
   private lava?: THREE.Mesh;
+  private lavaHue = 0.05;
   private particles: Particle[] = [];
   private acornCount = 0;
 
@@ -292,6 +293,7 @@ export class SproutGame {
       lava.position.y = th.killY + 0.6;
       this.world.add(lava);
       this.lava = lava;
+      this.lavaHue = new THREE.Color(th.lava).getHSL({ h: 0, s: 0, l: 0 }).h;
       sea.position.y = th.killY - 40;
     }
     this.pos.set(0, 0.01, level === HUB ? 12 : 3);
@@ -654,7 +656,7 @@ export class SproutGame {
     this.updateHud();
     this.sun.position.copy(this.pos).add(new THREE.Vector3(30, 60, 20));
     this.sun.target.position.copy(this.pos);
-    if (this.lava) (this.lava.material as THREE.MeshBasicMaterial).color.setHSL(0.05 + Math.sin(this.now * 2) * 0.01, 1, 0.52 + Math.sin(this.now * 3) * 0.04);
+    if (this.lava) (this.lava.material as THREE.MeshBasicMaterial).color.setHSL(this.lavaHue + Math.sin(this.now * 2) * 0.01, 1, 0.52 + Math.sin(this.now * 3) * 0.04);
   }
 
   private updateSolids(dt: number) {
@@ -1397,7 +1399,7 @@ export class SproutGame {
     setTimeout(() => this.beep(1046, 1046, 0.4, "triangle", 0.08), 450);
     const d = this.el.done;
     d.innerHTML = boss
-      ? `<div style="font-size:54px">🌞🏆🌞</div><div style="font-size:40px;font-weight:900">YOU SAVED THE SKY GARDEN!</div><div style="font-size:20px;max-width:560px">Baron Bramble is beaten and the sunshine is back. Sprout is the hero of the Sky Garden!<br>Go back and find every Golden Acorn you missed.</div><div style="font-size:24px">🌱 ${this.seedsGot} seeds · 🌰 ${got}/3 here · ${this.totalAcorns()}/15 total</div><div style="font-size:18px;opacity:0.85">Press Enter or click to go back to the garden</div>`
+      ? `<div style="font-size:54px">🌞🏆🌞</div><div style="font-size:40px;font-weight:900">YOU SAVED THE SKY GARDEN!</div><div style="font-size:20px;max-width:560px">Baron Bramble is beaten and the sunshine is back. Sprout is the hero of the Sky Garden!<br>Go back and find every Golden Acorn you missed.</div><div style="font-size:24px">🌱 ${this.seedsGot} seeds · 🌰 ${got}/3 here · ${this.totalAcorns()}/${LEVELS.length * 3} total</div><div style="font-size:18px;opacity:0.85">Press Enter or click to go back to the garden</div>`
       : `<div style="font-size:54px">🌸</div><div style="font-size:40px;font-weight:900">${this.level.name} ${first ? "cleared!" : "cleared again!"}</div><div style="font-size:24px">🌱 ${this.seedsGot} seeds (best ${this.save.best[id]}) · 🌰 ${got}/3 Golden Acorns</div><div style="font-size:18px">${got < 3 ? "There are still acorns hiding in this world..." : "You found every acorn here! ⭐"}</div><div style="font-size:18px;opacity:0.85">Press Enter or click to go back to the garden</div>`;
     d.style.display = "flex";
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1577,7 +1579,7 @@ export class SproutGame {
     const t = this.el.title;
     t.style.background = "linear-gradient(rgba(74,144,216,0.75), rgba(207,234,244,0.6))";
     t.innerHTML = `<div style="font-size:84px">🌱</div><div style="font-size:60px;font-weight:900;letter-spacing:1px">Sprout's Sky Garden</div>
-      <div style="font-size:22px;max-width:620px">Baron Bramble stole the sunshine! Hop across 5 floating worlds, collect seeds and Golden Acorns, and stomp the Baron to bring the light back.</div>
+      <div style="font-size:22px;max-width:620px">Baron Bramble stole the sunshine! Hop across ${LEVELS.length} floating worlds, collect seeds and Golden Acorns, and stomp the Baron to bring the light back.</div>
       <div style="font-size:30px;font-weight:900;background:#ff8a4a;padding:14px 34px;border-radius:20px;border:4px solid #fff">▶️ Click to play</div>`;
     t.style.display = "flex";
     t.addEventListener("click", () => {
