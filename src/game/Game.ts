@@ -136,7 +136,7 @@ import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet,
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
 type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
 import { hasUpgrade, isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
-import { addHat, addUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
+import { addHat, addUpgrade, removeUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
 import { buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
@@ -1068,6 +1068,7 @@ export class Game {
     this.registry.set("selectedItemIndex", this.selectedItemIndex);
     this.grantStarterItems();
     this.giveComebackPack();
+    this.legendSwordFix();
 
     this.collision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => {
       const tx = Math.floor(x);
@@ -1995,9 +1996,14 @@ export class Game {
     if (attacking && this.selectedItem === "bow" && !this.player.isDead) this.shootBow();
     this.updateShots(dt);
     this.updatePets(dt);
+    if (this.legendToast && !this.comebackToast) {
+      this.legendToast = false;
+      this.toast("🗡️ Your Legendary Blade is back! (The Diamond Sword was a mix-up.)", 6000);
+      this.saveCurrentGame();
+    }
     if (this.comebackToast) {
       this.comebackToast = false;
-      this.toast("🎁 COMEBACK PACK! Horse (whistle with L), every upgrade, +5 hearts, Diamond Blade, Starlight Armor and 2000 coins!", 9000);
+      this.toast("🎁 COMEBACK PACK! Horse (whistle with L), every upgrade, +5 hearts, the Legendary Blade, Starlight Armor and 2000 coins!", 9000);
       this.saveCurrentGame();
     }
     this.keepOnLevel(before);
@@ -5167,7 +5173,7 @@ export class Game {
 
   /**
    * A one-time gift for players whose progress went missing: the horse and every move,
-   * every upgrade (not pets), all the extra hearts, the Diamond Blade, Starlight Armor and lots of coins.
+   * every upgrade (not pets or the Diamond Sword), all the extra hearts, the Legendary Blade, Starlight Armor and lots of coins.
    */
   private giveComebackPack() {
     const KEY = "greenmeadow-comeback-pack";
@@ -5177,7 +5183,7 @@ export class Game {
     } catch { return; }
     for (const id of ["horse", "windCape", "doubleJump", "jumpSlash"] as const) addPerk(id);
     for (const u of UPGRADES) {
-      if (u.id.startsWith("pet")) continue;
+      if (u.id.startsWith("pet") || u.id === "diamondBlade") continue;
       while (upgradeCount(u.id) < u.max) addUpgrade(u.id);
     }
     addBonusMaxHp(5); // 3 Heart Containers and the Heart Locket
@@ -5192,6 +5198,23 @@ export class Game {
     this.comebackToast = true;
   }
   private comebackToast = false;
+
+  /**
+   * One time only: the comeback pack used to give the Diamond Sword, but the sword you really had
+   * was the Legendary Blade. Swap it back.
+   */
+  private legendSwordFix() {
+    const KEY = "greenmeadow-legend-sword-fix";
+    try {
+      if (localStorage.getItem(KEY) || !localStorage.getItem("greenmeadow-comeback-pack")) return;
+      localStorage.setItem(KEY, String(Date.now()));
+    } catch { return; }
+    const hadDiamond = hasUpgrade("diamondBlade");
+    removeUpgrade("diamondBlade");
+    if (!hasUpgrade("legendBlade")) addUpgrade("legendBlade");
+    this.legendToast = hadDiamond;
+  }
+  private legendToast = false;
 
   // --- Bow and Magic Wand ---
   private shootBow() {

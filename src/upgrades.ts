@@ -303,6 +303,10 @@ export function hasUpgrade(id: UpgradeId): boolean {
   return upgradeCount(id) > 0;
 }
 
+export function removeUpgrade(id: UpgradeId) {
+  delete owned[id];
+}
+
 export function addUpgrade(id: UpgradeId) {
   owned[id] = upgradeCount(id) + 1;
   // New shoes go straight on your feet.
