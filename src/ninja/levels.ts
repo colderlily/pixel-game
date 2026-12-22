@@ -24,11 +24,160 @@ export interface Kit {
   boss(x: number, top: number, z: number): void;
 }
 
-export interface Theme { sky: number; horizon: number; fog: number; top: number; side: number; wall: number; moon: number; snow?: boolean }
+export interface Theme { sky: number; horizon: number; fog: number; top: number; side: number; wall: number; moon: number; snow?: boolean; petals?: number }
 
 export interface Level { name: string; emoji: string; theme: Theme; killY: number; build(k: Kit): void }
 
 const NIGHT: Theme = { sky: 0x0a1030, horizon: 0x3a3a7a, fog: 0x1a2050, top: 0x8a3a3a, side: 0x4a3a4a, wall: 0xd8d0c0, moon: 0xfff2c8 };
+
+
+// --- Built levels ---------------------------------------------------------------------------------
+// These levels are snapped together from pieces that are always possible to beat.
+
+type Piece = "gap" | "steps" | "plaza" | "shaft" | "mover" | "ride" | "lift" | "dash" | "bridge" | "market";
+interface Cursor { x: number; top: number; edge: number }
+
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed: number, shaftH = 8): Level {
+  return {
+    name, emoji, theme, killY: -12,
+    build(k) {
+      const r = rng(seed);
+      const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
+      const c: Cursor = { x: 0, top: 0, edge: -4 };
+      k.start(0, 0, 2);
+      k.box(0, 0, 0, 8, 8);
+      k.lantern(-3.5, 0, 3.5); k.lantern(3.5, 0, 3.5);
+      k.hint(0, 0, 1.5, `${emoji} ${name}! Find the 3 gold balls and the secret scroll.`, 3);
+      const spots: (() => void)[] = [];
+      const fishLine = (x: number, y: number, z0: number, z1: number, n: number) => k.fish([x, y + 0.8, z0], [x, y + 0.8, z1], n);
+      pieces.forEach((p, i) => {
+        const cp = (x: number, top: number, z: number) => { if (i % 2 === 1 || p === "plaza" || p === "market") k.check(x, top, z); };
+        const top = c.top;
+        if (p === "gap") {
+          const g = 2 + r() * 1.5, rise = c.top <= 0 ? pick([0, 1, 1.5]) : pick([-1, 0, 1, 1.5]);
+          const zc = c.edge - g - 3, nt = top + rise, side = pick([-1, 1]), x = c.x;
+          k.box(x, nt, zc, 6, 6);
+          fishLine(x, nt, zc + 2, zc - 2, 3);
+          cp(x, nt, zc + 2);
+          spots.push(() => { k.box(x + side * 6.5, nt + 2, zc, 2, 2); k.bell(x + side * 6.5, nt + 3, zc); });
+          c.top = nt; c.edge = zc - 3;
+        } else if (p === "steps") {
+          let z = c.edge, t = top, x = c.x, mid: [number, number, number] = [0, 0, 0];
+          for (let s = 0; s < 3; s++) {
+            x = c.x + pick([-2.5, 0, 2.5]); t += 1; z -= 2 + 1.5;
+            k.box(x, t, z, 3, 3);
+            if (s === 1) mid = [x, t, z];
+            z -= 1.5;
+          }
+          fishLine(mid[0], mid[1], mid[2], mid[2], 1);
+          spots.push(() => k.bell(mid[0], mid[1] + 2.2, mid[2]));
+          c.x = x; c.top = t; c.edge = z;
+        } else if (p === "plaza") {
+          const near = c.edge - 2, x = c.x;
+          k.box(x, top, near - 8, 14, 16);
+          cp(x, top, near - 1);
+          k.dog(x - 5, top, near - 4, x + 5, near - 4);
+          k.dog(x + 5, top, near - 12, x - 5, near - 12);
+          k.crate(x + 1, top, near - 8); k.crate(x + 4, top, near - 8); k.crate(x - 2, top, near - 1.6); k.crate(x + 2.5, top, near - 14.5);
+          fishLine(x + 6, top, near - 2, near - 14, 5);
+          for (const [lx, lz] of [[-6.5, -0.5], [6.5, -0.5], [-6.5, -15.5], [6.5, -15.5]]) k.lantern(x + lx, top, near + lz);
+          spots.push(() => { k.box(x - 5, top + 3.5, near - 8, 3, 3); k.bell(x - 5, top + 4.5, near - 8); });
+          c.edge = near - 16;
+        } else if (p === "shaft") {
+          const H = shaftH + Math.floor(r() * 3), x = c.x, e = c.edge;
+          k.box(x, top, e - 3, 10, 6);
+          k.wall(x, top + H, e - 2.7, 4, 0.6, H);
+          k.wall(x, top + H, e - 10, 10, 8, H + 20);
+          k.hint(x + 3.5, top, e - 1, "Wall jump up! Go behind the post and press jump each time you touch a wall.", 2);
+          k.check(x, top + H, e - 7.5);
+          k.dog(x - 3, top + H, e - 11.5, x + 3, e - 11.5);
+          fishLine(x - 3.5, top + H, e - 7, e - 13, 3);
+          spots.push(() => k.bell(x, top + H * 0.6, e - 4.5));
+          c.top = top + H; c.edge = e - 14;
+        } else if (p === "mover") {
+          const m = c.edge - 4, dx = pick([-5, 5]), x = c.x;
+          k.mover(x, top, m, 3, 3, dx, 0, 0, 3.5);
+          const zc = m - 1.5 - 3 - 2;
+          k.box(x + dx, top, zc, 4, 4);
+          cp(x + dx, top, zc);
+          spots.push(() => k.bell(x + dx / 2, top + 1.6, m));
+          c.x = x + dx; c.edge = zc - 2;
+        } else if (p === "ride") {
+          const m = c.edge - 4, x = c.x;
+          k.mover(x, top, m, 3, 3, 0, 0, -6, 4);
+          const zc = m - 8.5 - 3;
+          k.box(x, top, zc, 6, 6);
+          cp(x, top, zc + 2);
+          spots.push(() => k.bell(x, top + 1.6, m - 3));
+          c.edge = zc - 3;
+        } else if (p === "lift") {
+          const m = c.edge - 4, x = c.x;
+          k.mover(x, top, m, 3, 3, 0, 4, 0, 3.5);
+          const zc = m - 4 - 3;
+          k.box(x, top + 4, zc, 6, 6);
+          cp(x, top + 4, zc + 2);
+          spots.push(() => k.bell(x + 2.5, top + 5.8, m));
+          c.top = top + 4; c.edge = zc - 3;
+        } else if (p === "dash") {
+          const e = c.edge, zc = e - 5 - 2, x = c.x;
+          k.box(x, top, zc, 4, 4);
+          k.hint(x, top, e + 1, "Big gap! Double jump, and dash with Shift (💨 on a phone).", 2);
+          spots.push(() => k.bell(x, top + 2.2, e - 2.5));
+          c.edge = zc - 2;
+        } else if (p === "bridge") {
+          const near = c.edge - 1.5, x = c.x;
+          k.box(x, top, near - 7, 3, 14);
+          cp(x, top, near - 0.8);
+          k.dog(x, top, near - 3, x, near - 12);
+          fishLine(x, top, near - 2, near - 12, 4);
+          spots.push(() => { k.box(x + 4.5, top + 1.5, near - 7, 2, 2); k.bell(x + 4.5, top + 2.5, near - 7); });
+          c.edge = near - 14;
+        } else if (p === "market") {
+          const near = c.edge - 2, x = c.x;
+          k.box(x, top, near - 15, 14, 30);
+          k.box(x - 8, top + 3, near - 15, 3, 24);
+          k.box(x + 8, top + 3, near - 15, 3, 24);
+          cp(x, top, near - 1);
+          k.dog(x - 5, top, near - 7, x + 5, near - 7);
+          k.dog(x + 5, top, near - 15, x - 5, near - 15);
+          k.dog(x - 5, top, near - 23, x + 5, near - 23);
+          for (const [cx, cz] of [[-3, -11], [3, -11], [0, -19], [-4, -19], [4, -3], [-3, -27]]) k.crate(x + cx, top, near + cz);
+          fishLine(x - 8, top + 3, near - 5, near - 25, 6);
+          spots.push(() => k.bell(x + 8, top + 4, near - 15));
+          c.edge = near - 30;
+        }
+      });
+      // Three gold balls, spread out over the level.
+      const n = spots.length;
+      const chosen = new Set([Math.floor(n / 6), Math.floor(n / 2), Math.floor((5 * n) / 6)]);
+      for (let j = 0; chosen.size < 3 && j < n; j++) chosen.add(j);
+      [...chosen].sort((a, b) => a - b).forEach((j) => spots[j]());
+      // The end, with the scroll.
+      const zc = c.edge - 2 - 4;
+      k.box(c.x, c.top, zc, 8, 8);
+      k.lantern(c.x - 3.5, c.top, zc + 3.5); k.lantern(c.x + 3.5, c.top, zc + 3.5);
+      k.scroll(c.x, c.top, zc - 2);
+    },
+  };
+}
+
+const MORE: Level[] = [
+  built("Autumn Maples", "🍁", { sky: 0x1a0e10, horizon: 0x8a4a2a, fog: 0x3a2018, top: 0xd86a2a, side: 0x5a3a2a, wall: 0xe8c89a, moon: 0xffd8a0, petals: 0xff7a2a }, ["gap", "steps", "plaza", "shaft", "mover", "gap"], 11, 6),
+  built("Moonlit Harbor", "⚓", { sky: 0x08142a, horizon: 0x2a4a7a, fog: 0x142440, top: 0x8a6a4a, side: 0x4a3a2a, wall: 0xc8b89a, moon: 0xf0f4ff }, ["gap", "ride", "bridge", "plaza", "lift", "gap", "shaft"], 12, 7),
+  built("Sakura Hills", "🌸", { sky: 0x1a1030, horizon: 0x8a5a8a, fog: 0x3a2a48, top: 0xf0a8c8, side: 0x5a4a3a, wall: 0xf8e8f0, moon: 0xfff0f8, petals: 0xffb8d8 }, ["steps", "plaza", "gap", "shaft", "mover", "dash", "bridge"], 13, 8),
+  built("Crystal Caves", "💎", { sky: 0x060a1a, horizon: 0x2a3a6a, fog: 0x0a1428, top: 0x6ad8e8, side: 0x3a3a5a, wall: 0x8ae8ff, moon: 0xc8f8ff }, ["gap", "lift", "plaza", "shaft", "ride", "steps", "dash"], 14, 8),
+  built("Frozen Lake", "🧊", { sky: 0x101a30, horizon: 0x7a8ab8, fog: 0x4a5a80, top: 0xf0f8ff, side: 0x8aa8c8, wall: 0xd8f0ff, moon: 0xffffff, snow: true }, ["dash", "dash", "plaza", "mover", "bridge", "shaft", "lift"], 15, 9),
+  built("Ghost Pagoda", "👻", { sky: 0x0a0a14, horizon: 0x3a3a5a, fog: 0x1a1a2a, top: 0x4a4a6a, side: 0x2a2a3a, wall: 0x9a9ab8, moon: 0xd8e8ff }, ["plaza", "shaft", "bridge", "ride", "plaza", "shaft"], 16, 8),
+  built("Thunder Peaks", "⚡", { sky: 0x0a0a20, horizon: 0x4a4a8a, fog: 0x1a1a3a, top: 0x8a8a9a, side: 0x4a4a5a, wall: 0xb8b8d8, moon: 0xfff8a8 }, ["steps", "lift", "lift", "dash", "bridge", "shaft", "mover", "dash"], 17, 10),
+  built("Starlight Rooftops", "⭐", { sky: 0x050820, horizon: 0x3a2a7a, fog: 0x14103a, top: 0x3a5aa8, side: 0x3a3a5a, wall: 0xd8d8f0, moon: 0xfff8d8 }, ["market", "shaft", "plaza", "mover", "ride", "bridge"], 18, 8),
+  built("Volcano Dojo", "🌋", { sky: 0x200808, horizon: 0xa83a1a, fog: 0x401410, top: 0x3a2a2a, side: 0x5a2a1a, wall: 0xd8a87a, moon: 0xffa87a, petals: 0xff6a2a }, ["gap", "plaza", "shaft", "mover", "dash", "lift", "bridge", "plaza"], 19, 10),
+  built("Sky Fortress", "🏰", { sky: 0x0a1030, horizon: 0x5a7ab8, fog: 0x2a3a6a, top: 0x6a6a8a, side: 0x8a8aa8, wall: 0xe8e8f8, moon: 0xffffff }, ["steps", "market", "shaft", "ride", "plaza", "shaft", "mover", "dash", "bridge"], 20, 10),
+];
 
 export const LEVELS: Level[] = [
   {
@@ -324,6 +473,7 @@ export const LEVELS: Level[] = [
       k.scroll(0, 15, -68);
     },
   },
+  ...MORE,
   {
     name: "Shogun Stomp", emoji: "👺", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
     build(k) {

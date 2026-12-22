@@ -48,7 +48,9 @@ const SKINS: Skin[] = [
   { name: "Snowball", emoji: "🤍", need: 6, fur: 0xf4f4f8, belly: 0xffffff, mask: 0x3a7ad8 },
   { name: "Smoky", emoji: "🩶", need: 10, fur: 0x8a8a98, belly: 0xc8c8d0, mask: 0x8a3ad8 },
   { name: "Sandy", emoji: "💛", need: 16, fur: 0xd8b87a, belly: 0xfff0d0, mask: 0x2a8a4a },
-  { name: "Golden", emoji: "👑", need: 24, fur: 0xffc83a, belly: 0xfff2a8, mask: 0xffffff },
+  { name: "Minty", emoji: "💚", need: 32, fur: 0x8ae8c8, belly: 0xe8fff4, mask: 0xd83a8a },
+  { name: "Cosmic", emoji: "🌌", need: 42, fur: 0x4a3a9a, belly: 0x8a7ae8, mask: 0xffd83a },
+  { name: "Golden", emoji: "👑", need: 55, fur: 0xffc83a, belly: 0xfff2a8, mask: 0xffffff },
 ];
 
 function put<T extends THREE.Object3D>(p: THREE.Object3D, o: T, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): T {
@@ -346,8 +348,9 @@ export class NinjaCat {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
       if (s && Array.isArray(s.done)) {
-        // Saves from when there were 5 levels: the boss moved from level 5 to the last level.
-        if (s.done.length === 5) for (const key of ["done", "bells", "ninja", "bestFish"]) { const a = s[key]; a[n - 1] = a[4]; a[4] = key === "bells" ? [false, false, false] : key === "bestFish" ? 0 : false; }
+        // Saves from when there were fewer levels: the boss is always the last level.
+        const old = s.done.length;
+        if (old < n) for (const key of ["done", "bells", "ninja", "bestFish"]) { const a = s[key]; a[n - 1] = a[old - 1]; a[old - 1] = key === "bells" ? [false, false, false] : key === "bestFish" ? 0 : false; }
         const out: Save = { ...fresh, ...s };
         for (let i = 0; i < n; i++) {
           out.done[i] ??= false; out.ninja[i] ??= false; out.bestFish[i] ??= 0; out.bells[i] ??= [false, false, false];
@@ -385,12 +388,12 @@ export class NinjaCat {
     (this.scene.fog as THREE.Fog).color.setHex(th.fog);
     (this.moonDisc.material as THREE.MeshBasicMaterial).color.setHex(th.moon);
     this.level.build(this.kit());
-    if (th.snow) {
+    if (th.snow || th.petals) {
       const p: number[] = [];
       for (let k = 0; k < 900; k++) p.push(rand(-40, 40), rand(-5, 30), rand(-40, 40));
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
-      this.snow = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 0.15 }));
+      this.snow = new THREE.Points(g, new THREE.PointsMaterial({ color: th.petals ?? 0xffffff, size: th.petals ? 0.2 : 0.15 }));
       this.scene.add(this.snow);
     }
     this.hearts = MAX_HEARTS;
@@ -570,7 +573,7 @@ export class NinjaCat {
       document.body, "WASD move · Space jump (twice!) · Space on a wall = wall jump · Shift dash · J swords · K / click star · C sneak · Q E turn camera · Esc pause");
     this.ui.bossBar = this.div({ position: "fixed", left: "50%", top: "48px", transform: "translateX(-50%)", width: "min(460px,80vw)", textAlign: "center", color: "#fff", font: `900 18px ${font}`, textShadow: "0 2px 4px #000", display: "none", pointerEvents: "none" });
     if (this.isTouch()) this.buildTouch();
-    this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "12px", background: "rgba(8,10,30,0.82)", color: "#fff", font: `800 20px ${font}`, textAlign: "center", overflowY: "auto", padding: "20px" });
+    this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "safe center", gap: "12px", background: "rgba(8,10,30,0.82)", color: "#fff", font: `800 20px ${font}`, textAlign: "center", overflowY: "auto", padding: "20px" });
   }
 
   /** Phones and tablets (a laptop with a touch screen still uses the mouse). */
@@ -664,15 +667,16 @@ export class NinjaCat {
   }
 
   private showLevels() {
-    this.menu(`<div style="font-size:44px">🗺️ Pick a level</div>`, [
-      ...LEVELS.map((lv, i): [string, string, () => void, boolean] => {
-        const b = this.save.bells[i].map((x) => (x ? "🟡" : "⚪")).join("");
-        const extra = this.save.done[i] ? ` ${b} ${this.save.ninja[i] ? "🥷" : ""} ✅` : this.unlocked(i) ? ` ${b}` : " 🔒";
-        return [`${i + 1}. ${lv.emoji} ${lv.name}${extra}`, i === LEVELS.length - 1 ? "#a82a3a" : "#2a6ad8", () => this.startLevel(i), !this.unlocked(i)];
-      }),
-      ["⬅ Back", "#3a4a6a", () => this.showTitle()],
-    ]);
-    this.div({ fontSize: "16px", maxWidth: "560px", opacity: "0.85" }, this.ui.menu, "🥷 = you finished the level without any guard seeing you. Can you get them all?");
+    this.menu(`<div style="font-size:44px">🗺️ Pick a level</div><div style="font-size:16px;opacity:0.85">🥷 = no guard saw you · 🟡 = gold balls found</div>`, []);
+    const grid = this.div({ display: "flex", flexWrap: "wrap", gap: "10px", justifyContent: "center", maxWidth: "1100px" }, this.ui.menu);
+    LEVELS.forEach((lv, i) => {
+      const b = this.save.bells[i].map((x) => (x ? "🟡" : "⚪")).join("");
+      const open = this.unlocked(i);
+      const extra = open ? `<div style="font-size:15px">${b} ${this.save.ninja[i] ? "🥷" : ""} ${this.save.done[i] ? "✅" : ""}</div>` : `<div style="font-size:15px">🔒</div>`;
+      const btn = this.button(grid, `<div style="font-size:15px">${i + 1}. ${lv.emoji}</div><div>${lv.name}</div>${extra}`, i === LEVELS.length - 1 ? "#a82a3a" : "#2a6ad8", () => this.startLevel(i), !open);
+      Object.assign(btn.style, { minWidth: "0", width: "190px", padding: "8px", font: "900 17px 'Trebuchet MS', system-ui, sans-serif" });
+    });
+    this.button(this.ui.menu, "⬅ Back", "#3a4a6a", () => this.showTitle());
   }
 
   private showSkins() {
