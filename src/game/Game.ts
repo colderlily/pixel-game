@@ -2681,9 +2681,9 @@ export class Game {
     return SIDE_QUEST_IDS.filter((id) => getSideQuest(id).completed).length;
   }
 
-  /** The horse is yours once you've finished enough side quests. */
+  /** The horse is yours once you've finished enough side quests, or if you were given one (like in the comeback pack). */
   private hasHorse(): boolean {
-    return this.questsDone() >= HORSE_QUESTS;
+    return this.questsDone() >= HORSE_QUESTS || hasPerk("horse");
   }
 
   /** Just finished the quest that earns the horse: tell you about it. */
