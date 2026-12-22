@@ -178,6 +178,153 @@ export const LEVELS: Level[] = [
     },
   },
   {
+    name: "Lantern Festival", emoji: "🏮", theme: { sky: 0x1a0a20, horizon: 0x8a3a2a, fog: 0x3a1a28, top: 0xa83a2a, side: 0x5a2a2a, wall: 0xe8d8b8, moon: 0xffd8a8 }, killY: -10,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, 0, 10, 8);
+      k.lantern(-4, 0, 3); k.lantern(4, 0, 3);
+      k.hint(0, 0, 1, "🏮 The Lantern Festival! Ride the floating platforms.", 3);
+      k.mover(0, 0, -8, 3, 3, 0, 0, -4, 3);
+      k.box(0, 0, -17, 6, 4);
+      k.check(0, 0, -17);
+      k.box(0, 0, -32, 16, 22);
+      k.dog(-6, 0, -25, 6, -25);
+      k.dog(6, 0, -35, -6, -35);
+      k.crate(-3, 0, -28); k.crate(3, 0, -28); k.crate(0, 0, -31.5); k.crate(-6.5, 0, -31); k.crate(6.5, 0, -30);
+      k.fish([-7, 0.8, -22], [7, 0.8, -22], 6);
+      for (const [x, z] of [[-7.5, -21.5], [7.5, -21.5], [-7.5, -42.5], [7.5, -42.5]]) k.lantern(x, 0, z);
+      k.box(-6, 3.5, -38, 3, 3);
+      k.bell(-6, 4.5, -38);
+      k.wall(0, 7, -39.7, 4, 0.6, 7);
+      k.box(0, 7, -47, 8, 8, 20, 0xe8d8b8);
+      k.bell(0, 5, -41.5);
+      k.check(0, 7, -44.5);
+      k.dog(-2.5, 7, -48.5, 2.5, -48.5);
+      k.mover(0, 7, -55, 3, 3, 4, 0, 0, 3);
+      k.box(4, 7, -61, 3, 3);
+      k.box(10, 9, -61, 2, 2);
+      k.bell(10, 10, -61);
+      k.mover(4, 7, -67, 3, 3, -8, 0, 0, 4);
+      k.fish([4, 7.8, -59.5], [4, 7.8, -62.5], 2);
+      k.box(-4, 7, -75, 6, 8);
+      k.lantern(-6.5, 7, -72); k.lantern(-1.5, 7, -72);
+      k.scroll(-4, 7, -77);
+    },
+  },
+  {
+    name: "Waterfall Cliffs", emoji: "🌊", theme: { sky: 0x0a1a2a, horizon: 0x2a6a8a, fog: 0x1a3a4a, top: 0x5a9a5a, side: 0x5a5a6a, wall: 0x7a7a8a, moon: 0xd8f0ff }, killY: -12,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, 0, 8, 8);
+      k.box(0, 2, -8, 6, 4);
+      k.box(0, 4, -14, 6, 4);
+      k.fish([0, 2.8, -8], [0, 4.8, -14], 4);
+      k.box(0, 4, -24, 10, 12);
+      k.check(0, 4, -19);
+      k.dog(-3, 4, -22, 3, -22);
+      k.crate(2, 4, -25); k.crate(-2, 4, -25.5);
+      k.wall(0, 14, -26.7, 4, 0.6, 10);
+      k.box(0, 14, -34, 10, 8);
+      k.hint(3.5, 4, -28.5, "A really tall cliff! Wall jump between the rock and the cliff.", 2);
+      k.bell(0, 10, -28.5);
+      k.check(0, 14, -31.5);
+      k.dog(-3, 14, -35, 3, -35);
+      k.box(-8, 12, -34, 3, 3);
+      k.bell(-8, 13, -34);
+      k.mover(0, 14, -40.5, 3, 3, 0, 5, 0, 3.5);
+      k.box(0, 19, -48, 8, 8);
+      k.box(6, 22, -48, 2, 2);
+      k.bell(6, 23, -48);
+      k.fish([-2, 19.8, -45], [2, 19.8, -45], 3);
+      k.scroll(0, 19, -50);
+    },
+  },
+  {
+    name: "Night Market", emoji: "🏪", theme: { sky: 0x140a28, horizon: 0x5a2a7a, fog: 0x2a1a40, top: 0x6a3a8a, side: 0x3a2a4a, wall: 0xd8c8e8, moon: 0xf8e0ff }, killY: -10,
+    build(k) {
+      k.start(0, 0, 1);
+      k.box(0, 0, -20, 14, 46);
+      k.hint(0, 0, 0, "The market is FULL of guards! Sneak (C), or jump up on the shop roofs where guards can't see you.", 3);
+      k.box(-8, 3, -20, 3, 30);
+      k.box(8, 3, -20, 3, 30);
+      k.dog(-5, 0, -8, 5, -8);
+      k.dog(5, 0, -16, -5, -16);
+      k.dog(-5, 0, -26, -5, -36);
+      k.dog(5, 0, -34, 5, -24);
+      k.dog(-4, 0, -40, 4, -40);
+      for (const [x, z] of [[-4.5, -4], [4.5, -5], [-2, -12], [2, -12], [-4.5, -20], [4.5, -21], [0, -22], [-2.5, -30], [2.5, -30], [0, -36], [-5, -38], [5, -38]]) k.crate(x, 0, z);
+      k.fish([-8, 3.8, -8], [-8, 3.8, -30], 6);
+      k.fish([8, 3.8, -14], [8, 3.8, -32], 5);
+      k.bell(-8, 4, -32);
+      k.bell(8, 4, -8);
+      k.bell(0, 1, -42.5);
+      k.check(0, 0, -23);
+      for (const [x, z] of [[-6.5, 1], [6.5, 1], [-6.5, -42], [6.5, -42]]) k.lantern(x, 0, z);
+      k.box(0, 4, -48, 8, 6);
+      k.scroll(0, 4, -49);
+    },
+  },
+  {
+    name: "Cloud Bridge", emoji: "☁️", theme: { sky: 0x0a1440, horizon: 0x4a6ab8, fog: 0x2a3a70, top: 0xf0f4ff, side: 0xc8d0e8, wall: 0xe8e8ff, moon: 0xffffff }, killY: -12,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, 0, 6, 8);
+      k.hint(0, 0, 1, "Way up in the clouds! Use double jumps and dashes (Shift) to cross.", 3);
+      k.box(0, 0, -11, 4, 4);
+      k.box(4, 1, -19, 3, 3);
+      k.mover(4, 1, -26, 3, 3, -8, 0, 0, 3.5);
+      k.box(-4, 1, -33, 4, 4);
+      k.check(-4, 1, -33);
+      k.box(-4, 1, -44, 3, 14);
+      k.dog(-4, 1, -40, -4, -49);
+      k.fish([-4, 1.8, -38], [-4, 1.8, -50], 5);
+      k.box(3, 3, -44, 2, 2);
+      k.bell(3, 4, -44);
+      k.mover(-4, 1, -55, 3, 3, 0, 4, 0, 3);
+      k.box(-4, 5, -62, 4, 4);
+      k.check(-4, 5, -62);
+      k.bell(-1, 7.5, -66);
+      k.box(2, 6, -70, 3, 3);
+      k.mover(2, 6, -77, 3, 3, 0, 0, -6, 3);
+      k.box(2, 6, -90, 6, 6);
+      k.box(-6, 6, -90, 2, 2);
+      k.bell(-6, 7, -90);
+      k.scroll(2, 6, -91);
+    },
+  },
+  {
+    name: "Shogun's Palace", emoji: "🏯", theme: { sky: 0x1a0a14, horizon: 0x7a3a3a, fog: 0x3a1a24, top: 0x3a3a4a, side: 0x6a2a2a, wall: 0xe8e0d0, moon: 0xffe0c0 }, killY: -10,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, -6, 14, 20);
+      k.dog(-5, 0, -4, 5, -4);
+      k.dog(5, 0, -10, -5, -10);
+      k.crate(-2, 0, -1); k.crate(4, 0, -1); k.crate(2, 0, -7); k.crate(-4, 0, -7.5);
+      k.box(-6, 3.5, 2, 2, 2);
+      k.bell(-6, 4.5, 2);
+      k.check(0, 0, -14.5);
+      k.wall(3, 9, -12.7, 3, 0.6, 9);
+      k.box(0, 9, -21, 14, 10, 20, 0xe8e0d0);
+      k.check(0, 9, -18);
+      k.dog(-5, 9, -22, 5, -22);
+      k.box(0, 5, -32, 14, 12);
+      k.dog(-5, 5, -30, 5, -30);
+      k.crate(-3, 5, -32); k.crate(3, 5, -33);
+      k.fish([-5, 5.8, -27.5], [5, 5.8, -27.5], 5);
+      k.wall(0, 15, -34.7, 4, 0.6, 10);
+      k.box(0, 15, -44, 10, 12, 20, 0xe8e0d0);
+      k.bell(0, 11, -36.5);
+      k.check(0, 15, -40);
+      k.dog(-3, 15, -45, 3, -45);
+      k.box(4, 18, -48, 2, 2);
+      k.bell(4, 19, -48);
+      k.lantern(-4, 15, -39); k.lantern(4, 15, -39);
+      k.mover(0, 15, -54, 3, 3, 0, 0, -6, 3.5);
+      k.box(0, 15, -66, 8, 8, 20, 0xe8e0d0);
+      k.scroll(0, 15, -68);
+    },
+  },
+  {
     name: "Shogun Stomp", emoji: "👺", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
     build(k) {
       k.start(0, 0, -1);

@@ -46,9 +46,9 @@ const SKINS: Skin[] = [
   { name: "Midnight", emoji: "🐈‍⬛", need: 0, fur: 0x2a2a34, belly: 0x4a4a58, mask: 0xd83a3a },
   { name: "Ginger", emoji: "🧡", need: 3, fur: 0xe8892a, belly: 0xffe0b0, mask: 0x2a2a3a },
   { name: "Snowball", emoji: "🤍", need: 6, fur: 0xf4f4f8, belly: 0xffffff, mask: 0x3a7ad8 },
-  { name: "Smoky", emoji: "🩶", need: 9, fur: 0x8a8a98, belly: 0xc8c8d0, mask: 0x8a3ad8 },
-  { name: "Sandy", emoji: "💛", need: 12, fur: 0xd8b87a, belly: 0xfff0d0, mask: 0x2a8a4a },
-  { name: "Golden", emoji: "👑", need: 15, fur: 0xffc83a, belly: 0xfff2a8, mask: 0xffffff },
+  { name: "Smoky", emoji: "🩶", need: 10, fur: 0x8a8a98, belly: 0xc8c8d0, mask: 0x8a3ad8 },
+  { name: "Sandy", emoji: "💛", need: 16, fur: 0xd8b87a, belly: 0xfff0d0, mask: 0x2a8a4a },
+  { name: "Golden", emoji: "👑", need: 24, fur: 0xffc83a, belly: 0xfff2a8, mask: 0xffffff },
 ];
 
 function put<T extends THREE.Object3D>(p: THREE.Object3D, o: T, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): T {
@@ -344,7 +344,15 @@ export class NinjaCat {
     const fresh: Save = { done: Array(n).fill(false), bells: LEVELS.map(() => [false, false, false]), ninja: Array(n).fill(false), bestFish: Array(n).fill(0), skin: 0 };
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
-      if (s && Array.isArray(s.done)) return { ...fresh, ...s };
+      if (s && Array.isArray(s.done)) {
+        // Saves from when there were 5 levels: the boss moved from level 5 to the last level.
+        if (s.done.length === 5) for (const key of ["done", "bells", "ninja", "bestFish"]) { const a = s[key]; a[n - 1] = a[4]; a[4] = key === "bells" ? [false, false, false] : key === "bestFish" ? 0 : false; }
+        const out: Save = { ...fresh, ...s };
+        for (let i = 0; i < n; i++) {
+          out.done[i] ??= false; out.ninja[i] ??= false; out.bestFish[i] ??= 0; out.bells[i] ??= [false, false, false];
+        }
+        return out;
+      }
     } catch { /* a broken save starts fresh */ }
     return fresh;
   }
@@ -560,7 +568,64 @@ export class NinjaCat {
     this.ui.help = this.div({ position: "fixed", left: "0", right: "0", bottom: "12px", textAlign: "center", color: "#fff", font: `700 15px ${font}`, textShadow: "0 2px 4px #000", pointerEvents: "none", opacity: "0.85" },
       document.body, "WASD move · Space jump (twice!) · Space on a wall = wall jump · Shift dash · J swords · K / click star · C sneak · Q E turn camera · Esc pause");
     this.ui.bossBar = this.div({ position: "fixed", left: "50%", top: "48px", transform: "translateX(-50%)", width: "min(460px,80vw)", textAlign: "center", color: "#fff", font: `900 18px ${font}`, textShadow: "0 2px 4px #000", display: "none", pointerEvents: "none" });
+    if (this.isTouch()) this.buildTouch();
     this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "12px", background: "rgba(8,10,30,0.82)", color: "#fff", font: `800 20px ${font}`, textAlign: "center", overflowY: "auto", padding: "20px" });
+  }
+
+  /** Phones and tablets (a laptop with a touch screen still uses the mouse). */
+  private isTouch() { return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches; }
+
+  /** Phone controls: a plus pad on the left to move, a jumping cat button on the right, and a few action buttons. */
+  private buildTouch() {
+    this.ui.help.style.display = "none";
+    const pad = this.div({ position: "fixed", left: "18px", bottom: "18px", width: "216px", height: "216px", touchAction: "none", userSelect: "none", webkitUserSelect: "none" });
+    const hold = (el: HTMLElement, code: string) => {
+      const down = (e: PointerEvent) => { e.preventDefault(); el.setPointerCapture?.(e.pointerId); if (!this.keys.has(code)) this.pressed.add(code); this.keys.add(code); el.style.background = "rgba(255,255,255,0.55)"; this.wakeAudio(); };
+      const up = () => { this.keys.delete(code); el.style.background = el.dataset.bg ?? ""; };
+      el.addEventListener("pointerdown", down);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+      el.addEventListener("lostpointercapture", up);
+      el.addEventListener("contextmenu", (e) => e.preventDefault());
+    };
+    const key = (parent: HTMLElement, label: string, code: string, style: Partial<CSSStyleDeclaration>) => {
+      const bg = style.background ?? "rgba(255,255,255,0.25)";
+      const b = this.div({ position: "absolute", display: "flex", alignItems: "center", justifyContent: "center", border: "3px solid rgba(255,255,255,0.8)", color: "#fff", font: "900 30px system-ui, sans-serif", textShadow: "0 2px 4px #000", touchAction: "none", userSelect: "none", webkitUserSelect: "none", ...style, background: bg }, parent, label);
+      b.dataset.bg = bg;
+      hold(b, code);
+      return b;
+    };
+    // The plus: up moves forward, down moves back, left and right move sideways.
+    const arm = { width: "72px", height: "72px", borderRadius: "14px" };
+    key(pad, "▲", "KeyW", { ...arm, left: "72px", top: "0" });
+    key(pad, "▼", "KeyS", { ...arm, left: "72px", top: "144px" });
+    key(pad, "◀", "KeyA", { ...arm, left: "0", top: "72px" });
+    key(pad, "▶", "KeyD", { ...arm, left: "144px", top: "72px" });
+    this.div({ position: "absolute", left: "72px", top: "72px", width: "72px", height: "72px", background: "rgba(255,255,255,0.15)", pointerEvents: "none" }, pad);
+    // The jump button with a jumping cat, and the action buttons around it.
+    const right = this.div({ position: "fixed", right: "18px", bottom: "18px", width: "250px", height: "230px", touchAction: "none", userSelect: "none", webkitUserSelect: "none" });
+    key(right, `<div style="text-align:center;line-height:1"><div style="font-size:46px">🐈</div><div style="font-size:15px">JUMP</div></div>`, "Space", { right: "0", bottom: "0", width: "118px", height: "118px", borderRadius: "50%", background: "rgba(80,200,120,0.45)" });
+    key(right, "⚔️", "KeyJ", { right: "132px", bottom: "6px", width: "78px", height: "78px", borderRadius: "50%", background: "rgba(230,80,80,0.45)" });
+    key(right, "⭐", "KeyK", { right: "128px", bottom: "100px", width: "62px", height: "62px", borderRadius: "50%", font: "900 26px system-ui" });
+    key(right, "💨", "ShiftLeft", { right: "40px", bottom: "132px", width: "62px", height: "62px", borderRadius: "50%", font: "900 26px system-ui" });
+    key(right, "🥷", "KeyC", { right: "190px", bottom: "164px", width: "56px", height: "56px", borderRadius: "50%", font: "900 24px system-ui" });
+    const pauseB = this.div({ position: "fixed", right: "14px", top: "54px", width: "52px", height: "52px", borderRadius: "12px", background: "rgba(0,0,0,0.4)", border: "2px solid #fff", color: "#fff", font: "900 24px system-ui", display: "flex", alignItems: "center", justifyContent: "center", touchAction: "none" }, document.body, "⏸");
+    pauseB.addEventListener("pointerdown", (e) => { e.preventDefault(); if (this.state === "play") this.pause(); });
+    // Swipe on the game to turn the camera.
+    const canvas = this.renderer.domElement;
+    canvas.style.touchAction = "none";
+    let id = -1, lx = 0, ly = 0;
+    canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; id = e.pointerId; lx = e.clientX; ly = e.clientY; });
+    canvas.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== id) return;
+      this.mouseDX += (e.clientX - lx) * 1.6; this.mouseDY += (e.clientY - ly) * 1.2;
+      lx = e.clientX; ly = e.clientY;
+    });
+    const end = (e: PointerEvent) => { if (e.pointerId === id) id = -1; };
+    canvas.addEventListener("pointerup", end);
+    canvas.addEventListener("pointercancel", end);
+    this.ui.touchHint = this.div({ position: "fixed", left: "0", right: "0", bottom: "250px", textAlign: "center", color: "#fff", font: "700 15px system-ui", textShadow: "0 2px 4px #000", pointerEvents: "none", opacity: "0.8" }, document.body, "Swipe the screen to look around");
+    setTimeout(() => (this.ui.touchHint.style.display = "none"), 12000);
   }
 
   private button(parent: HTMLElement, label: string, color: string, fn: () => void, off = false) {
@@ -602,7 +667,7 @@ export class NinjaCat {
       ...LEVELS.map((lv, i): [string, string, () => void, boolean] => {
         const b = this.save.bells[i].map((x) => (x ? "🟡" : "⚪")).join("");
         const extra = this.save.done[i] ? ` ${b} ${this.save.ninja[i] ? "🥷" : ""} ✅` : this.unlocked(i) ? ` ${b}` : " 🔒";
-        return [`${i + 1}. ${lv.emoji} ${lv.name}${extra}`, i === 4 ? "#a82a3a" : "#2a6ad8", () => this.startLevel(i), !this.unlocked(i)];
+        return [`${i + 1}. ${lv.emoji} ${lv.name}${extra}`, i === LEVELS.length - 1 ? "#a82a3a" : "#2a6ad8", () => this.startLevel(i), !this.unlocked(i)];
       }),
       ["⬅ Back", "#3a4a6a", () => this.showTitle()],
     ]);
@@ -673,7 +738,7 @@ export class NinjaCat {
     const canvas = this.renderer.domElement;
     canvas.addEventListener("click", () => {
       this.wakeAudio();
-      if (this.state === "play" && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+      if (this.state === "play" && document.pointerLockElement !== canvas && !this.isTouch()) canvas.requestPointerLock?.();
     });
     canvas.addEventListener("mousedown", (e) => { if (e.button === 0 && document.pointerLockElement === canvas) this.pressed.add("Throw"); });
     document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && this.state === "play") this.pause(); });
