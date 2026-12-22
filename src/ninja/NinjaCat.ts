@@ -268,6 +268,7 @@ export class NinjaCat {
 
   private yaw = 0;
   private pitch = 0.38;
+  private camDist = 8.5;
   private camY = 0;
   private keys = new Set<string>();
   private pressed = new Set<string>();
@@ -1458,14 +1459,38 @@ export class NinjaCat {
     if (k.has("KeyQ")) this.yaw += dt * 2.2;
     if (k.has("KeyE")) this.yaw -= dt * 2.2;
     this.camY += (this.pos.y - this.camY) * Math.min(1, dt * (this.onGround || this.pos.y < this.camY ? 6 : 2));
-    const dist = 8.5;
-    const cx = this.pos.x + Math.sin(this.yaw) * Math.cos(this.pitch) * dist;
-    const cz = this.pos.z + Math.cos(this.yaw) * Math.cos(this.pitch) * dist;
-    const cy = this.camY + 1.2 + Math.sin(this.pitch) * dist;
+    // If a wall or roof gets between the camera and the cat, slide the camera in so the cat is always in view.
+    const ox = this.pos.x, oy = this.camY + 1.1, oz = this.pos.z;
+    const dx = Math.sin(this.yaw) * Math.cos(this.pitch), dy = Math.sin(this.pitch) + 0.1 / 8.5, dz = Math.cos(this.yaw) * Math.cos(this.pitch);
+    let want = 8.5;
+    for (const s of this.solids) {
+      const hit = this.rayBox(ox, oy, oz, dx, dy, dz, s, 0.3);
+      if (hit !== null && hit < want) want = hit;
+    }
+    want = Math.max(1.2, want - 0.3);
+    // Move in fast, move back out smoothly.
+    this.camDist = want < this.camDist ? want : this.camDist + (want - this.camDist) * Math.min(1, dt * 3);
+    const dist = this.camDist;
+    const cx = ox + dx * dist, cy = oy + dy * dist, cz = oz + dz * dist;
     this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(this.pos.x, this.camY + 1.1, this.pos.z);
     this.moonDisc.position.set(cx - 180, cy + 160, cz - 300);
     this.moonDisc.lookAt(this.camera.position);
+  }
+
+  /** How far along the ray (from the cat towards the camera) it first hits the box, or null. */
+  private rayBox(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, s: Solid, pad: number): number | null {
+    let t0 = 0, t1 = Infinity;
+    const axes: [number, number, number, number][] = [[ox, dx, s.x, s.hx + pad], [oy, dy, s.y, s.hy + pad], [oz, dz, s.z, s.hz + pad]];
+    for (const [o, d, c, h] of axes) {
+      if (Math.abs(d) < 1e-6) { if (o < c - h || o > c + h) return null; continue; }
+      let a = (c - h - o) / d, b = (c + h - o) / d;
+      if (a > b) [a, b] = [b, a];
+      t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+      if (t0 > t1) return null;
+    }
+    // Starting inside a box (like standing right against a wall) doesn't count.
+    return t0 > 0 ? t0 : null;
   }
 
   private animateCat(dt: number) {
@@ -1503,7 +1528,9 @@ export class NinjaCat {
     c.ribbons.forEach((r, i) => { r.rotation.x = 0.2 + Math.min(1.2, speed * 0.12) + Math.sin(this.now * 12 + i) * 0.15; r.rotation.y = (i ? 1 : -1) * 0.2; });
     c.head.rotation.x = this.sneaking ? -0.15 : 0;
     // Blink while hurt.
-    c.root.visible = !(this.hurtT > 0 && Math.floor(this.now * 15) % 2 === 0);
+    c.root.visible = true;
+    const blink = this.hurtT > 0 && Math.floor(this.now * 15) % 2 === 0;
+    c.root.scale.setScalar(blink ? 1.12 : 1);
     // The shadow sits on whatever is below.
     let gy = -999;
     for (const s of this.solids) {
