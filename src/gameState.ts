@@ -280,8 +280,10 @@ export function questsFinished(): number {
 
 /** Every 5 quests you finish, your sword goes up a level (each level: +10% damage). */
 export const QUESTS_PER_SWORD_LEVEL = 5;
+/** Your sword never goes below this level: a gift that gives back the level 11 sword from before your progress went missing. */
+export const SWORD_LEVEL_GIFT = 11;
 export function swordLevel(): number {
-  return 1 + Math.floor(questsFinished() / QUESTS_PER_SWORD_LEVEL);
+  return Math.max(SWORD_LEVEL_GIFT, 1 + Math.floor(questsFinished() / QUESTS_PER_SWORD_LEVEL));
 }
 
 /** Your level: starts at 1. Each level gives +1 heart, and the monsters get stronger too. */
