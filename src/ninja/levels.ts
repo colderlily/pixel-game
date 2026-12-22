@@ -1,0 +1,195 @@
+// The levels of Ninja Cat. Each one is built with the little kit of parts below.
+// Forward is -z. Distances: a jump goes about 6 m forward and 2.3 m up, a double jump about 4 m up,
+// a dash adds about 3.5 m. A wall shaft (two walls 3 m apart) lets you wall jump as high as you like.
+
+export type V3 = [number, number, number];
+
+export interface Kit {
+  start(x: number, top: number, z: number): void;
+  /** A solid block whose top is at `top`. It reaches down `h` meters. */
+  box(x: number, top: number, z: number, w: number, d: number, h?: number, color?: number): void;
+  /** A thin tall wall: good for wall jumping. */
+  wall(x: number, top: number, z: number, w: number, d: number, h: number): void;
+  /** A platform that glides back and forth by (dx, dy, dz) every `period` seconds. */
+  mover(x: number, top: number, z: number, w: number, d: number, dx: number, dy: number, dz: number, period: number): void;
+  crate(x: number, top: number, z: number): void;
+  dog(x: number, top: number, z: number, x2: number, z2: number): void;
+  fish(a: V3, b: V3, n: number): void;
+  bell(x: number, y: number, z: number): void;
+  check(x: number, top: number, z: number): void;
+  scroll(x: number, top: number, z: number): void;
+  hint(x: number, top: number, z: number, text: string, r?: number): void;
+  lantern(x: number, top: number, z: number): void;
+  bamboo(x: number, top: number, z: number, h: number): void;
+  boss(x: number, top: number, z: number): void;
+}
+
+export interface Theme { sky: number; horizon: number; fog: number; top: number; side: number; wall: number; moon: number; snow?: boolean }
+
+export interface Level { name: string; emoji: string; theme: Theme; killY: number; build(k: Kit): void }
+
+const NIGHT: Theme = { sky: 0x0a1030, horizon: 0x3a3a7a, fog: 0x1a2050, top: 0x8a3a3a, side: 0x4a3a4a, wall: 0xd8d0c0, moon: 0xfff2c8 };
+
+export const LEVELS: Level[] = [
+  {
+    name: "Moonlit Rooftops", emoji: "🏯", theme: NIGHT, killY: -10,
+    build(k) {
+      k.start(0, 0, 3);
+      k.box(0, 0, 0, 8, 12);
+      k.hint(0, 0, 3, "Run with WASD and look around with the mouse (click the game first). Space jumps!", 4);
+      k.lantern(-3.5, 0, 5); k.lantern(3.5, 0, 5);
+      k.fish([0, 0.8, -1], [0, 0.8, -5], 3);
+      k.box(0, 0, -10, 6, 4);
+      k.hint(0, 0, -10, "That roof is high! Press Space again in the air to DOUBLE JUMP.", 2.5);
+      k.fish([0, 2.5, -13], [0, 3.6, -15.5], 3);
+      k.box(0, 2.5, -17, 8, 6);
+      k.check(2.5, 2.5, -16);
+      k.box(0, 2.5, -30, 10, 16);
+      k.hint(0, 2.5, -22.5, "🐕 A guard dog! Don't let it see you. Hold C to sneak, hide behind crates, or hit it from BEHIND with a ninja star (J or click).", 3);
+      k.dog(-4, 2.5, -28, 4, -28);
+      k.crate(2, 2.5, -24.5); k.crate(-2.5, 2.5, -31); k.crate(3.5, 2.5, -31);
+      k.fish([-4, 3.3, -25], [4, 3.3, -25], 4);
+      k.box(9, 4, -28, 3, 3);
+      k.bell(9, 5, -28);
+      // The first wall shaft: between the chimney and the tall house.
+      k.wall(0, 9, -34.4, 4, 0.8, 6.5);
+      k.box(0, 9, -42.5, 10, 9, 20, 0x6a2a3a);
+      k.hint(3.5, 2.5, -36, "Walk behind the chimney. Jump into the gap, and press Space each time you touch a wall to WALL JUMP up!", 2.5);
+      k.bell(0, 7.5, -36.4);
+      k.check(0, 9, -40);
+      k.dog(-3, 9, -41, -3, -46);
+      k.crate(1.5, 9, -43); k.crate(3.5, 9, -43);
+      k.fish([2.5, 9.8, -39], [2.5, 9.8, -46], 4);
+      k.box(-8, 7, -44, 4, 4);
+      k.bell(-8, 8, -44);
+      k.lantern(-9.5, 7, -42.5);
+      k.mover(0, 9, -51, 3, 3, 0, 0, -6, 4);
+      k.box(0, 9, -62, 8, 6);
+      k.lantern(-3.5, 9, -59.5); k.lantern(3.5, 9, -59.5);
+      k.scroll(0, 9, -63);
+    },
+  },
+  {
+    name: "Bamboo Forest", emoji: "🎋", theme: { sky: 0x0a2020, horizon: 0x2a5a4a, fog: 0x1a3a30, top: 0x5a8a3a, side: 0x4a3a2a, wall: 0x8ab84a, moon: 0xe8ffd8 }, killY: -12,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, 0, 10, 10);
+      for (const [x, z] of [[-4, 4], [4, 3], [-4, -3], [4.2, -4]]) k.bamboo(x, 0, z, 9);
+      k.box(0, 0.5, -9, 3, 3);
+      k.box(3, 1.5, -14, 3, 3);
+      k.box(-1, 2.5, -19, 3, 3);
+      k.fish([0, 1.5, -9], [-1, 3.5, -19], 5);
+      k.box(0, 2.5, -30, 14, 14);
+      k.check(0, 2.5, -24.5);
+      k.hint(0, 2.5, -24.5, "Two guard dogs! Watch their yellow light: that's what they can see.", 3);
+      k.dog(-5, 2.5, -26.5, 5, -26.5);
+      k.dog(5, 2.5, -34, -5, -34);
+      k.crate(-3, 2.5, -29.5); k.crate(3, 2.5, -30.5); k.crate(0, 2.5, -30); k.crate(-5.5, 2.5, -31);
+      k.fish([-6, 3.3, -36], [6, 3.3, -36], 5);
+      for (const [x, z] of [[-6, -24], [6, -24], [-6.2, -36.3]]) k.bamboo(x, 2.5, z, 10);
+      // A bamboo shaft on the right side.
+      k.box(10, 2.5, -30, 6, 4);
+      k.wall(8.5, 11, -30, 1, 4, 8.5);
+      k.wall(12.5, 11, -30, 1, 4, 8.5);
+      k.bell(12.5, 12, -30);
+      k.mover(0, 2.5, -41, 3, 3, 6, 0, 0, 3.5);
+      k.box(6, 2.5, -47, 3, 3);
+      k.mover(6, 2.5, -53, 3, 3, 0, 3, 0, 3.5);
+      k.box(6, 5.5, -59, 4, 4);
+      k.check(6, 5.5, -59);
+      k.box(0, 7.5, -59, 2, 2);
+      k.bell(0, 8.5, -59);
+      k.box(6, 5.5, -70, 3, 16);
+      k.hint(6, 5.5, -62.5, "This bridge is too narrow to sneak past. Wait until the dog walks away, then hit it from behind!", 2);
+      k.dog(6, 5.5, -66, 6, -75);
+      k.fish([6, 6.3, -64], [6, 6.3, -76], 5);
+      k.box(1, 3.5, -73, 2, 2);
+      k.box(-2, 2, -70, 3, 3);
+      k.bell(-2, 3, -70);
+      k.box(6, 5.5, -83, 8, 8);
+      k.bamboo(3, 5.5, -80, 8); k.bamboo(9, 5.5, -86, 8);
+      k.scroll(6, 5.5, -85);
+    },
+  },
+  {
+    name: "Castle Walls", emoji: "🏰", theme: { sky: 0x101030, horizon: 0x4a3a6a, fog: 0x2a2048, top: 0x7a7a8a, side: 0x5a5a6a, wall: 0xb8b8c8, moon: 0xffe8c8 }, killY: -10,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, -4, 14, 16);
+      k.lantern(-6, 0, 3); k.lantern(6, 0, 3);
+      k.box(-6, 3, 2, 2, 2);
+      k.bell(-6, 4, 2);
+      k.dog(-5, 0, -5, 5, -5);
+      k.crate(-2, 0, -2); k.crate(2.5, 0, -7); k.crate(-4, 0, -9);
+      k.fish([5, 0.8, -1], [5, 0.8, -9], 4);
+      k.box(0, 8, -16, 14, 8, 20, 0xb8b8c8);
+      k.wall(-4, 8, -8.7, 3, 0.6, 8);
+      k.hint(-4, 0, -10.5, "Climb the castle wall: wall jump between the stone post and the wall!", 2);
+      k.check(0, 8, -13.5);
+      k.dog(-5, 8, -17, 5, -17);
+      k.crate(0, 8, -15);
+      k.box(0, 4, -24, 14, 8);
+      k.fish([-5, 4.8, -22], [5, 4.8, -22], 4);
+      k.box(0, 16, -32, 10, 8, 20, 0xb8b8c8);
+      k.wall(0, 16, -24.7, 4, 0.6, 12);
+      k.bell(0, 10, -26.5);
+      k.hint(0, 4, -22, "The keep is SO tall. Keep wall jumping, you can do it!", 2);
+      k.check(0, 16, -29.5);
+      k.dog(-3, 16, -33, 3, -33);
+      k.box(4, 19, -34, 2, 2);
+      k.bell(4, 20, -34);
+      k.lantern(-4, 16, -29); k.lantern(4, 16, -29);
+      k.mover(0, 16, -40, 3, 3, 0, 0, -8, 4.5);
+      k.box(0, 16, -55, 6, 8, 20, 0xb8b8c8);
+      k.scroll(0, 16, -57);
+    },
+  },
+  {
+    name: "Snowy Temple", emoji: "⛩️", theme: { sky: 0x18203a, horizon: 0x6a7aa8, fog: 0x4a5a80, top: 0xf0f4ff, side: 0x6a4a3a, wall: 0xc84a3a, moon: 0xffffff, snow: true }, killY: -12,
+    build(k) {
+      k.start(0, 0, 2);
+      k.box(0, 0, 0, 8, 8);
+      k.hint(0, 0, 1, "Big gaps ahead! Jump, then press SHIFT in the air to DASH forward.", 3);
+      k.box(0, 0, -13, 6, 6);
+      k.box(0, 1.5, -24, 6, 6);
+      k.box(8, 1.5, -24, 3, 3);
+      k.bell(8, 2.5, -24);
+      k.fish([0, 1.5, -7], [0, 1.5, -18], 5);
+      k.box(0, 1.5, -39, 16, 18);
+      k.check(0, 1.5, -31.5);
+      k.dog(-6, 1.5, -34, 6, -34);
+      k.dog(6, 1.5, -42, -6, -42);
+      k.dog(-6.5, 1.5, -45, -6.5, -36);
+      k.crate(-2, 1.5, -37); k.crate(2.5, 1.5, -38); k.crate(5, 1.5, -46); k.crate(-3, 1.5, -45.5); k.crate(0, 1.5, -40);
+      k.bell(6, 2.5, -46.5);
+      k.lantern(-7.5, 1.5, -31); k.lantern(7.5, 1.5, -31);
+      k.box(0, 7, -52, 10, 8, 20, 0xc84a3a);
+      k.wall(0, 7, -44.4, 4, 0.6, 5.5);
+      k.check(0, 7, -49.5);
+      k.dog(3, 7, -54, -3, -54);
+      k.box(-6, 10, -52, 2, 2);
+      k.bell(-6, 11, -52);
+      k.box(0, 7, -63, 4, 4);
+      k.fish([0, 7.8, -58], [0, 7.8, -63], 3);
+      k.mover(0, 7, -71, 3, 3, 5, 0, 0, 3);
+      k.box(5, 9, -80, 5, 5);
+      k.lantern(3, 9, -78); k.lantern(7, 9, -78);
+      k.scroll(5, 9, -81);
+    },
+  },
+  {
+    name: "General Growl", emoji: "🐶", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
+    build(k) {
+      k.start(0, 0, -1);
+      k.box(0, 0, -10, 24, 24);
+      k.wall(0, 3, -22.5, 26, 1, 3.5);
+      k.wall(0, 3, 2.5, 26, 1, 3.5);
+      k.wall(-12.5, 3, -10, 1, 24, 3.5);
+      k.wall(12.5, 3, -10, 1, 24, 3.5);
+      for (const [x, z] of [[-8, -3], [8, -3], [-8, -17], [8, -17]]) k.box(x, 3, z, 2, 2, 3.5);
+      k.bell(-8, 4.2, -17); k.bell(8, 4.2, -17); k.bell(8, 4.2, -3);
+      k.lantern(-10.5, 0, 0.5); k.lantern(10.5, 0, 0.5); k.lantern(-10.5, 0, -20.5); k.lantern(10.5, 0, -20.5);
+      k.boss(0, 0, -15);
+    },
+  },
+];
