@@ -136,7 +136,7 @@ import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet,
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
 type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
 import { hasUpgrade, isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
-import { addHat, addUpgrade, removeUpgrade, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
+import { addHat, addUpgrade, removeUpgrade, PRICE_UP, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
 import { buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
@@ -359,6 +359,8 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
     ],
   },
 };
+// Things in the shops cost more now (selling pays the same).
+for (const item of new Set([...SHOP_STOCK, ...Object.values(STORES).flatMap((st) => st.stock)])) item.price *= PRICE_UP;
 
 const SELL_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyS", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyN", "KeyM", "KeyL"];
 const SHOP_PAGES: ShopPage[] = ["BUY", "SELL", "UPGRADES", "HATS"];
@@ -1069,6 +1071,7 @@ export class Game {
     this.grantStarterItems();
     this.giveComebackPack();
     this.legendSwordFix();
+    this.beltAndGemGift();
 
     this.collision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => {
       const tx = Math.floor(x);
@@ -1996,6 +1999,11 @@ export class Game {
     if (attacking && this.selectedItem === "bow" && !this.player.isDead) this.shootBow();
     this.updateShots(dt);
     this.updatePets(dt);
+    if (this.beltToast && !this.comebackToast && !this.legendToast) {
+      this.beltToast = false;
+      this.toast("🎁 You got the 🧪 Potion Belt (potions last twice as long) and 🔮 Gem Sense (find diamonds 3 times as often)!", 7000);
+      this.saveCurrentGame();
+    }
     if (this.legendToast && !this.comebackToast) {
       this.legendToast = false;
       this.toast("🗡️ Your Legendary Blade is back! (The Diamond Sword was a mix-up.)", 6000);
@@ -5215,6 +5223,19 @@ export class Game {
     this.legendToast = hadDiamond;
   }
   private legendToast = false;
+
+  /** One time only: hand over the Potion Belt and Gem Sense, which went missing. */
+  private beltAndGemGift() {
+    const KEY = "greenmeadow-belt-gem-gift";
+    try {
+      if (localStorage.getItem(KEY)) return;
+      localStorage.setItem(KEY, String(Date.now()));
+    } catch { return; }
+    const missing = (["potionBelt", "gemSense"] as const).filter((id) => !hasUpgrade(id));
+    for (const id of missing) addUpgrade(id);
+    this.beltToast = missing.length > 0;
+  }
+  private beltToast = false;
 
   // --- Bow and Magic Wand ---
   private shootBow() {

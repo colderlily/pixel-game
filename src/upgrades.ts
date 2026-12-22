@@ -212,6 +212,10 @@ export interface ArmorSet {
 /** How much less hits hurt, on top, when you wear a full set. */
 export const SET_BONUS_BLOCK = 0.15;
 
+/** Everything in the shops costs this many times more than it used to (selling pays the same). */
+export const PRICE_UP = 2;
+for (const item of new Set<{ price: number }>([...UPGRADES, ...HATS, ...SUITS])) item.price *= PRICE_UP;
+
 export const ARMOR_SETS: ArmorSet[] = [
   { name: "Cowboy Set", suit: "leather", hat: "cowboy" },
   { name: "Sky Set", suit: "featherSuit", hat: "flower" },
