@@ -154,7 +154,7 @@ function buildCat(s: Skin): CatRig {
   // The white flash of a sword slash.
   const swoosh = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.7, 24, 1, -Math.PI * 0.4, Math.PI * 0.8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
   swoosh.rotation.x = -Math.PI / 2;
-  swoosh.rotation.z = Math.PI / 2;
+  swoosh.rotation.z = -Math.PI / 2;
   swoosh.position.y = 0.8;
   swoosh.visible = false;
   root.add(swoosh);
@@ -514,7 +514,7 @@ export class NinjaCat {
     put(this.world, r.g, x, top, z);
     const coneMat = new THREE.MeshBasicMaterial({ color: 0xffe84a, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
     const cone = new THREE.Mesh(new THREE.CircleGeometry(1, 20, Math.PI / 2 - Math.PI / 4, Math.PI / 2), coneMat);
-    cone.rotation.x = -Math.PI / 2;
+    cone.rotation.x = Math.PI / 2;
     cone.position.y = 0.06;
     r.g.add(cone);
     const mark = textSprite("!", "#ff4a3a", 1);
@@ -1115,7 +1115,7 @@ export class NinjaCat {
     const dx = this.pos.x - d.x, dz = this.pos.z - d.z, dist = Math.hypot(dx, dz);
     const range = this.sneaking ? 3.2 : 7.5;
     if (dist > range || this.pos.y - d.y > 2.4 || d.y - this.pos.y > 2) return false;
-    if (dist > 1.2 && Math.abs(angDiff(Math.atan2(dx, dz), d.facing)) > Math.PI / 4) return false;
+    if (Math.abs(angDiff(Math.atan2(dx, dz), d.facing)) > Math.PI / 4) return false;
     // Hiding behind crates and walls works.
     for (let i = 1; i < 6; i++) {
       const t = i / 6, x = d.x + dx * t, z = d.z + dz * t, y = d.y + 0.7 + (this.pos.y - d.y) * t;
@@ -1484,13 +1484,13 @@ export class NinjaCat {
       const side = i === 0 ? -1 : 1;
       if (this.slashT > 0 && this.slashSide === i) {
         const k = 1 - this.slashT / 0.25;
-        a.rotation.set(-2.4 + k * 3.4, 0, side * (0.9 - k * 1.6));
+        a.rotation.set(-2.7 + k * 2.1, 0, side * (0.8 - k * 1.3));
       } else {
         a.rotation.set(-0.5 + (this.onGround ? -sw * 0.4 : -0.6), 0, side * 0.25);
       }
     });
     c.swoosh.visible = this.slashT > 0.08;
-    if (c.swoosh.visible) { (c.swoosh.material as THREE.MeshBasicMaterial).opacity = this.slashT * 3; c.swoosh.rotation.z = Math.PI / 2 + (this.slashSide ? 0.3 : -0.3); c.swoosh.rotation.y = this.slashSide ? 0.25 : -0.25; }
+    if (c.swoosh.visible) { (c.swoosh.material as THREE.MeshBasicMaterial).opacity = this.slashT * 3; c.swoosh.rotation.z = -Math.PI / 2 + (this.slashSide ? 0.3 : -0.3); c.swoosh.rotation.y = this.slashSide ? 0.25 : -0.25; }
     // Sneak low, flip on a double jump, stretch out on a dash.
     const crouch = this.sneaking ? 0.7 : 1;
     c.body.scale.x += (1 - c.body.scale.x) * Math.min(1, dt * 10);
