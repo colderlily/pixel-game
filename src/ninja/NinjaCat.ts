@@ -1,5 +1,5 @@
-// Ninja Cat: a 3D platformer. Sneak past guard dogs, wall jump up tall walls, throw ninja stars,
-// find 3 golden bells in each level and beat General Growl.
+// Ninja Cat: a 3D platformer. Sneak past guards, wall jump up tall walls, slash with two swords,
+// throw ninja stars, find 3 gold balls in each level and beat Shogun Stomp.
 
 import * as THREE from "three";
 import { glow, inked, toon } from "../sprout/look";
@@ -25,7 +25,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 interface Solid { x: number; y: number; z: number; hx: number; hy: number; hz: number; mesh: THREE.Object3D; move?: { bx: number; by: number; bz: number; dx: number; dy: number; dz: number; period: number }; dX: number; dY: number; dZ: number; crate?: boolean }
 type DogState = "patrol" | "alert" | "chase" | "search" | "dizzy" | "ko";
 interface Dog {
-  g: THREE.Group; body: THREE.Group; head: THREE.Object3D; tail: THREE.Object3D; legs: THREE.Object3D[]; cone: THREE.Mesh; coneMat: THREE.MeshBasicMaterial; mark: THREE.Sprite;
+  g: THREE.Group; body: THREE.Group; head: THREE.Object3D; arm: THREE.Object3D; legs: THREE.Object3D[]; cone: THREE.Mesh; coneMat: THREE.MeshBasicMaterial; mark: THREE.Sprite;
   x: number; y: number; z: number; ax: number; az: number; bx: number; bz: number; toB: boolean; facing: number; state: DogState; t: number;
   box: { x0: number; x1: number; z0: number; z1: number }; walk: number; seenT: number;
 }
@@ -81,81 +81,133 @@ function textSprite(text: string, color: string, size = 1): THREE.Sprite {
 
 // --- Models -------------------------------------------------------------------------------
 
-interface CatRig { root: THREE.Group; body: THREE.Group; head: THREE.Group; legs: THREE.Object3D[]; tail: THREE.Object3D[]; ribbons: THREE.Object3D[] }
+interface CatRig { root: THREE.Group; body: THREE.Group; head: THREE.Group; legs: THREE.Object3D[]; arms: THREE.Object3D[]; tail: THREE.Object3D[]; ribbons: THREE.Object3D[]; swoosh: THREE.Mesh }
 
+/** A katana: blade, guard and handle. It points along +y from the hand. */
+function katana(): THREE.Group {
+  const k = new THREE.Group();
+  put(k, new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.05), toon(0x2a1a2a)), 0, 0, 0);
+  put(k, new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.03, 10), toon(0xd8a82a)), 0, 0.12, 0);
+  put(k, inked(new THREE.BoxGeometry(0.03, 0.85, 0.07), toon(0xe8eef8, { emissive: 0x3a3a4a }), 1.08), 0, 0.56, 0);
+  return k;
+}
+
+/** The hero: a ninja cat standing up, in a dark ninja suit with a hood, holding two swords. */
 function buildCat(s: Skin): CatRig {
   const root = new THREE.Group();
   const body = put(root, new THREE.Group(), 0, 0, 0);
-  const fur = toon(s.fur), belly = toon(s.belly), mask = toon(s.mask);
-  put(body, inked(sph(0.36), fur), 0, 0.46, 0).scale.set(0.9, 0.85, 1.15);
-  put(body, new THREE.Mesh(sph(0.27), belly), 0, 0.42, 0.18).scale.set(0.8, 0.8, 0.6);
-  put(body, new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 8, 18), mask), 0, 0.72, 0.06, Math.PI / 2 - 0.3);
-  const head = put(body, new THREE.Group(), 0, 0.98, 0.14);
-  put(head, inked(sph(0.33), fur), 0, 0, 0);
-  put(head, new THREE.Mesh(new THREE.CylinderGeometry(0.338, 0.338, 0.15, 22, 1, true), mask), 0, 0.05, 0);
-  for (const sx of [-1, 1]) {
-    put(head, new THREE.Mesh(sph(0.075), glow(0xffffff)), sx * 0.12, 0.06, 0.29);
-    put(head, new THREE.Mesh(sph(0.04), glow(0x2a8a2a)), sx * 0.12, 0.06, 0.355);
-    put(head, inked(new THREE.ConeGeometry(0.12, 0.26, 4), fur), sx * 0.18, 0.3, -0.02, 0, 0, -sx * 0.35);
-    put(head, new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 4), belly), sx * 0.175, 0.3, 0.03, 0, 0, -sx * 0.35);
-    for (const dy of [-0.08, -0.12]) put(head, new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.012), glow(0xffffff)), sx * 0.3, dy, 0.24, 0, 0, sx * (dy + 0.1));
-  }
-  put(head, new THREE.Mesh(sph(0.04), glow(0xff8ab0)), 0, -0.05, 0.33);
-  const ribbons: THREE.Object3D[] = [];
-  for (const sx of [-1, 1]) {
-    const piv = put(head, new THREE.Group(), sx * 0.05, 0.05, -0.32);
-    put(piv, new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.4), mask), 0, 0, -0.2);
-    ribbons.push(piv);
-  }
+  const fur = toon(s.fur), belly = toon(s.belly), mask = toon(s.mask), suit = toon(0x1e1e2e), suit2 = toon(0x2e2e44);
+  // Legs with wrapped ankles.
   const legs: THREE.Object3D[] = [];
-  for (const [x, z] of [[-0.17, 0.2], [0.17, 0.2], [-0.17, -0.2], [0.17, -0.2]]) {
-    const piv = put(body, new THREE.Group(), x, 0.3, z);
-    put(piv, inked(new THREE.CylinderGeometry(0.07, 0.08, 0.26, 8), fur), 0, -0.13, 0);
-    put(piv, new THREE.Mesh(sph(0.085), belly), 0, -0.26, 0.02).scale.set(1, 0.7, 1.2);
+  for (const x of [-0.14, 0.14]) {
+    const piv = put(body, new THREE.Group(), x, 0.42, 0);
+    put(piv, inked(new THREE.CylinderGeometry(0.09, 0.08, 0.34, 8), suit), 0, -0.17, 0);
+    put(piv, new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.08, 8), suit2), 0, -0.3, 0);
+    put(piv, inked(sph(0.1), fur), 0, -0.38, 0.05).scale.set(1, 0.6, 1.4);
     legs.push(piv);
   }
+  // Ninja suit with a belt.
+  put(body, inked(sph(0.3), suit), 0, 0.66, 0).scale.set(1, 1.15, 0.85);
+  put(body, new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.32, 0.05), suit2), 0, 0.72, 0.24, -0.1, 0, 0);
+  put(body, new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.05, 8, 20), mask), 0, 0.52, 0, Math.PI / 2);
+  put(body, new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.04), mask), 0.12, 0.42, 0.26, 0, 0, 0.3);
+  // Two sword sheaths crossed on the back.
+  for (const sx of [-1, 1]) put(body, new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.8, 0.07), toon(0x4a2a2a)), sx * 0.1, 0.8, -0.27, 0.15, 0, sx * 0.6);
+  // Head: a hood covers it, the face shows through the opening.
+  const head = put(body, new THREE.Group(), 0, 1.16, 0.02);
+  put(head, inked(sph(0.32), suit), 0, 0, 0);
+  put(head, new THREE.Mesh(sph(0.3), fur), 0, 0.02, 0.06).scale.set(1, 0.42, 1);
+  put(head, new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.07, 22, 1, true), mask), 0, 0.16, 0);
+  for (const sx of [-1, 1]) {
+    put(head, new THREE.Mesh(sph(0.075), glow(0xffffff)), sx * 0.11, 0.03, 0.29);
+    put(head, new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.09, 0.02), glow(0x1a6a1a)), sx * 0.11, 0.03, 0.36);
+    put(head, new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.025, 0.02), glow(0x1a1a1a)), sx * 0.12, 0.12, 0.31, 0, 0, -sx * 0.3);
+    put(head, inked(new THREE.ConeGeometry(0.12, 0.26, 4), suit), sx * 0.18, 0.3, -0.02, 0, 0, -sx * 0.35);
+    put(head, new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 4), belly), sx * 0.175, 0.3, 0.03, 0, 0, -sx * 0.35);
+    for (const dy of [-0.06, -0.1]) put(head, new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.012, 0.012), glow(0xffffff)), sx * 0.3, dy, 0.2, 0, 0, sx * (dy + 0.08));
+  }
+  put(head, new THREE.Mesh(sph(0.035), glow(0xff8ab0)), 0, -0.04, 0.33);
+  const ribbons: THREE.Object3D[] = [];
+  for (const sx of [-1, 1]) {
+    const piv = put(head, new THREE.Group(), sx * 0.05, 0.16, -0.32);
+    put(piv, new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.45), mask), 0, 0, -0.22);
+    ribbons.push(piv);
+  }
+  // Arms, each with a sword.
+  const arms: THREE.Object3D[] = [];
+  for (const sx of [-1, 1]) {
+    const piv = put(body, new THREE.Group(), sx * 0.3, 0.86, 0);
+    put(piv, inked(new THREE.CylinderGeometry(0.07, 0.065, 0.36, 8), suit), 0, -0.18, 0);
+    put(piv, inked(sph(0.08), fur), 0, -0.38, 0);
+    const k = put(piv, katana(), 0, -0.38, 0.02, Math.PI / 2 + 0.25, 0, 0);
+    k.userData.hand = true;
+    arms.push(piv);
+  }
   const tail: THREE.Object3D[] = [];
-  let parent: THREE.Object3D = put(body, new THREE.Group(), 0, 0.5, -0.38);
+  let parent: THREE.Object3D = put(body, new THREE.Group(), 0, 0.5, -0.25);
   for (let i = 0; i < 5; i++) {
-    const seg = put(parent, new THREE.Group(), 0, 0, 0, -0.35, 0, 0);
-    put(seg, inked(new THREE.CylinderGeometry(0.06 - i * 0.006, 0.065 - i * 0.006, 0.2, 8), i === 4 ? mask : fur), 0, 0.1, 0);
+    const seg = put(parent, new THREE.Group(), 0, 0, 0, -0.5, 0, 0);
+    put(seg, inked(new THREE.CylinderGeometry(0.055 - i * 0.005, 0.06 - i * 0.005, 0.2, 8), i === 4 ? belly : fur), 0, 0.1, 0);
     tail.push(seg);
     parent = put(seg, new THREE.Group(), 0, 0.19, 0);
   }
-  return { root, body, head, legs, tail, ribbons };
+  // The white flash of a sword slash.
+  const swoosh = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.7, 24, 1, -Math.PI * 0.4, Math.PI * 0.8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+  swoosh.rotation.x = -Math.PI / 2;
+  swoosh.rotation.z = Math.PI / 2;
+  swoosh.position.y = 0.8;
+  swoosh.visible = false;
+  root.add(swoosh);
+  return { root, body, head, legs, arms, tail, ribbons, swoosh };
 }
 
-function buildDog(color: number, big = false): { g: THREE.Group; body: THREE.Group; head: THREE.Object3D; tail: THREE.Object3D; legs: THREE.Object3D[] } {
+/** A guard: a person in a straw hat and uniform, carrying a long spear. The boss is a big samurai shogun. */
+function buildGuard(color: number, big = false): { g: THREE.Group; body: THREE.Group; head: THREE.Object3D; arm: THREE.Object3D; legs: THREE.Object3D[] } {
   const g = new THREE.Group();
   const body = put(g, new THREE.Group(), 0, 0, 0);
-  const fur = toon(color), dark = toon(new THREE.Color(color).multiplyScalar(0.6).getHex()), white = toon(0xf0e8d8);
-  put(body, inked(new THREE.BoxGeometry(0.6, 0.5, 1.0), fur), 0, 0.6, 0);
-  put(body, new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.8), white), 0, 0.36, 0.02);
-  const head = put(body, new THREE.Group(), 0, 0.95, 0.5);
-  put(head, inked(new THREE.BoxGeometry(0.5, 0.45, 0.45), fur), 0, 0, 0);
-  put(head, inked(new THREE.BoxGeometry(0.3, 0.22, 0.3), white), 0, -0.1, 0.3);
-  put(head, new THREE.Mesh(sph(0.07), glow(0x1a1a1a)), 0, -0.02, 0.46);
-  for (const sx of [-1, 1]) {
-    put(head, new THREE.Mesh(sph(0.06), glow(0x1a1a1a)), sx * 0.13, 0.08, 0.23);
-    put(head, new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.08), dark), sx * 0.28, 0.0, -0.05, 0, 0, sx * 0.25);
-    if (big) put(head, new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.02), glow(0x1a1a1a)), sx * 0.12, 0.17, 0.235, 0, 0, sx * 0.4);
-  }
-  put(body, new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 6, 14), toon(big ? 0xd8a82a : 0xd83a3a)), 0, 0.8, 0.42, Math.PI / 2 - 0.4);
-  if (big) {
-    for (const sx of [-1, 1]) put(body, inked(new THREE.BoxGeometry(0.12, 0.4, 0.8), toon(0x8a8a9a)), sx * 0.35, 0.68, 0);
-    put(body, inked(new THREE.ConeGeometry(0.1, 0.25, 6), toon(0xc8c8d8)), 0, 1.32, 0.45);
-  }
-  const tail = put(body, new THREE.Group(), 0, 0.75, -0.5);
-  put(tail, inked(new THREE.CylinderGeometry(0.05, 0.07, 0.4, 6), fur), 0, 0.18, 0);
-  tail.rotation.x = -0.6;
+  const cloth = toon(color), dark = toon(new THREE.Color(color).multiplyScalar(0.55).getHex()), skin = toon(0xf0c89a), metal = toon(0x8a8a9a);
   const legs: THREE.Object3D[] = [];
-  for (const [x, z] of [[-0.2, 0.35], [0.2, 0.35], [-0.2, -0.35], [0.2, -0.35]]) {
-    const piv = put(body, new THREE.Group(), x, 0.4, z);
-    put(piv, inked(new THREE.BoxGeometry(0.15, 0.4, 0.15), fur), 0, -0.2, 0);
+  for (const x of [-0.15, 0.15]) {
+    const piv = put(body, new THREE.Group(), x, 0.72, 0);
+    put(piv, inked(new THREE.BoxGeometry(0.2, 0.62, 0.22), dark), 0, -0.31, 0);
+    put(piv, new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.3), toon(0x2a1a1a)), 0, -0.66, 0.04);
     legs.push(piv);
   }
-  if (big) g.scale.setScalar(2.4);
-  return { g, body, head, tail, legs };
+  put(body, inked(new THREE.BoxGeometry(0.56, 0.62, 0.34), big ? metal : cloth), 0, 1.02, 0);
+  put(body, new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.1, 0.36), toon(0x2a1a1a)), 0, 0.76, 0);
+  put(body, new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.5, 0.05), big ? toon(0xd83a3a) : dark), 0, 1.05, 0.17);
+  const head = put(body, new THREE.Group(), 0, 1.55, 0);
+  put(head, inked(sph(0.24), skin), 0, 0, 0);
+  for (const sx of [-1, 1]) {
+    put(head, new THREE.Mesh(sph(0.04), glow(0x1a1a1a)), sx * 0.09, 0.02, 0.22);
+    put(head, new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.025, 0.02), glow(0x3a2a1a)), sx * 0.09, 0.1, 0.22, 0, 0, sx * (big ? 0.4 : -0.1));
+  }
+  put(head, new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.02), glow(0x8a3a3a)), 0, -0.1, 0.23);
+  if (big) {
+    // Samurai helmet with horns, and a big mustache.
+    put(head, inked(new THREE.SphereGeometry(0.28, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), metal), 0, 0.04, 0);
+    for (const sx of [-1, 1]) put(head, inked(new THREE.ConeGeometry(0.05, 0.4, 6), toon(0xd8a82a)), sx * 0.16, 0.38, 0.12, 0.2, 0, -sx * 0.5);
+    put(head, new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.04), glow(0x2a1a1a)), 0, -0.05, 0.24);
+    for (const sx of [-1, 1]) put(body, inked(new THREE.BoxGeometry(0.26, 0.12, 0.4), toon(0xd83a3a)), sx * 0.38, 1.32, 0, 0, 0, -sx * 0.4);
+  } else {
+    // Straw hat.
+    put(head, inked(new THREE.ConeGeometry(0.5, 0.22, 16), toon(0xd8b86a)), 0, 0.2, 0);
+  }
+  const arm = put(body, new THREE.Group(), 0.34, 1.28, 0);
+  put(arm, inked(new THREE.BoxGeometry(0.14, 0.5, 0.14), cloth), 0, -0.22, 0);
+  put(arm, new THREE.Mesh(sph(0.08), skin), 0, -0.5, 0.02);
+  if (big) {
+    put(arm, inked(new THREE.BoxGeometry(0.05, 1.3, 0.12), toon(0xe8eef8)), 0, -0.5, 0.6, Math.PI / 2, 0, 0);
+    put(arm, new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.35, 0.06), toon(0x2a1a2a)), 0, -0.5, 0.0, Math.PI / 2, 0, 0);
+  } else {
+    put(arm, new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.0, 6), toon(0x6a4a2a)), 0, -0.5, 0.05);
+    put(arm, inked(new THREE.ConeGeometry(0.07, 0.25, 4), metal), 0, 0.6, 0.05);
+  }
+  const arm2 = put(body, new THREE.Group(), -0.34, 1.28, 0);
+  put(arm2, inked(new THREE.BoxGeometry(0.14, 0.5, 0.14), cloth), 0, -0.22, 0);
+  put(arm2, new THREE.Mesh(sph(0.08), skin), 0, -0.5, 0.02);
+  if (big) g.scale.setScalar(2.2);
+  return { g, body, head, arm, legs };
 }
 
 // --- The game -------------------------------------------------------------------------------
@@ -203,6 +255,9 @@ export class NinjaCat {
   private hearts = MAX_HEARTS;
   private flipT = 0;
   private throwT = 0;
+  private slashT = 0;
+  private slashCd = 0;
+  private slashSide = 0;
   private walk = 0;
   private sneaking = false;
   private respawn = new THREE.Vector3();
@@ -406,10 +461,11 @@ export class NinjaCat {
         }
       },
       bell: (x, y, z) => {
+        // A shiny gold ball.
         const g = new THREE.Group();
-        put(g, inked(new THREE.SphereGeometry(0.32, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), toon(0xffd23a, { emissive: 0x8a5a00, side: THREE.DoubleSide })), 0, 0.1, 0);
-        put(g, new THREE.Mesh(sph(0.09), toon(0xc88a1a)), 0, -0.18, 0);
-        put(g, new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.035, 6, 12), toon(0xd83a3a)), 0, 0.44, 0);
+        put(g, inked(new THREE.SphereGeometry(0.34, 20, 14), toon(0xffd23a, { emissive: 0x8a5a00 }), 1.05), 0, 0, 0);
+        put(g, new THREE.Mesh(sph(0.09), glow(0xfff8d0)), -0.12, 0.14, 0.24);
+        put(g, new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.025, 6, 28), toon(0xc88a1a)), 0, 0, 0, Math.PI / 2);
         put(g, new THREE.Mesh(sph(0.7), glow(0xffe08a, 0.15)), 0, 0, 0);
         put(this.world, g, x, y, z);
         this.picks.push({ m: g, x, y, z, kind: "bell", index: this.picks.filter((p) => p.kind === "bell").length, taken: false });
@@ -446,7 +502,7 @@ export class NinjaCat {
   }
 
   private addDog(x: number, top: number, z: number, x2: number, z2: number) {
-    const r = buildDog(0xa8743a);
+    const r = buildGuard([0x3a5a8a, 0x5a3a7a, 0x3a6a4a][this.dogs.length % 3]);
     put(this.world, r.g, x, top, z);
     const coneMat = new THREE.MeshBasicMaterial({ color: 0xffe84a, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
     const cone = new THREE.Mesh(new THREE.CircleGeometry(1, 20, Math.PI / 2 - Math.PI / 4, Math.PI / 2), coneMat);
@@ -457,7 +513,7 @@ export class NinjaCat {
     mark.position.set(0, 2.1, 0);
     mark.visible = false;
     r.g.add(mark);
-    // Dogs never leave the roof they stand on.
+    // Guards never leave the roof they stand on.
     const under = this.solids.find((s) => Math.abs(s.y + s.hy - top) < 0.01 && Math.abs(x - s.x) <= s.hx && Math.abs(z - s.z) <= s.hz);
     const box = under ? { x0: under.x - under.hx + 0.5, x1: under.x + under.hx - 0.5, z0: under.z - under.hz + 0.5, z1: under.z + under.hz - 0.5 } : { x0: x - 3, x1: x + 3, z0: z - 3, z1: z + 3 };
     this.dogs.push({ ...r, cone, coneMat, mark, x, y: top, z, ax: x, az: z, bx: x2, bz: z2, toB: true, facing: Math.atan2(x2 - x, z2 - z), state: "patrol", t: 0, box, walk: 0, seenT: 0 });
@@ -476,7 +532,7 @@ export class NinjaCat {
   }
 
   private addBoss(x: number, top: number, z: number) {
-    const r = buildDog(0x8a7a6a, true);
+    const r = buildGuard(0x8a2a2a, true);
     put(this.world, r.g, x, top, z);
     const target = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.8, 28), glow(0xff3a3a, 0.6));
     target.rotation.x = -Math.PI / 2;
@@ -502,7 +558,7 @@ export class NinjaCat {
     this.ui.toast = this.div({ position: "fixed", left: "50%", bottom: "70px", transform: "translateX(-50%)", maxWidth: "720px", padding: "12px 20px", borderRadius: "16px", background: "rgba(10,10,30,0.75)", color: "#fff", font: `800 20px ${font}`, textAlign: "center", pointerEvents: "none", opacity: "0", transition: "opacity 0.3s" });
     this.ui.seen = this.div({ position: "fixed", right: "18px", top: "14px", color: "#fff", font: `900 22px ${font}`, textShadow: "0 3px 6px #000", pointerEvents: "none" });
     this.ui.help = this.div({ position: "fixed", left: "0", right: "0", bottom: "12px", textAlign: "center", color: "#fff", font: `700 15px ${font}`, textShadow: "0 2px 4px #000", pointerEvents: "none", opacity: "0.85" },
-      document.body, "WASD move · Space jump (twice!) · Space on a wall = wall jump · Shift dash · J / click star · C sneak · Q E turn camera · Esc pause");
+      document.body, "WASD move · Space jump (twice!) · Space on a wall = wall jump · Shift dash · J swords · K / click star · C sneak · Q E turn camera · Esc pause");
     this.ui.bossBar = this.div({ position: "fixed", left: "50%", top: "48px", transform: "translateX(-50%)", width: "min(460px,80vw)", textAlign: "center", color: "#fff", font: `900 18px ${font}`, textShadow: "0 2px 4px #000", display: "none", pointerEvents: "none" });
     this.ui.menu = this.div({ position: "fixed", inset: "0", display: "none", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "12px", background: "rgba(8,10,30,0.82)", color: "#fff", font: `800 20px ${font}`, textAlign: "center", overflowY: "auto", padding: "20px" });
   }
@@ -534,7 +590,7 @@ export class NinjaCat {
 
   private showTitle() {
     const bells = this.totalBells();
-    this.menu(`<div style="font-size:min(12vw,70px)">🐱 Ninja Cat 🥷</div><div style="font-size:20px;max-width:640px">Sneak past guard dogs, wall jump up castles and throw ninja stars! Find the golden bells 🔔 and grab the secret scroll 📜 at the end of each level.</div><div>🔔 ${bells} / ${LEVELS.length * 3} bells</div>`, [
+    this.menu(`<div style="font-size:min(12vw,70px)">🐱 Ninja Cat 🥷</div><div style="font-size:20px;max-width:640px">Sneak past the guards, wall jump up castles, slash with your two swords and throw ninja stars! Find the gold balls 🟡 and grab the secret scroll 📜 at the end of each level.</div><div>🟡 ${bells} / ${LEVELS.length * 3} gold balls</div>`, [
       ["▶ Play", "#2a8a4a", () => this.showLevels()],
       ["🎨 Cat colors", "#8a3ad8", () => this.showSkins()],
       ["⬅ All games", "#3a4a6a", () => { location.search = ""; }],
@@ -544,20 +600,20 @@ export class NinjaCat {
   private showLevels() {
     this.menu(`<div style="font-size:44px">🗺️ Pick a level</div>`, [
       ...LEVELS.map((lv, i): [string, string, () => void, boolean] => {
-        const b = this.save.bells[i].map((x) => (x ? "🔔" : "⚪")).join("");
+        const b = this.save.bells[i].map((x) => (x ? "🟡" : "⚪")).join("");
         const extra = this.save.done[i] ? ` ${b} ${this.save.ninja[i] ? "🥷" : ""} ✅` : this.unlocked(i) ? ` ${b}` : " 🔒";
         return [`${i + 1}. ${lv.emoji} ${lv.name}${extra}`, i === 4 ? "#a82a3a" : "#2a6ad8", () => this.startLevel(i), !this.unlocked(i)];
       }),
       ["⬅ Back", "#3a4a6a", () => this.showTitle()],
     ]);
-    this.div({ fontSize: "16px", maxWidth: "560px", opacity: "0.85" }, this.ui.menu, "🥷 = you finished the level without any dog seeing you. Can you get them all?");
+    this.div({ fontSize: "16px", maxWidth: "560px", opacity: "0.85" }, this.ui.menu, "🥷 = you finished the level without any guard seeing you. Can you get them all?");
   }
 
   private showSkins() {
     const bells = this.totalBells();
-    this.menu(`<div style="font-size:44px">🎨 Cat colors</div><div>Find golden bells to unlock more! You have 🔔 ${bells}</div>`, [
+    this.menu(`<div style="font-size:44px">🎨 Cat colors</div><div>Find gold balls to unlock more! You have 🟡 ${bells}</div>`, [
       ...SKINS.map((s, i): [string, string, () => void, boolean] => [
-        `${s.emoji} ${s.name}${i === this.save.skin ? " ✔" : bells < s.need ? ` · 🔒 ${s.need} 🔔` : ""}`, "#a8742a",
+        `${s.emoji} ${s.name}${i === this.save.skin ? " ✔" : bells < s.need ? ` · 🔒 ${s.need} 🟡` : ""}`, "#a8742a",
         () => { this.save.skin = i; this.store(); this.setSkin(); this.showSkins(); }, bells < s.need,
       ]),
       ["⬅ Back", "#3a4a6a", () => this.showTitle()],
@@ -594,12 +650,12 @@ export class NinjaCat {
   private updateHud() {
     let h = "";
     for (let i = 0; i < MAX_HEARTS; i++) h += i < this.hearts ? "❤️" : "🖤";
-    this.ui.hud.innerHTML = `${h}<br>🐟 ${this.fish}<br>${this.bellsGot.map((b) => (b ? "🔔" : "⚪")).join("")}`;
+    this.ui.hud.innerHTML = `${h}<br>🐟 ${this.fish}<br>${this.bellsGot.map((b) => (b ? "🟡" : "⚪")).join("")}`;
     this.ui.title.textContent = `${this.level.emoji} ${this.level.name}`;
     this.ui.seen.textContent = this.seen ? "👁️ Spotted!" : this.sneaking ? "🥷 Sneaking..." : "🥷 Unseen";
     if (this.boss) {
       const b = this.boss;
-      this.ui.bossBar.innerHTML = `🐶 General Growl<div style="height:16px;border:3px solid #fff;border-radius:10px;background:#2a1a1a;margin-top:4px;overflow:hidden"><div style="height:100%;width:${(b.hp / 10) * 100}%;background:#e83a3a"></div></div>`;
+      this.ui.bossBar.innerHTML = `🏯 Shogun Stomp<div style="height:16px;border:3px solid #fff;border-radius:10px;background:#2a1a1a;margin-top:4px;overflow:hidden"><div style="height:100%;width:${(b.hp / 10) * 100}%;background:#e83a3a"></div></div>`;
     }
   }
 
@@ -755,7 +811,9 @@ export class NinjaCat {
       this.facing = Math.atan2(f[0], f[1]);
       this.beep(500, 900, 0.12, "sine", 0.04);
     }
-    if ((P.has("KeyJ") || P.has("KeyF") || P.has("Throw")) && this.throwT <= 0) this.throwStar();
+    if (P.has("KeyJ") && this.slashCd <= 0) this.slash();
+    if ((P.has("KeyK") || P.has("KeyF") || P.has("Throw")) && this.throwT <= 0) this.throwStar();
+    this.slashCd = Math.max(0, this.slashCd - dt);
 
     // Move sideways, then up and down.
     this.pos.x += this.vel.x * dt;
@@ -890,6 +948,37 @@ export class NinjaCat {
     }
   }
 
+  // --- Swords ------------------------------------------------------------------------------
+
+  /** Swing one of the two swords. Press J again quickly to swing the other one. */
+  private slash() {
+    this.slashCd = 0.2;
+    this.slashT = 0.25;
+    this.slashSide = 1 - this.slashSide;
+    this.beep(1400, 500, 0.12, "sawtooth", 0.025);
+    const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+    const inFront = (x: number, z: number, reach: number) => {
+      const dx = x - this.pos.x, dz = z - this.pos.z, d = Math.hypot(dx, dz);
+      return d < reach && (d < 0.6 || (dx * fx + dz * fz) / d > 0.3);
+    };
+    for (const d of this.dogs) {
+      if (d.state === "ko" || Math.abs(d.y - this.pos.y) > 1.6 || !inFront(d.x, d.z, 2.3)) continue;
+      this.hitDog(d, "sword");
+      this.puff(d.x, d.y + 1.1, d.z, 0xffffff, 6, 2.5);
+    }
+    const b = this.boss;
+    if (b && b.state !== "dead" && this.pos.y < b.y + 4 && inFront(b.x, b.z, 3.4)) this.hitBoss(1, "sword");
+    // Swords break crates too.
+    for (const s of [...this.solids]) {
+      if (!s.crate || Math.abs(s.y - this.pos.y - 0.6) > 1 || !inFront(s.x, s.z, 1.9)) continue;
+      this.world.remove(s.mesh);
+      this.solids.splice(this.solids.indexOf(s), 1);
+      this.puff(s.x, s.y, s.z, 0xa8743a, 14, 3);
+      this.dropFish(s.x, s.y, s.z);
+      this.beep(200, 80, 0.2, "square", 0.04);
+    }
+  }
+
   // --- Ninja stars ------------------------------------------------------------------------------
 
   private throwStar() {
@@ -901,7 +990,7 @@ export class NinjaCat {
       const dx = x - this.pos.x, dz = z - this.pos.z, d = Math.hypot(dx, dz);
       if (d < best && d > 0.1 && (dx * fx + dz * fz) / d > 0.6 && Math.abs(y - this.pos.y) < 4) { best = d; tx = x; ty = y; tz = z; }
     };
-    for (const d of this.dogs) if (d.state !== "ko") aim(d.x, d.y + 0.8, d.z);
+    for (const d of this.dogs) if (d.state !== "ko") aim(d.x, d.y + 1.1, d.z);
     if (this.boss && this.boss.state !== "dead") aim(this.boss.x, this.boss.y + 1.5, this.boss.z);
     const m = new THREE.Group();
     for (let i = 0; i < 4; i++) put(m, new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.32, 4), toon(0xd8d8e8)), Math.cos((i * Math.PI) / 2) * 0.14, 0, Math.sin((i * Math.PI) / 2) * 0.14, 0, -(i * Math.PI) / 2, -Math.PI / 2);
@@ -932,14 +1021,14 @@ export class NinjaCat {
   private starHits(s: Star): boolean {
     for (const d of this.dogs) {
       if (d.state === "ko") continue;
-      if (Math.hypot(d.x - s.x, d.z - s.z) < 0.8 && s.y > d.y && s.y < d.y + 1.4) {
+      if (Math.hypot(d.x - s.x, d.z - s.z) < 0.8 && s.y > d.y && s.y < d.y + 1.9) {
         this.hitDog(d, "star");
         this.scene.remove(s.m); this.stars.splice(this.stars.indexOf(s), 1);
         return true;
       }
     }
     const b = this.boss;
-    if (b && b.state !== "dead" && Math.hypot(b.x - s.x, b.z - s.z) < 1.8 && s.y > b.y && s.y < b.y + 3.2) {
+    if (b && b.state !== "dead" && Math.hypot(b.x - s.x, b.z - s.z) < 1.8 && s.y > b.y && s.y < b.y + 4.2) {
       this.hitBoss(1, "star");
       this.scene.remove(s.m); this.stars.splice(this.stars.indexOf(s), 1);
       return true;
@@ -954,7 +1043,7 @@ export class NinjaCat {
     return false;
   }
 
-  // --- Guard dogs -----------------------------------------------------------------------------------
+  // --- Guards -----------------------------------------------------------------------------------
 
   private canSee(d: Dog): boolean {
     if (this.hurtT > 0 && this.hearts === MAX_HEARTS && this.hurtT > 1.1) return false;
@@ -1020,7 +1109,7 @@ export class NinjaCat {
           if (d.t <= 0) { d.state = "chase"; d.t = 3; d.mark.visible = true; this.setMark(d, "!"); }
           break;
       }
-      // Touching an awake dog hurts.
+      // Touching an awake guard hurts.
       if (d.state !== "dizzy" && toP < 0.9 && Math.abs(this.pos.y - d.y) < 1.0) {
         if (this.vel.y < -1 && this.pos.y > d.y + 0.4) this.hitDog(d, "stomp");
         else { this.hurt(d.x, d.z); if (d.state === "patrol") this.spotted(d); }
@@ -1029,8 +1118,8 @@ export class NinjaCat {
       d.g.position.set(d.x, d.y, d.z);
       if (d.state !== "dizzy") d.g.rotation.y = d.facing;
       const moving = d.state === "patrol" ? d.t <= 0 : d.state === "chase";
-      d.legs.forEach((l, i) => (l.rotation.x = moving ? Math.sin(d.walk + (i % 2 ? Math.PI : 0) + (i > 1 ? Math.PI : 0)) * 0.6 : 0));
-      d.tail.rotation.z = Math.sin(this.now * (d.state === "chase" ? 14 : 6)) * 0.5;
+      d.legs.forEach((l, i) => (l.rotation.x = moving ? Math.sin(d.walk + (i ? Math.PI : 0)) * 0.6 : 0));
+      d.arm.rotation.x = d.state === "chase" ? -0.6 + Math.sin(this.now * 12) * 0.3 : moving ? Math.sin(d.walk) * 0.3 : 0;
       d.head.rotation.x = d.state === "patrol" && d.t > 0 ? 0.4 + Math.sin(this.now * 8) * 0.1 : 0;
       const range = this.sneaking ? 3.2 : 7.5;
       d.cone.scale.setScalar(range);
@@ -1051,13 +1140,13 @@ export class NinjaCat {
     d.state = "alert";
     d.t = 0.6;
     this.setMark(d, "!");
-    if (!this.seen) this.toast("❗ A guard dog saw you! Run, or hit it with ninja stars!", 2.5);
+    if (!this.seen) this.toast("❗ A guard saw you! Run, or fight back with your swords!", 2.5);
     this.seen = true;
     this.beep(300, 200, 0.12, "square", 0.05);
     setTimeout(() => this.beep(300, 200, 0.12, "square", 0.05), 160);
   }
 
-  private hitDog(d: Dog, how: "star" | "stomp") {
+  private hitDog(d: Dog, how: "star" | "stomp" | "sword") {
     const sneak = d.state === "patrol" || d.state === "search";
     if (how === "stomp" || d.state === "dizzy" || sneak) {
       d.state = "ko"; d.t = 0; d.mark.visible = false; d.cone.visible = false;
@@ -1065,13 +1154,13 @@ export class NinjaCat {
       for (let i = 0; i < 3; i++) this.dropFish(d.x, d.y + 1, d.z);
       this.jingle([880, 660, 990], 0.07);
       if (how === "stomp") { this.vel.y = 12; this.jumps = 1; this.canDash = true; }
-      this.toast(sneak && how === "star" ? "🥷 Sneak attack! The dog is out cold. 💤" : "💤 Bonk! The dog is out cold.", 2);
+      this.toast(sneak && how !== "stomp" ? "🥷 Sneak attack! The guard is out cold. 💤" : "💤 Bonk! The guard is out cold.", 2);
     } else {
       d.state = "dizzy"; d.t = 3.5;
       this.setMark(d, "💫");
       this.puff(d.x, d.y + 1, d.z, 0xffe84a, 8, 2);
       this.beep(700, 300, 0.2, "triangle", 0.05);
-      this.toast("💫 It's dizzy! Hit it again or jump on it!", 2);
+      this.toast("💫 The guard is dizzy! Hit them again or jump on their head!", 2);
     }
   }
 
@@ -1083,7 +1172,7 @@ export class NinjaCat {
     this.picks.push({ m: g, x: px, y, z: pz, kind: "fish", index: 0, taken: false });
   }
 
-  // --- General Growl -----------------------------------------------------------------------------------
+  // --- Shogun Stomp -----------------------------------------------------------------------------------
 
   private updateBoss(dt: number) {
     const b = this.boss;
@@ -1096,7 +1185,7 @@ export class NinjaCat {
     switch (b.state) {
       case "wait":
         face(3);
-        if (toP < 12 || b.t < -2) { b.state = "growl"; b.t = 1.6; this.toast("🐶 General Growl: GRRR! No cat sneaks into MY castle!", 3); this.beep(90, 60, 0.8, "sawtooth", 0.06); }
+        if (toP < 12 || b.t < -2) { b.state = "growl"; b.t = 1.6; this.toast("🏯 Shogun Stomp: HA! No cat sneaks into MY castle!", 3); this.beep(90, 60, 0.8, "sawtooth", 0.06); }
         break;
       case "growl":
         face(5);
@@ -1116,7 +1205,7 @@ export class NinjaCat {
           b.state = "dizzy"; b.t = 3.5;
           this.puff(b.x + b.dx * 2, b.y + 1.5, b.z + b.dz * 2, 0xffffff, 16, 4);
           this.beep(120, 50, 0.5, "square", 0.06);
-          this.toast("💫 BONK! He ran into the wall. Now hit him: ninja stars or jump on his head!", 3);
+          this.toast("💫 BONK! He ran into the wall. Slash him with your swords (J) or jump on his head!", 3);
         } else if (b.t <= 0) { b.state = "tired"; b.t = 1.8; }
         break;
       }
@@ -1167,8 +1256,8 @@ export class NinjaCat {
       if (b.ring.r > 16) { this.scene.remove(b.ring.mesh); b.ring = undefined; }
     }
     // Touching him hurts, unless you land on his head while he's dizzy.
-    if (b.state !== "dead" && toP < 1.9 && this.pos.y < b.y + 3) {
-      if (this.vel.y < -1 && this.pos.y > b.y + 1.8 && (b.state === "dizzy" || b.state === "tired" || b.state === "slam")) {
+    if (b.state !== "dead" && toP < 1.9 && this.pos.y < b.y + 4.2) {
+      if (this.vel.y < -1 && this.pos.y > b.y + 2.4 && (b.state === "dizzy" || b.state === "tired" || b.state === "slam")) {
         this.hitBoss(2, "stomp");
         this.vel.y = 14; this.jumps = 1; this.canDash = true;
       } else if (b.state !== "dizzy" && b.state !== "hurt") this.hurt(b.x, b.z);
@@ -1181,7 +1270,7 @@ export class NinjaCat {
     b.g.position.set(b.x, b.y, b.z);
     if (b.state !== "dead") b.g.rotation.y = b.facing;
     const run = b.state === "charge" ? 18 : b.state === "growl" || b.state === "tired" ? 4 : 0;
-    b.legs.forEach((l, i) => (l.rotation.x = run ? Math.sin(this.now * run + (i % 2 ? Math.PI : 0) + (i > 1 ? Math.PI : 0)) * 0.7 : 0));
+    b.legs.forEach((l, i) => (l.rotation.x = run ? Math.sin(this.now * run + (i ? Math.PI : 0)) * 0.7 : 0));
     b.head.rotation.x = b.state === "dizzy" ? 0.3 : b.state === "growl" ? -0.2 : 0;
     const flash = b.hurtT > 0 && Math.floor(this.now * 20) % 2 === 0;
     b.g.visible = !flash;
@@ -1197,10 +1286,10 @@ export class NinjaCat {
     return false;
   }
 
-  private hitBoss(dmg: number, how: "star" | "stomp") {
+  private hitBoss(dmg: number, how: "star" | "stomp" | "sword") {
     const b = this.boss!;
     if (b.state === "dead" || b.hurtT > 0) return;
-    if (how === "star" && b.state !== "dizzy" && b.state !== "tired" && b.state !== "slam") {
+    if (how !== "stomp" && b.state !== "dizzy" && b.state !== "tired" && b.state !== "slam") {
       this.puff(b.x, b.y + 1.5, b.z, 0xc8c8d8, 4, 2);
       this.beep(1200, 900, 0.06, "square", 0.03);
       this.toast("🛡️ His armor blocks it! Hit him when he's dizzy or tired.", 1.8);
@@ -1210,13 +1299,13 @@ export class NinjaCat {
     b.hurtT = 0.5;
     this.puff(b.x, b.y + 2, b.z, 0xffe84a, 10, 3);
     this.beep(400, 150, 0.25, "square", 0.05);
-    if (b.hp === 5) this.toast("🐶 General Growl: Now I'm REALLY mad! GRRRAAH!", 3);
+    if (b.hp === 5) this.toast("🏯 Shogun Stomp: Now I'm REALLY mad! STOMP STOMP!", 3);
     if (b.hp <= 0) {
       b.state = "dead"; b.t = 0;
       if (b.ring) { this.scene.remove(b.ring.mesh); b.ring = undefined; }
       b.target.visible = false;
       this.jingle([523, 659, 784, 1047, 784, 1047], 0.13);
-      this.toast("🎉 You beat General Growl! Grab the secret scroll!", 4);
+      this.toast("🎉 You beat Shogun Stomp! Grab the secret scroll!", 4);
       this.addScroll(0, 0, -10);
       this.ui.bossBar.style.display = "none";
     } else if (how === "stomp") { b.state = "hurt"; b.t = 0.4; }
@@ -1238,7 +1327,7 @@ export class NinjaCat {
           this.bellsGot[p.index] = true;
           this.jingle([1047, 1319, 1568, 2093], 0.09);
           this.puff(p.x, p.y, p.z, 0xffd23a, 16, 3);
-          this.toast(`🔔 Golden bell! (${this.bellsGot.filter(Boolean).length} of 3)`, 2.5);
+          this.toast(`🟡 Gold ball! (${this.bellsGot.filter(Boolean).length} of 3)`, 2.5);
         }
       }
     }
@@ -1265,9 +1354,9 @@ export class NinjaCat {
     setTimeout(() => {
       this.menu(`<div style="font-size:54px">📜 ${last ? "You saved the village!" : "Level clear!"}</div>
         <div>${this.level.emoji} ${this.level.name}</div>
-        <div style="font-size:26px">🔔 ${this.bellsGot.map((b) => (b ? "🔔" : "⚪")).join("")} &nbsp; 🐟 ${this.fish}</div>
-        <div style="font-size:22px">${ninja ? "🥷 PERFECT NINJA! No dog saw you!" : "👁️ A dog saw you. Try again without being seen for the 🥷 badge!"}</div>
-        ${last && firstTime ? `<div style="font-size:22px;max-width:600px">General Growl and his guard dogs ran away! The cats of the village can nap in the sun again. 😺☀️</div>` : ""}`, [
+        <div style="font-size:26px">${this.bellsGot.map((b) => (b ? "🟡" : "⚪")).join("")} &nbsp; 🐟 ${this.fish}</div>
+        <div style="font-size:22px">${ninja ? "🥷 PERFECT NINJA! No guard saw you!" : "👁️ A guard saw you. Try again without being seen for the 🥷 badge!"}</div>
+        ${last && firstTime ? `<div style="font-size:22px;max-width:600px">Shogun Stomp and his guards ran away! The cats of the village can nap in the sun again. 😺☀️</div>` : ""}`, [
         ...(last ? [] : ([["▶ Next level", "#2a8a4a", () => this.startLevel(i + 1)]] as [string, string, () => void][])),
         ["🔁 Play again", "#a8742a", () => this.startLevel(i)],
         ["🗺️ Pick a level", "#2a6ad8", () => this.showLevels()],
@@ -1324,7 +1413,19 @@ export class NinjaCat {
     const speed = Math.hypot(this.vel.x, this.vel.z);
     if (this.onGround && speed > 0.5) this.walk += dt * speed * 2.2;
     const sw = this.onGround ? Math.sin(this.walk) * Math.min(1, speed / 4) * 0.8 : 0.5;
-    c.legs.forEach((l, i) => (l.rotation.x = (i === 0 || i === 3 ? sw : -sw) * (this.onGround ? 1 : 0.6)));
+    c.legs.forEach((l, i) => (l.rotation.x = (i ? sw : -sw) * (this.onGround ? 1 : 0.6)));
+    this.slashT = Math.max(0, this.slashT - dt);
+    c.arms.forEach((a, i) => {
+      const side = i === 0 ? -1 : 1;
+      if (this.slashT > 0 && this.slashSide === i) {
+        const k = 1 - this.slashT / 0.25;
+        a.rotation.set(-2.4 + k * 3.4, 0, side * (0.9 - k * 1.6));
+      } else {
+        a.rotation.set(-0.5 + (this.onGround ? -sw * 0.4 : -0.6), 0, side * 0.25);
+      }
+    });
+    c.swoosh.visible = this.slashT > 0.08;
+    if (c.swoosh.visible) { (c.swoosh.material as THREE.MeshBasicMaterial).opacity = this.slashT * 3; c.swoosh.rotation.z = Math.PI / 2 + (this.slashSide ? 0.3 : -0.3); c.swoosh.rotation.y = this.slashSide ? 0.25 : -0.25; }
     // Sneak low, flip on a double jump, stretch out on a dash.
     const crouch = this.sneaking ? 0.7 : 1;
     c.body.scale.x += (1 - c.body.scale.x) * Math.min(1, dt * 10);
@@ -1333,7 +1434,7 @@ export class NinjaCat {
     this.flipT = Math.max(0, this.flipT - dt);
     c.body.rotation.x = this.flipT > 0 ? (1 - this.flipT / 0.4) * Math.PI * 2 : this.dashT > 0 ? 0.5 : 0;
     c.body.position.y = this.flipT > 0 ? 0.5 * Math.sin((1 - this.flipT / 0.4) * Math.PI) : this.onGround ? Math.abs(Math.sin(this.walk)) * 0.06 : 0;
-    c.tail.forEach((t, i) => { t.rotation.z = Math.sin(this.now * 3 - i * 0.6) * 0.18; t.rotation.x = -0.35 + (this.vel.y > 1 ? 0.2 : 0); });
+    c.tail.forEach((t, i) => { t.rotation.z = Math.sin(this.now * 3 - i * 0.6) * 0.18; t.rotation.x = -0.5 + (i ? 0.25 : 0) + (this.vel.y > 1 ? 0.2 : 0); });
     c.ribbons.forEach((r, i) => { r.rotation.x = 0.2 + Math.min(1.2, speed * 0.12) + Math.sin(this.now * 12 + i) * 0.15; r.rotation.y = (i ? 1 : -1) * 0.2; });
     c.head.rotation.x = this.sneaking ? -0.15 : 0;
     // Blink while hurt.

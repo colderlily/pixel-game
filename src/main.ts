@@ -80,7 +80,7 @@ if (mode === "islands") {
   button("🏝️", "Greenmeadow", "The blocky island adventure: quests, shops, bosses, dragons and the Starfall Isles.", "islands", "#3a9a6a");
   button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
   button("✈️", "Sky Aces", "NEW! Fighter jet team battle: 50 vs 50 jets! 10 jets to pick from, Guns, lock-on missiles, and press 1-9 to switch jets.", "jets", "#2a5ad8");
-  button("🐱", "Ninja Cat", "NEW! Sneak past guard dogs, wall jump up castles, throw ninja stars and beat General Growl!", "ninja", "#3a2a5a");
+  button("🐱", "Ninja Cat", "NEW! Be a ninja cat with two swords! Sneak past guards, wall jump up castles and beat Shogun Stomp!", "ninja", "#3a2a5a");
   button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 10 floating worlds.", "sprout", "#ff8a4a");
   document.body.appendChild(box);
 }

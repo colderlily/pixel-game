@@ -45,7 +45,7 @@ export const LEVELS: Level[] = [
       k.box(0, 2.5, -17, 8, 6);
       k.check(2.5, 2.5, -16);
       k.box(0, 2.5, -30, 10, 16);
-      k.hint(0, 2.5, -22.5, "🐕 A guard dog! Don't let it see you. Hold C to sneak, hide behind crates, or hit it from BEHIND with a ninja star (J or click).", 3);
+      k.hint(0, 2.5, -22.5, "💂 A guard! Don't let them see you. Hold C to sneak, hide behind crates, or sneak up BEHIND them and slash with your swords (J)!", 3);
       k.dog(-4, 2.5, -28, 4, -28);
       k.crate(2, 2.5, -24.5); k.crate(-2.5, 2.5, -31); k.crate(3.5, 2.5, -31);
       k.fish([-4, 3.3, -25], [4, 3.3, -25], 4);
@@ -81,7 +81,7 @@ export const LEVELS: Level[] = [
       k.fish([0, 1.5, -9], [-1, 3.5, -19], 5);
       k.box(0, 2.5, -30, 14, 14);
       k.check(0, 2.5, -24.5);
-      k.hint(0, 2.5, -24.5, "Two guard dogs! Watch their yellow light: that's what they can see.", 3);
+      k.hint(0, 2.5, -24.5, "Two guards! Watch their yellow light: that's what they can see. Ninja stars (K or click) hit from far away.", 3);
       k.dog(-5, 2.5, -26.5, 5, -26.5);
       k.dog(5, 2.5, -34, -5, -34);
       k.crate(-3, 2.5, -29.5); k.crate(3, 2.5, -30.5); k.crate(0, 2.5, -30); k.crate(-5.5, 2.5, -31);
@@ -100,7 +100,7 @@ export const LEVELS: Level[] = [
       k.box(0, 7.5, -59, 2, 2);
       k.bell(0, 8.5, -59);
       k.box(6, 5.5, -70, 3, 16);
-      k.hint(6, 5.5, -62.5, "This bridge is too narrow to sneak past. Wait until the dog walks away, then hit it from behind!", 2);
+      k.hint(6, 5.5, -62.5, "This bridge is too narrow to sneak past. Wait until the guard walks away, then hit them from behind!", 2);
       k.dog(6, 5.5, -66, 6, -75);
       k.fish([6, 6.3, -64], [6, 6.3, -76], 5);
       k.box(1, 3.5, -73, 2, 2);
@@ -178,7 +178,7 @@ export const LEVELS: Level[] = [
     },
   },
   {
-    name: "General Growl", emoji: "🐶", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
+    name: "Shogun Stomp", emoji: "👺", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
     build(k) {
       k.start(0, 0, -1);
       k.box(0, 0, -10, 24, 24);
