@@ -292,12 +292,12 @@ export function toggleTrinket(id: UpgradeId) {
   else off.add(id);
 }
 
-// --- Pets: only 2 follow you at a time; the rest wait in your bag ---------------
+// --- Pets: only 2 follow you at a time; the rest wait in your gear ---------------
 
 export const PETS: UpgradeId[] = ["petPuppy", "petKitten", "petFox", "petDragon"];
 export const MAX_PETS_OUT = 2;
 
-/** Is this pet out following you (not waiting in your bag)? */
+/** Is this pet out following you (not waiting in your gear)? */
 export function petOut(id: UpgradeId): boolean {
   return hasUpgrade(id) && !off.has(id);
 }
@@ -306,7 +306,7 @@ export function petsOut(): UpgradeId[] {
   return PETS.filter(petOut);
 }
 
-/** Take a pet out or put it in your bag. Returns false if 2 are already out. */
+/** Take a pet out or put it away in your gear. Returns false if 2 are already out. */
 export function togglePet(id: UpgradeId): boolean {
   if (!hasUpgrade(id)) return false;
   if (petOut(id)) {
@@ -318,7 +318,7 @@ export function togglePet(id: UpgradeId): boolean {
   return true;
 }
 
-/** Any pets past the first 2 go into your bag. */
+/** Any pets past the first 2 wait in your gear. */
 function limitPets() {
   for (const id of petsOut().slice(MAX_PETS_OUT)) off.add(id);
 }
@@ -344,7 +344,7 @@ export function removeUpgrade(id: UpgradeId) {
 
 export function addUpgrade(id: UpgradeId) {
   owned[id] = upgradeCount(id) + 1;
-  // A new pet comes out if there's room, or waits in your bag.
+  // A new pet comes out if there's room, or waits in your gear.
   if (PETS.includes(id)) {
     off.delete(id);
     if (petsOut().length > MAX_PETS_OUT) off.add(id);

@@ -4019,7 +4019,7 @@ export class Game {
       label: upgrade(id).label,
       emoji: upgrade(id).emoji,
       on: petOut(id),
-      note: petOut(id) ? "Out with you · tap to put in your bag" : "In your bag · tap to take out",
+      note: petOut(id) ? "Following you · tap to put it away in your gear" : "Waiting in your gear · tap to have it follow you",
     }));
     const trinkets: GearItem[] = TRINKETS.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `trinket:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: isTrinketOn(id), note: upgrade(id).what }));
     return {
@@ -4065,7 +4065,7 @@ export class Game {
     } else if (kind === "trinket") {
       toggleTrinket(id as UpgradeId);
     } else if (kind === "pet") {
-      if (!togglePet(id as UpgradeId)) this.toast(`Only ${MAX_PETS_OUT} pets can be out at a time. Tap one to put it in your bag first.`, 3500);
+      if (!togglePet(id as UpgradeId)) this.toast(`Only ${MAX_PETS_OUT} pets can be out at a time. Tap one that is following you to put it away first.`, 3500);
       this.refreshPets();
     } else if (kind === "perk" && id === "windCape") {
       // The cape can come off; moves you've learned are always yours.
