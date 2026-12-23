@@ -1072,6 +1072,7 @@ export class Game {
     this.giveComebackPack();
     this.legendSwordFix();
     this.beltAndGemGift();
+    this.armorReturn();
 
     this.collision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => {
       const tx = Math.floor(x);
@@ -2005,6 +2006,11 @@ export class Game {
       this.toast("🎁 You got the 🧪 Potion Belt (potions last twice as long) and 🔮 Gem Sense (find diamonds 3 times as often)!", 7000);
       this.saveCurrentGame();
     }
+    if (this.armorToast && !this.comebackToast && !this.legendToast && !this.beltToast) {
+      this.armorToast = false;
+      this.toast("🛡️ Your armor is back! Leather, Feather, Chainmail, Gold, Crystal, Dragon Scale, Pirate Coat and Rainbow. Wear them on the GEAR page (P).", 8000);
+      this.saveCurrentGame();
+    }
     if (this.legendToast && !this.comebackToast) {
       this.legendToast = false;
       this.toast("🗡️ Your Legendary Blade is back! (The Diamond Sword was a mix-up.)", 6000);
@@ -2405,20 +2411,23 @@ export class Game {
       ["skeleton", "skeleton", "skeleton", "wraith", "orc"],
       ["skeleton", "skeleton", "skeleton", "orc", "wraith", "orc"],
     ];
-    // Dungeons are tough: more monsters than before, and each has half again as much health.
-    const count = Math.min(room.monsterSpots.length - 1, 5 + level * 2);
+    // Dungeons are HARD: lots of monsters, each with three times the health (more as you level up),
+    // and they hit harder too.
+    const count = Math.min(room.monsterSpots.length - 1, 7 + level * 3);
+    const tough = 3 * (1 + 0.15 * (playerLevel() - 1));
     const spots = [...room.monsterSpots];
     for (let i = 0; i < count; i++) {
       const at = spots.splice(rng.between(0, spots.length - 1), 1)[0];
       const enemy = new Enemy(at.x, at.z, rng.pick(kinds[level]));
-      enemy.hp = Math.ceil(enemy.hp * 1.5);
+      enemy.hp = Math.ceil(enemy.hp * tough);
+      enemy.damage = enemy.damage * 1.5 + 0.5;
       this.dungeonEnemies.push(enemy);
       room.group.add(enemy.root);
     }
-    // The boss guards the treasure: a big orc that takes a lot of hits.
+    // The boss guards the treasure: a big orc that takes a LOT of hits and hits hard.
     const boss = new Enemy(room.cols / 2, 3.2, "orc");
-    // The boss: much tougher than before, and tougher still as you level up.
-    boss.makeBoss(Math.round((8 + level * 6) * (1 + 0.2 * (playerLevel() - 1))));
+    boss.makeBoss(Math.round((20 + level * 15) * (1 + 0.25 * (playerLevel() - 1))));
+    boss.damage += 1;
     this.dungeonEnemies.push(boss);
     room.group.add(boss.root);
   }
@@ -2433,15 +2442,17 @@ export class Game {
     const beaten = readClaimedChests(this.registry.get("claimedChests")).includes(b.id);
     if (beaten && dungeonId !== "goblin-throne") return false;
     this.dungeonEnemies = [];
-    for (const dx of [-3, 3]) {
-      const helper = new Enemy(room.cols / 2 + dx, 5.5, b.kind);
+    for (const [dx, dz] of [[-3, 5.5], [3, 5.5], [-5, 8], [5, 8]]) {
+      const helper = new Enemy(room.cols / 2 + dx, dz, b.kind);
+      helper.hp = Math.ceil(helper.hp * 2);
       helper.root.scale.setScalar(0.75);
       this.dungeonEnemies.push(helper);
       room.group.add(helper.root);
     }
     if (beaten) return true;
     const boss = new Enemy(room.cols / 2, 3.2, b.kind);
-    boss.makeWorldBoss(b.id, b.name, Math.round(b.hp * (1 + 0.2 * (playerLevel() - 1))));
+    boss.makeWorldBoss(b.id, b.name, Math.round(b.hp * 1.5 * (1 + 0.2 * (playerLevel() - 1))));
+    boss.damage += 0.5;
     boss.root.scale.setScalar(b.kind === "goblin" ? 2.4 : 2.1);
     boss.reach = 1.8;
     this.dungeonEnemies.push(boss);
@@ -5314,6 +5325,20 @@ export class Game {
     this.legendToast = hadDiamond;
   }
   private legendToast = false;
+
+  /** One time only: give back the armor that went missing (everything but Lava, Shadow, Mithril, Frost, Aurora and Starlight, which you didn't have). */
+  private armorReturn() {
+    const KEY = "greenmeadow-armor-return";
+    try {
+      if (localStorage.getItem(KEY)) return;
+      localStorage.setItem(KEY, String(Date.now()));
+    } catch { return; }
+    const back: SuitId[] = ["leather", "featherSuit", "chainmail", "goldSuit", "crystalSuit", "dragonSuit", "pirateSuit", "rainbowSuit"];
+    let n = 0;
+    for (const id of back) if (!ownsSuit(id)) { addSuit(id); n++; }
+    this.armorToast = n > 0;
+  }
+  private armorToast = false;
 
   /** One time only: hand over the Potion Belt and Gem Sense, which went missing. */
   private beltAndGemGift() {

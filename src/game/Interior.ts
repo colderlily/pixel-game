@@ -251,7 +251,7 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     for (let i = 0; i < 10; i++) batch.box(0.18, 0.06, 0.18, 0xffd84a, cols / 2 + rng.float(-1.6, 1.6), 0, rng.float(1.4, 2.4), { emissive: 0x806010, cast: false });
     lights.push({ x: cols / 2, y: 2, z: 1.8, color: 0xffd070, intensity: 6, range: 6 });
     // Where the monsters wait
-    for (const [mx, mz] of [[5, 4], [cols - 5, 4], [cols / 2, 4.5], [6, 8], [cols - 6, 8], [cols / 2 - 3, 7], [cols / 2 + 3, 7], [5, 11], [cols - 5, 11], [cols / 2, 9.5]]) monsterSpots.push({ x: mx, z: mz });
+    for (const [mx, mz] of [[5, 4], [cols - 5, 4], [cols / 2, 4.5], [6, 8], [cols - 6, 8], [cols / 2 - 3, 7], [cols / 2 + 3, 7], [5, 11], [cols - 5, 11], [cols / 2, 9.5], [cols / 2 - 5, 5.5], [cols / 2 + 5, 5.5], [cols / 2 - 2, 11.5], [cols / 2 + 2, 11.5], [8, 10], [cols - 8, 10]]) monsterSpots.push({ x: mx, z: mz });
   } else if (variant === "mine") {
     // Rough rock walls, pillars of timber, torches, glittering ore and the old rails
     const greys = [0x4f5150, 0x5d5f5e, 0x45474a, 0x6a6c6b];
