@@ -1117,7 +1117,9 @@ export class NinjaCat {
 
   /** Later levels get harder: 0 up to level 10, 1 by level 70. Guards walk faster and see farther. */
   private get hard() { return clamp((this.levelIndex - 9) / 60, 0, 1); }
-  private sightRange() { return (this.sneaking ? 3.2 : 7.5) * (1 + this.hard * 0.4); }
+  /** Past level 70 the guards keep getting sharper eyes and quicker feet (up to level 170). */
+  private get extraHard() { return clamp((this.levelIndex - 69) / 100, 0, 1); }
+  private sightRange() { return (this.sneaking ? 3.2 : 7.5) * (1 + this.hard * 0.4 + this.extraHard * 0.25); }
 
   private canSee(d: Dog): boolean {
     if (this.hurtT > 0 && this.hearts === MAX_HEARTS && this.hurtT > 1.1) return false;
@@ -1160,7 +1162,7 @@ export class NinjaCat {
         case "patrol": {
           const tx = d.toB ? d.bx : d.ax, tz = d.toB ? d.bz : d.az;
           if (d.t > 0) { d.facing += dt * 0.8 * Math.sin(this.now * 2); break; } // sniffing around
-          if (this.dogMove(d, tx, tz, 2.2 * (1 + this.hard * 0.6), dt) < 0.1) { d.toB = !d.toB; d.t = 1.4; }
+          if (this.dogMove(d, tx, tz, 2.2 * (1 + this.hard * 0.6 + this.extraHard * 0.3), dt) < 0.1) { d.toB = !d.toB; d.t = 1.4; }
           if (sees) this.spotted(d);
           break;
         }

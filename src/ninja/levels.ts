@@ -304,6 +304,37 @@ const EVEN_MORE: Level[] = PLACES.map(([name, emoji, theme], i) => {
   return built(name, emoji, theme, pieces, 31 + i, 8 + Math.floor((i / PLACES.length) * 5));
 });
 
+// --- A whole lot more: 100 levels made from mixed-up place names and colors, longest and hardest of all ---
+
+const ADJ: [string, string][] = [["Hidden", "🌫️"], ["Silver", "🥈"], ["Whispering", "🍃"], ["Burning", "🔥"], ["Frosty", "🧊"], ["Thunder", "⚡"], ["Moonlit", "🌙"], ["Golden", "✨"], ["Shadow", "🌑"], ["Crystal", "💎"]];
+const NOUN: string[] = ["Rooftops", "Temple", "Forest", "Harbor", "Castle", "Gardens", "Market", "Mountain", "Bridges", "Pagoda"];
+const PALETTE: Theme[] = [
+  { sky: 0x0a1030, horizon: 0x3a3a7a, fog: 0x1a2050, top: 0x8a3a3a, side: 0x4a3a4a, wall: 0xd8d0c0, moon: 0xfff2c8 },
+  { sky: 0x101820, horizon: 0x7a8a9a, fog: 0x3a4a5a, top: 0xc8c8d8, side: 0x5a5a6a, wall: 0xe8e8f0, moon: 0xffffff },
+  { sky: 0x0a1a10, horizon: 0x3a6a3a, fog: 0x142a18, top: 0x5a9a4a, side: 0x4a3a2a, wall: 0xb8d89a, moon: 0xe8ffd8, petals: 0xb8ff8a },
+  { sky: 0x200808, horizon: 0xa83a1a, fog: 0x401410, top: 0x5a2a2a, side: 0x5a2a1a, wall: 0xd8a87a, moon: 0xffa87a, petals: 0xff6a2a },
+  { sky: 0x101a30, horizon: 0x7a8ab8, fog: 0x4a5a80, top: 0xf0f8ff, side: 0x8aa8c8, wall: 0xd8f0ff, moon: 0xffffff, snow: true },
+  { sky: 0x0a0a20, horizon: 0x4a4a8a, fog: 0x1a1a3a, top: 0x8a8a9a, side: 0x4a4a5a, wall: 0xb8b8d8, moon: 0xfff8a8 },
+  { sky: 0x08142a, horizon: 0x2a4a7a, fog: 0x142440, top: 0x3a5aa8, side: 0x3a3a5a, wall: 0xd8d8f0, moon: 0xfff8d8 },
+  { sky: 0x1a1008, horizon: 0x8a6a2a, fog: 0x3a2a10, top: 0xe8b84a, side: 0x8a5a2a, wall: 0xf8e0a0, moon: 0xfff0c0, petals: 0xffe07a },
+  { sky: 0x050508, horizon: 0x2a2a3a, fog: 0x0a0a14, top: 0x3a3a4a, side: 0x1a1a2a, wall: 0x7a7a9a, moon: 0xc8c8ff },
+  { sky: 0x060a1a, horizon: 0x2a3a6a, fog: 0x0a1428, top: 0x6ad8e8, side: 0x3a3a5a, wall: 0x8ae8ff, moon: 0xc8f8ff },
+  { sky: 0x1a1030, horizon: 0x8a5a8a, fog: 0x3a2a48, top: 0xf0a8c8, side: 0x5a4a3a, wall: 0xf8e8f0, moon: 0xfff0f8, petals: 0xffb8d8 },
+];
+
+const HUNDRED_MORE: Level[] = Array.from({ length: 100 }, (_, i) => {
+  const [adj, emoji] = ADJ[Math.floor(i / 10)];
+  const noun = NOUN[i % 10];
+  const r = rng(5000 + i * 13);
+  const length = 15 + Math.floor((i / 100) * 6); // 15 pieces, up to 20
+  const pieces: Piece[] = [];
+  while (pieces.length < length) {
+    const p = ALL_PIECES[Math.floor(r() * ALL_PIECES.length)];
+    if (p !== pieces[pieces.length - 1]) pieces.push(p);
+  }
+  return built(`${adj} ${noun}`, emoji, PALETTE[(i * 7) % PALETTE.length], pieces, 71 + i, 10 + Math.floor((i / 100) * 4));
+});
+
 export const LEVELS: Level[] = [
   {
     name: "Moonlit Rooftops", emoji: "🏯", theme: NIGHT, killY: -10,
@@ -600,6 +631,7 @@ export const LEVELS: Level[] = [
   },
   ...MORE,
   ...EVEN_MORE,
+  ...HUNDRED_MORE,
   {
     name: "Shogun Stomp", emoji: "👺", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
     build(k) {
