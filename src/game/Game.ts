@@ -135,7 +135,7 @@ import { hideChest, showChest, type ChestView } from "./chestUi";
 import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet, ownsSuit, PLAIN_ARMOR_BLOCK, SUITS, wearSuit, wornSuit, type SuitId, type SuitInfo } from "../upgrades";
 /** Shops that sell more than goods: which pages they have after BUY and SELL. */
 type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
-import { hasUpgrade, isTrinketOn, SHOES, toggleTrinket, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
+import { hasUpgrade, isTrinketOn, MAX_PETS_OUT, petOut, PETS, petsOut, SHOES, toggleTrinket, togglePet, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
 import { addHat, addUpgrade, removeUpgrade, PRICE_UP, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
@@ -1954,6 +1954,7 @@ export class Game {
     if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
+    this.updateFlames(dt);
     this.updateLighting();
     this.updateCamera(dt);
     this.updateCompass();
@@ -2023,7 +2024,7 @@ export class Game {
 
     this.updatePotions();
     if (spin && (this.area === "world" || this.interior?.dungeonLevel)) this.spinAttack();
-    else if (spin) playSpin();
+    else if (spin) { this.fireSwing = { start: this.now, spin: true }; playSpin(); }
     if (this.area === "world") this.updateWorld(dt, attacking);
     else this.updateInterior(attacking, dt);
 
@@ -2243,6 +2244,7 @@ export class Game {
     if (!p.canSlash(this.now)) return;
     p.slash(this.now);
     playSwing();
+    this.fireSwing = { start: this.now, spin: false };
     for (const enemy of this.fightEnemies) {
       if (enemy.dead) continue;
       const dx = enemy.pos.x - p.pos.x;
@@ -2254,6 +2256,82 @@ export class Game {
       if (enemy.dead) this.onEnemyKilled(enemy);
     }
     this.hitDummies(false, this.swordBoost());
+  }
+
+  // --- Fire that follows your sword ------------------------------------------------
+
+  private fireSwing?: { start: number; spin: boolean };
+  private swordFlames: { s: THREE.Sprite; parent: THREE.Object3D; vx: number; vy: number; vz: number; life: number; max: number; size: number }[] = [];
+  private static flameTex?: THREE.Texture;
+  private static readonly FLAME_COLORS = [0xfff4a0, 0xffc030, 0xff8a1a, 0xff5a10, 0xe0300a];
+
+  private flameTexture(): THREE.Texture {
+    if (Game.flameTex) return Game.flameTex;
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const x = c.getContext("2d");
+    if (x) {
+      const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, "rgba(255,255,255,1)");
+      g.addColorStop(0.45, "rgba(255,255,255,0.9)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      x.fillStyle = g;
+      x.fillRect(0, 0, 64, 64);
+    }
+    Game.flameTex = new THREE.CanvasTexture(c);
+    return Game.flameTex;
+  }
+
+  /** While you swing or spin, flames pour out along the sword's path and drift up. */
+  private updateFlames(dt: number) {
+    const p = this.player;
+    const f = this.fireSwing;
+    if (f) {
+      const dur = f.spin ? 480 : 280;
+      const t = (this.now - f.start) / dur;
+      if (t > 1) this.fireSwing = undefined;
+      else {
+        const parent = this.scene;
+        const face = Math.atan2(p.facing.x, p.facing.z);
+        const y = p.elevation + p.jumpY + 0.85;
+        const count = f.spin ? 16 : 10;
+        for (let i = 0; i < count; i++) {
+          // A slash sweeps from your right to your left; a spin goes all the way around.
+          const k = Math.min(1, t + (i / count) * (dt * 1000) / dur);
+          const a = f.spin ? face + k * Math.PI * 2 : face - 1.4 + k * 2.8;
+          const r = (f.spin ? SPIN_RADIUS : SLASH_RADIUS) * (0.35 + Math.random() * 0.65);
+          const mat = new THREE.SpriteMaterial({
+            map: this.flameTexture(),
+            color: Game.FLAME_COLORS[Math.floor(Math.random() * Game.FLAME_COLORS.length)],
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          });
+          const s = new THREE.Sprite(mat);
+          s.renderOrder = 5;
+          s.position.set(p.pos.x + Math.sin(a) * r, y + (Math.random() - 0.5) * 0.5, p.pos.z + Math.cos(a) * r);
+          const size = 0.45 + Math.random() * 0.4;
+          s.scale.setScalar(size);
+          parent.add(s);
+          const life = 0.35 + Math.random() * 0.35;
+          this.swordFlames.push({ s, parent, vx: Math.sin(a) * 1.0, vy: 1.6 + Math.random() * 1.4, vz: Math.cos(a) * 1.0, life, max: life, size });
+        }
+      }
+    }
+    for (let i = this.swordFlames.length - 1; i >= 0; i--) {
+      const fl = this.swordFlames[i];
+      fl.life -= dt;
+      if (fl.life <= 0) {
+        fl.parent.remove(fl.s);
+        fl.s.material.dispose();
+        this.swordFlames.splice(i, 1);
+        continue;
+      }
+      const k = fl.life / fl.max;
+      fl.s.position.x += fl.vx * dt; fl.s.position.y += fl.vy * dt; fl.s.position.z += fl.vz * dt;
+      fl.s.scale.setScalar(fl.size * (0.4 + 0.6 * k));
+      fl.s.material.opacity = Math.min(1, k * 1.6);
+    }
   }
 
   // --- Training Isle -------------------------------------------------------------
@@ -2741,6 +2819,7 @@ export class Game {
   private jumpSlashLand() {
     const p = this.player;
     const damage = 2 * this.swordBoost();
+    this.fireSwing = { start: this.now, spin: true };
     playSpin();
     this.floatText("SLAM!", p.pos.x, 2.2, p.pos.z, "#ffb347", 700);
     for (const enemy of this.fightEnemies) {
@@ -2753,6 +2832,7 @@ export class Game {
 
   /** Released a full sword charge: hit everything around the player. */
   private spinAttack() {
+    this.fireSwing = { start: this.now, spin: true };
     const p = this.player;
     playSpin();
     for (const enemy of this.fightEnemies) {
@@ -3934,16 +4014,24 @@ export class Game {
       armor.push({ key: "armor", label: "Armor", icon: getItemIconUrl("armor"), on: wearingArmor && !wornSuit(), note: `Hits hurt ${Math.round(PLAIN_ARMOR_BLOCK * 100)}% less` });
     }
     for (const x of SUITS) if (ownsSuit(x.id)) armor.push({ key: `suit:${x.id}`, label: x.label, emoji: x.emoji, on: wornSuit()?.id === x.id, note: `Hits hurt ${Math.round(x.block * 100)}% less${x.what ? ` · ${x.what}` : ""}` });
+    const pets: GearItem[] = PETS.filter((id) => hasUpgrade(id)).map((id) => ({
+      key: `pet:${id}`,
+      label: upgrade(id).label,
+      emoji: upgrade(id).emoji,
+      on: petOut(id),
+      note: petOut(id) ? "Out with you · tap to put in your bag" : "In your bag · tap to take out",
+    }));
     const trinkets: GearItem[] = TRINKETS.filter((id) => upgradeCount(id) > 0).map((id) => ({ key: `trinket:${id}`, label: upgrade(id).label, emoji: upgrade(id).emoji, on: isTrinketOn(id), note: upgrade(id).what }));
     return {
       sections: [
         { title: "🎩 HEAD (1 at a time)", items: hats, empty: "No hats yet. Buy one at the market!" },
         { title: "👟 FEET (1 at a time)", items: shoes, empty: "No special shoes yet. Swift Boots and Spring Shoes are at the market." },
         { title: "🛡 BODY ARMOR (1 at a time)", items: armor, empty: "No armor. You can buy armor at the market or find it in chests." },
+        { title: `🐾 PETS (${MAX_PETS_OUT} out at a time)`, items: pets, empty: "No pets yet. Buy one on the UPGRADES tab at any shop!" },
         { title: "✨ TRINKETS", items: trinkets, empty: "No trinkets yet. The Lucky Charm, Lantern and Coin Magnet are at the market." },
         {
           title: "⭐ UPGRADES (always working)",
-          items: UPGRADES.filter((u) => upgradeCount(u.id) > 0 && !SHOES.includes(u.id) && !TRINKETS.includes(u.id)).map((u) => ({
+          items: UPGRADES.filter((u) => upgradeCount(u.id) > 0 && !SHOES.includes(u.id) && !TRINKETS.includes(u.id) && !PETS.includes(u.id)).map((u) => ({
             key: `upgrade:${u.id}`,
             label: u.max > 1 ? `${u.label} ×${upgradeCount(u.id)}` : u.label,
             emoji: u.emoji,
@@ -3976,6 +4064,9 @@ export class Game {
       wearShoes(wornShoes() === id ? "" : (id as UpgradeId));
     } else if (kind === "trinket") {
       toggleTrinket(id as UpgradeId);
+    } else if (kind === "pet") {
+      if (!togglePet(id as UpgradeId)) this.toast(`Only ${MAX_PETS_OUT} pets can be out at a time. Tap one to put it in your bag first.`, 3500);
+      this.refreshPets();
     } else if (kind === "perk" && id === "windCape") {
       // The cape can come off; moves you've learned are always yours.
       togglePerk("windCape");
@@ -5302,7 +5393,13 @@ export class Game {
 
   // --- Pets ---
   private refreshPets() {
-    const want = (["petPuppy", "petKitten", "petFox", "petDragon"] as const).filter((id) => hasUpgrade(id));
+    const want = petsOut();
+    // Pets put in your bag go away.
+    this.pets = this.pets.filter((pt) => {
+      if (want.includes(pt.id as UpgradeId)) return true;
+      pt.root.removeFromParent();
+      return false;
+    });
     for (const id of want) {
       if (this.pets.some((pt) => pt.id === id)) continue;
       const root = this.buildPet(id);
@@ -5363,7 +5460,7 @@ export class Game {
   }
 
   private updatePets(dt: number) {
-    if (!this.pets.length && ["petPuppy", "petKitten", "petFox", "petDragon"].some((id) => hasUpgrade(id as UpgradeId))) this.refreshPets();
+    if (this.pets.length !== petsOut().length) this.refreshPets();
     const p = this.player;
     const outside = this.area === "world";
     const now = this.now;

@@ -292,6 +292,37 @@ export function toggleTrinket(id: UpgradeId) {
   else off.add(id);
 }
 
+// --- Pets: only 2 follow you at a time; the rest wait in your bag ---------------
+
+export const PETS: UpgradeId[] = ["petPuppy", "petKitten", "petFox", "petDragon"];
+export const MAX_PETS_OUT = 2;
+
+/** Is this pet out following you (not waiting in your bag)? */
+export function petOut(id: UpgradeId): boolean {
+  return hasUpgrade(id) && !off.has(id);
+}
+
+export function petsOut(): UpgradeId[] {
+  return PETS.filter(petOut);
+}
+
+/** Take a pet out or put it in your bag. Returns false if 2 are already out. */
+export function togglePet(id: UpgradeId): boolean {
+  if (!hasUpgrade(id)) return false;
+  if (petOut(id)) {
+    off.add(id);
+    return true;
+  }
+  if (petsOut().length >= MAX_PETS_OUT) return false;
+  off.delete(id);
+  return true;
+}
+
+/** Any pets past the first 2 go into your bag. */
+function limitPets() {
+  for (const id of petsOut().slice(MAX_PETS_OUT)) off.add(id);
+}
+
 /** Is this upgrade working right now? Shoes only while worn, trinkets only while on. */
 export function upgradeActive(id: UpgradeId): boolean {
   if (SHOES.includes(id)) return shoes === id;
@@ -313,6 +344,11 @@ export function removeUpgrade(id: UpgradeId) {
 
 export function addUpgrade(id: UpgradeId) {
   owned[id] = upgradeCount(id) + 1;
+  // A new pet comes out if there's room, or waits in your bag.
+  if (PETS.includes(id)) {
+    off.delete(id);
+    if (petsOut().length > MAX_PETS_OUT) off.add(id);
+  }
   // New shoes go straight on your feet.
   if (SHOES.includes(id)) shoes = id;
 }
@@ -364,7 +400,8 @@ export function restoreUpgrades(value: unknown) {
   if (Array.isArray(saved.hats)) for (const h of saved.hats) if (HATS.some((x) => x.id === h)) hats.add(h);
   if (typeof saved.worn === "string" && (saved.worn === "" || hats.has(saved.worn as HatId))) worn = saved.worn as HatId | "";
   if (typeof saved.shoes === "string") wearShoes(saved.shoes as UpgradeId | "");
-  if (Array.isArray(saved.off)) for (const id of saved.off) if (TRINKETS.includes(id)) off.add(id);
+  if (Array.isArray(saved.off)) for (const id of saved.off) if (TRINKETS.includes(id) || PETS.includes(id)) off.add(id);
   if (Array.isArray(saved.suits)) for (const id of saved.suits) if (SUITS.some((x) => x.id === id)) suits.add(id);
   if (typeof saved.suitOn === "string") wearSuit(saved.suitOn as SuitId | "");
+  limitPets();
 }
