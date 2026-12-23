@@ -1115,10 +1115,14 @@ export class NinjaCat {
 
   // --- Guards -----------------------------------------------------------------------------------
 
+  /** Later levels get harder: 0 up to level 10, 1 by level 70. Guards walk faster and see farther. */
+  private get hard() { return clamp((this.levelIndex - 9) / 60, 0, 1); }
+  private sightRange() { return (this.sneaking ? 3.2 : 7.5) * (1 + this.hard * 0.4); }
+
   private canSee(d: Dog): boolean {
     if (this.hurtT > 0 && this.hearts === MAX_HEARTS && this.hurtT > 1.1) return false;
     const dx = this.pos.x - d.x, dz = this.pos.z - d.z, dist = Math.hypot(dx, dz);
-    const range = this.sneaking ? 3.2 : 7.5;
+    const range = this.sightRange();
     if (dist > range || this.pos.y - d.y > 2.4 || d.y - this.pos.y > 2) return false;
     if (Math.abs(angDiff(Math.atan2(dx, dz), d.facing)) > Math.PI / 4) return false;
     // Hiding behind crates and walls works.
@@ -1156,7 +1160,7 @@ export class NinjaCat {
         case "patrol": {
           const tx = d.toB ? d.bx : d.ax, tz = d.toB ? d.bz : d.az;
           if (d.t > 0) { d.facing += dt * 0.8 * Math.sin(this.now * 2); break; } // sniffing around
-          if (this.dogMove(d, tx, tz, 2.2, dt) < 0.1) { d.toB = !d.toB; d.t = 1.4; }
+          if (this.dogMove(d, tx, tz, 2.2 * (1 + this.hard * 0.6), dt) < 0.1) { d.toB = !d.toB; d.t = 1.4; }
           if (sees) this.spotted(d);
           break;
         }
@@ -1165,7 +1169,7 @@ export class NinjaCat {
           if (d.t <= 0) { d.state = "chase"; d.t = 3; }
           break;
         case "chase":
-          this.dogMove(d, this.pos.x, this.pos.z, 5.8, dt);
+          this.dogMove(d, this.pos.x, this.pos.z, 5.8 * (1 + this.hard * 0.35), dt);
           if (sees) d.t = 3;
           if (d.t <= 0 || toP > 14) { d.state = "search"; d.t = 2.5; this.setMark(d, "?"); }
           break;
@@ -1191,7 +1195,7 @@ export class NinjaCat {
       d.legs.forEach((l, i) => (l.rotation.x = moving ? Math.sin(d.walk + (i ? Math.PI : 0)) * 0.6 : 0));
       d.arm.rotation.x = d.state === "chase" ? -0.6 + Math.sin(this.now * 12) * 0.3 : moving ? Math.sin(d.walk) * 0.3 : 0;
       d.head.rotation.x = d.state === "patrol" && d.t > 0 ? 0.4 + Math.sin(this.now * 8) * 0.1 : 0;
-      const range = this.sneaking ? 3.2 : 7.5;
+      const range = this.sightRange();
       d.cone.scale.setScalar(range);
       d.cone.visible = d.state !== "dizzy";
       d.coneMat.color.setHex(d.state === "patrol" ? 0xffe84a : d.state === "search" ? 0xffa83a : 0xff3a3a);

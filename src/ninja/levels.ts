@@ -47,6 +47,9 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
     name, emoji, theme, killY: -12,
     build(k) {
       const r = rng(seed);
+      // How hard this level is, from 0 (level 10) to 1 (level 70): the seed is the level number.
+      const d = Math.min(1, Math.max(0, (seed - 10) / 60));
+      const extraDog = (chance: number) => d > chance;
       const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
       const c: Cursor = { x: 0, top: 0, edge: -4 };
       k.start(0, 0, 2);
@@ -56,13 +59,15 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
       const spots: (() => void)[] = [];
       const fishLine = (x: number, y: number, z0: number, z1: number, n: number) => k.fish([x, y + 0.8, z0], [x, y + 0.8, z1], n);
       pieces.forEach((p, i) => {
-        const cp = (x: number, top: number, z: number) => { if (i % 2 === 1 || p === "plaza" || p === "market") k.check(x, top, z); };
+        // Harder levels have fewer checkpoints.
+        const cp = (x: number, top: number, z: number) => { if (i % (d > 0.6 ? 3 : 2) === 1 || p === "plaza" || p === "market") k.check(x, top, z); };
         const top = c.top;
         if (p === "gap") {
-          const g = 2 + r() * 1.5, rise = c.top <= 0 ? pick([0, 1, 1.5]) : pick([-1, 0, 1, 1.5]);
+          const g = 2 + r() * 1.5 + d * 1.2, rise = c.top <= 0 ? pick([0, 1, 1.5]) : pick([-1, 0, 1, 1.5]);
           const zc = c.edge - g - 3, nt = top + rise, side = pick([-1, 1]), x = c.x;
-          k.box(x, nt, zc, 6, 6);
-          fishLine(x, nt, zc + 2, zc - 2, 3);
+          const size = 6 - d * 2.2;
+          k.box(x, nt, zc, size, size);
+          fishLine(x, nt, zc + 1.5, zc - 1.5, 3);
           cp(x, nt, zc + 2);
           spots.push(() => { k.box(x + side * 6.5, nt + 2, zc, 2, 2); k.bell(x + side * 6.5, nt + 3, zc); });
           c.top = nt; c.edge = zc - 3;
@@ -70,7 +75,7 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           let z = c.edge, t = top, x = c.x, mid: [number, number, number] = [0, 0, 0];
           for (let s = 0; s < 3; s++) {
             x = c.x + pick([-2.5, 0, 2.5]); t += 1; z -= 2 + 1.5;
-            k.box(x, t, z, 3, 3);
+            k.box(x, t, z, 3 - d * 0.9, 3 - d * 0.9);
             if (s === 1) mid = [x, t, z];
             z -= 1.5;
           }
@@ -83,6 +88,8 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           cp(x, top, near - 1);
           k.dog(x - 5, top, near - 4, x + 5, near - 4);
           k.dog(x + 5, top, near - 12, x - 5, near - 12);
+          if (extraDog(0.35)) k.dog(x - 6, top, near - 2, x - 6, near - 14);
+          if (extraDog(0.7)) k.dog(x + 6, top, near - 14, x + 6, near - 2);
           k.crate(x + 1, top, near - 8); k.crate(x + 4, top, near - 8); k.crate(x - 2, top, near - 1.6); k.crate(x + 2.5, top, near - 14.5);
           fishLine(x + 6, top, near - 2, near - 14, 5);
           for (const [lx, lz] of [[-6.5, -0.5], [6.5, -0.5], [-6.5, -15.5], [6.5, -15.5]]) k.lantern(x + lx, top, near + lz);
@@ -96,12 +103,13 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           k.hint(x + 3.5, top, e - 1, "Wall jump up! Go behind the post and press jump each time you touch a wall.", 2);
           k.check(x, top + H, e - 7.5);
           k.dog(x - 3, top + H, e - 11.5, x + 3, e - 11.5);
+          if (extraDog(0.55)) k.dog(x + 3.5, top + H, e - 8, x + 3.5, e - 13);
           fishLine(x - 3.5, top + H, e - 7, e - 13, 3);
           spots.push(() => k.bell(x, top + H * 0.6, e - 4.5));
           c.top = top + H; c.edge = e - 14;
         } else if (p === "mover") {
           const m = c.edge - 4, dx = pick([-5, 5]), x = c.x;
-          k.mover(x, top, m, 3, 3, dx, 0, 0, 3.5);
+          k.mover(x, top, m, 3 - d * 0.7, 3 - d * 0.7, dx, 0, 0, 3.5 * (1 - d * 0.3));
           const zc = m - 1.5 - 3 - 2;
           k.box(x + dx, top, zc, 4, 4);
           cp(x + dx, top, zc);
@@ -109,7 +117,7 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           c.x = x + dx; c.edge = zc - 2;
         } else if (p === "ride") {
           const m = c.edge - 4, x = c.x;
-          k.mover(x, top, m, 3, 3, 0, 0, -6, 4);
+          k.mover(x, top, m, 3 - d * 0.7, 3 - d * 0.7, 0, 0, -6, 4 * (1 - d * 0.3));
           const zc = m - 8.5 - 3;
           k.box(x, top, zc, 6, 6);
           cp(x, top, zc + 2);
@@ -117,23 +125,24 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           c.edge = zc - 3;
         } else if (p === "lift") {
           const m = c.edge - 4, x = c.x;
-          k.mover(x, top, m, 3, 3, 0, 4, 0, 3.5);
+          k.mover(x, top, m, 3 - d * 0.7, 3 - d * 0.7, 0, 4, 0, 3.5 * (1 - d * 0.3));
           const zc = m - 4 - 3;
           k.box(x, top + 4, zc, 6, 6);
           cp(x, top + 4, zc + 2);
           spots.push(() => k.bell(x + 2.5, top + 5.8, m));
           c.top = top + 4; c.edge = zc - 3;
         } else if (p === "dash") {
-          const e = c.edge, zc = e - 5 - 2, x = c.x;
-          k.box(x, top, zc, 4, 4);
+          const e = c.edge, zc = e - 5 - d * 1.5 - 2, x = c.x;
+          k.box(x, top, zc, 4 - d, 4 - d);
           k.hint(x, top, e + 1, "Big gap! Double jump, and dash with Shift (💨 on a phone).", 2);
           spots.push(() => k.bell(x, top + 2.2, e - 2.5));
           c.edge = zc - 2;
         } else if (p === "bridge") {
           const near = c.edge - 1.5, x = c.x;
-          k.box(x, top, near - 7, 3, 14);
+          k.box(x, top, near - 7, 3 - d * 0.8, 14);
           cp(x, top, near - 0.8);
           k.dog(x, top, near - 3, x, near - 12);
+          if (extraDog(0.5)) k.dog(x, top, near - 12.5, x, near - 4);
           fishLine(x, top, near - 2, near - 12, 4);
           spots.push(() => { k.box(x + 4.5, top + 1.5, near - 7, 2, 2); k.bell(x + 4.5, top + 2.5, near - 7); });
           c.edge = near - 14;
@@ -146,6 +155,7 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           k.dog(x - 5, top, near - 7, x + 5, near - 7);
           k.dog(x + 5, top, near - 15, x - 5, near - 15);
           k.dog(x - 5, top, near - 23, x + 5, near - 23);
+          if (extraDog(0.5)) k.dog(x + 8, top + 3, near - 5, x + 8, near - 25);
           for (const [cx, cz] of [[-3, -11], [3, -11], [0, -19], [-4, -19], [4, -3], [-3, -27]]) k.crate(x + cx, top, near + cz);
           fishLine(x - 8, top + 3, near - 5, near - 25, 6);
           spots.push(() => k.bell(x + 8, top + 4, near - 15));
@@ -155,7 +165,7 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           let z = c.edge, x = c.x, third: V3 = [0, 0, 0];
           for (let s = 0; s < 4; s++) {
             x = c.x + (s % 2 === 0 ? -3 : 3); z -= 2.5 + 1.5;
-            k.box(x, top, z, 3, 3);
+            k.box(x, top, z, 3 - d * 0.9, 3 - d * 0.9);
             if (s === 1) fishLine(x, top, z, z, 1);
             if (s === 2) third = [x, top, z];
             z -= 1.5;
@@ -169,10 +179,11 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           const x = c.x, rises = [0.5, 0.5, 0, -0.5, 0.5];
           let mid: V3 = [0, 0, 0];
           rises.forEach((rise, s) => {
-            t += rise; z -= 2.5 + 0.8;
-            k.box(x, t, z, 1.6, 1.6, 12);
+            const ps = 1.6 - d * 0.4;
+            t += rise; z -= 2.5 + d * 0.8 + ps / 2;
+            k.box(x, t, z, ps, ps, 12);
             if (s === 2) mid = [x, t, z];
-            z -= 0.8;
+            z -= ps / 2;
           });
           k.hint(x, top, c.edge + 1, "Skinny pillars! Little hops, and watch your shadow.", 2);
           const zc = z - 2.5 - 2.5;
@@ -189,6 +200,8 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           k.dog(x - 3.5, top, near - 5, x + 3.5, near - 5);
           k.dog(x + 3.5, top, near - 12, x - 3.5, near - 12);
           k.dog(x - 3.5, top, near - 19, x + 3.5, near - 19);
+          if (extraDog(0.4)) k.dog(x + 4, top, near - 2, x + 4, near - 22);
+          if (extraDog(0.75)) k.dog(x - 4, top, near - 22, x - 4, near - 2);
           for (const [cx, cz] of [[-2, -3], [2.5, -8.5], [-2.5, -8.5], [0, -15.5], [3, -21.5], [-3, -21.5]]) k.crate(x + cx, top, near + cz);
           fishLine(x - 4, top, near - 2, near - 22, 5);
           for (const [lx, lz] of [[-4.5, -0.5], [4.5, -0.5], [-4.5, -23.5], [4.5, -23.5]]) k.lantern(x + lx, top, near + lz);
@@ -282,7 +295,7 @@ const ALL_PIECES: Piece[] = ["gap", "steps", "plaza", "shaft", "mover", "ride", 
 
 const EVEN_MORE: Level[] = PLACES.map(([name, emoji, theme], i) => {
   const r = rng(1000 + i * 7);
-  const length = 6 + Math.floor((i / PLACES.length) * 6); // 6 pieces at first, up to 11
+  const length = 7 + Math.floor((i / PLACES.length) * 9); // 7 pieces at first, up to 15
   const pieces: Piece[] = [];
   while (pieces.length < length) {
     const p = ALL_PIECES[Math.floor(r() * ALL_PIECES.length)];
