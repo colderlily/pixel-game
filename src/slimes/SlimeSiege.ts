@@ -7,6 +7,7 @@ import { COLS, MAPS, ROWS, type SlimeMap } from "./maps";
 
 const T = 2; // one tile, in meters
 const START_HEARTS = 20;
+const HEAL_COST = 40;
 const SAVE_KEY = "slime-siege-save";
 const FONT = "'Trebuchet MS', system-ui, sans-serif";
 
@@ -821,6 +822,7 @@ export class SlimeSiege {
       if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); if (this.state === "play") this.startWave(); }
       else if (e.code === "Escape" || e.code === "KeyP") { if (this.state === "play") this.pause(); else if (this.state === "pause") this.resume(); }
       else if (e.code === "KeyF") this.toggleSpeed();
+      else if (e.code === "KeyH") this.fixCastle();
       else if (/^Digit[1-5]$/.test(e.code) && this.state === "play" && this.selected) {
         const t = this.towerAt(this.selected.c, this.selected.r);
         if (!t) this.build(TOWERS[Number(e.code.slice(5)) - 1]);
@@ -871,6 +873,7 @@ export class SlimeSiege {
     this.ui.toast = this.div({ position: "fixed", left: "50%", top: "70px", transform: "translateX(-50%)", maxWidth: "720px", padding: "12px 20px", borderRadius: "16px", background: "rgba(10,10,30,0.75)", color: "#fff", font: `800 20px ${FONT}`, textAlign: "center", pointerEvents: "none", opacity: "0", transition: "opacity 0.3s" });
     this.ui.controls = this.div({ position: "fixed", right: "14px", top: "12px", display: "none", gap: "8px" });
     this.button(this.ui.controls, "▶ Send wave", "#2a8a4a", () => this.startWave(), false, { minWidth: "0", padding: "10px 16px", fontSize: "18px" }).id = "ss-wave";
+    this.button(this.ui.controls, "❤️ Fix castle · 🪙40", "#c83a5a", () => this.fixCastle(), false, { minWidth: "0", padding: "10px 16px", fontSize: "18px" }).id = "ss-heal";
     this.button(this.ui.controls, "⏩ ×1", "#2a6ad8", () => this.toggleSpeed(), false, { minWidth: "0", padding: "10px 16px", fontSize: "18px" }).id = "ss-speed";
     this.button(this.ui.controls, "⏸", "#5a5a6a", () => this.pause(), false, { minWidth: "0", padding: "10px 16px", fontSize: "18px" });
     this.ui.panel = this.div({ position: "fixed", left: "50%", bottom: "14px", transform: "translateX(-50%)", display: "none", gap: "8px", padding: "10px", borderRadius: "18px", background: "rgba(10,10,30,0.8)", flexWrap: "wrap", justifyContent: "center", maxWidth: "96vw" });
@@ -879,6 +882,8 @@ export class SlimeSiege {
 
   private updateHud() {
     this.ui.hud.innerHTML = `❤️ ${Math.max(0, this.hearts)} &nbsp; 🪙 ${this.coins}<br><span style="font-size:18px">${this.map.emoji} ${this.map.name} · Wave ${this.wave} / ${this.map.waves}</span>`;
+    const heal = document.getElementById("ss-heal");
+    if (heal) heal.style.opacity = this.hearts < START_HEARTS && this.coins >= HEAL_COST ? "1" : "0.5";
     const w = document.getElementById("ss-wave") as HTMLButtonElement | null;
     if (w) {
       const canSend = !this.waveRunning && this.wave < this.map.waves;
@@ -921,6 +926,19 @@ export class SlimeSiege {
   }
   private floatToast(text: string) { this.toast(text, 1.2); }
 
+  /** Pay coins to fix your castle: +1 heart. */
+  private fixCastle() {
+    if (this.state !== "play") return;
+    if (this.hearts >= START_HEARTS) { this.toast("Your castle is already fully fixed! ❤️", 1.4); return; }
+    if (this.coins < HEAL_COST) { this.toast(`You need ${HEAL_COST} 🪙 to fix the castle.`, 1.4); return; }
+    this.coins -= HEAL_COST;
+    this.hearts++;
+    const end = this.path[this.path.length - 1];
+    this.puff(end.x, end.z, 0xff6a8a, 10);
+    this.jingle([660, 880], 0.08);
+    this.updateHud();
+  }
+
   private toggleSpeed() {
     this.speed = this.speed === 1 ? 2 : this.speed === 2 ? 3 : 1;
     const b = document.getElementById("ss-speed");
@@ -961,6 +979,7 @@ export class SlimeSiege {
       ⬆ Click a tower to upgrade it (U) or sell it (X). Each tower goes up to level 3.<br>
       ▶ Press <b>Space</b> to send the next wave. Sending it early gives bonus coins!<br>
       ⏩ Press <b>F</b> to speed up the game. Esc pauses.<br>
+      ❤️ Lost hearts? Press <b>❤️ Fix castle</b> (or H) to buy one back for ${HEAL_COST} coins.<br>
       🟢 Green slimes are easy. 🔵 Blue ones are fast. 🔴 Red ones are tough. 🟣 Purple ones split in two! 🟡 Gold ones give lots of coins.<br>
       👑 Watch out for the King Slime!<br>
       ⭐ Keep 15 hearts or more for 3 stars.</div>`, [["⬅ Back", "#5a5a6a", () => this.showTitle()]]);
