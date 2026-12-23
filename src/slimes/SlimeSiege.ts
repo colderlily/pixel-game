@@ -49,7 +49,7 @@ const SLIMES: Record<SlimeKind, SlimeInfo> = {
   king: { hp: 400, speed: 0.7, coins: 100, size: 1.3, color: 0x3ae8a8, harm: 10 },
 };
 interface Slime {
-  kind: SlimeKind; hp: number; max: number; d: number; speed: number; g: THREE.Group; body: THREE.Mesh; bar: THREE.Mesh; barBack: THREE.Mesh;
+  kind: SlimeKind; hp: number; max: number; d: number; route: number; speed: number; g: THREE.Group; body: THREE.Mesh; bar: THREE.Mesh; barBack: THREE.Mesh;
   slowT: number; slowBy: number; hop: number; dead: boolean; hitT: number;
 }
 interface Shot { m: THREE.Mesh; x: number; y: number; z: number; target?: Slime; tx: number; tz: number; speed: number; dmg: number; splash: number; t: number; from: [number, number] }
@@ -214,8 +214,9 @@ export class SlimeSiege {
 
   private map: SlimeMap = MAPS[0];
   private mapIndex = 0;
-  private path: { x: number; z: number }[] = [];
-  private pathLen = 0;
+  /** Every way to the castle: the main path first, then the extra ones that join it. */
+  private routes: { pts: { x: number; z: number }[]; len: number }[] = [];
+  private get path() { return this.routes[0].pts; }
   private blocked: boolean[][] = [];
   private towers: Tower[] = [];
   private slimes: Slime[] = [];
@@ -307,13 +308,15 @@ export class SlimeSiege {
     this.wave = 0;
     this.hearts = START_HEARTS;
     this.coins = 200;
+    this.fixes = 0;
+    this.fixedThisBreak = false;
     this.speed = 1;
     this.selected = undefined;
     this.scene.background = new THREE.Color(th.sky);
     this.scene.fog = new THREE.Fog(th.sky, 50, 120);
 
     // The ground: a checkerboard of grass, on a big island block.
-    const base = box(COLS * T + 4, 3, ROWS * T + 4, th.edge, 0, -1.5, 0);
+    const base = box(COLS * T + 4, 3, ROWS * T + 4, th.edge, 0, -1.55, 0);
     base.castShadow = false;
     this.world.add(base);
     const tile = new THREE.PlaneGeometry(T, T);
@@ -321,7 +324,9 @@ export class SlimeSiege {
     // The path: every tile between each pair of corners.
     const pathCells = new Set<string>();
     const cs = this.map.corners;
-    for (let k = 0; k + 1 < cs.length; k++) {
+    const routeCorners = [cs, ...this.map.extra.map((ex) => this.joinRoute(ex, cs))];
+    for (const rc of routeCorners) for (let k = 0; k + 1 < rc.length; k++) {
+      const cs = rc;
       const [c0, r0] = cs[k], [c1, r1] = cs[k + 1];
       const n = Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0));
       for (let s = 0; s <= n; s++) {
@@ -334,7 +339,7 @@ export class SlimeSiege {
         const onPath = pathCells.has(`${c},${r}`);
         const m = new THREE.Mesh(tile, toon(onPath ? th.path : (c + r) % 2 ? th.grass : th.grass2));
         m.rotation.x = -Math.PI / 2;
-        m.position.set(cellX(c), onPath ? 0.0 : 0.02, cellZ(r));
+        m.position.set(cellX(c), onPath ? 0.01 : 0.03, cellZ(r));
         m.receiveShadow = true;
         this.world.add(m);
         if (onPath) {
@@ -357,6 +362,18 @@ export class SlimeSiege {
       d.position.set(cellX(c), 0, cellZ(r));
       this.world.add(d);
     }
+    this.routes = routeCorners.map((rc) => {
+      const pts = rc.map(([c, r]) => ({ x: cellX(c), z: cellZ(r) }));
+      let len = 0;
+      for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
+      // A slime cave at the start of every path.
+      const cave = buildCave();
+      const p0 = pts[0], p1 = pts[1];
+      cave.position.set(p0.x - Math.sign(p1.x - p0.x) * 1.2, 0, p0.z - Math.sign(p1.z - p0.z) * 1.2);
+      cave.rotation.y = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+      this.world.add(cave);
+      return { pts, len };
+    });
     // Decorations around the edge of the island.
     for (let k = 0; k < 30; k++) {
       const side = Math.floor(Math.random() * 4);
@@ -368,14 +385,6 @@ export class SlimeSiege {
       if (!this.nearPathPoint(x, z, 2.5)) this.world.add(d);
     }
     // The path the slimes walk, in meters.
-    this.path = cs.map(([c, r]) => ({ x: cellX(c), z: cellZ(r) }));
-    this.pathLen = 0;
-    for (let k = 1; k < this.path.length; k++) this.pathLen += Math.hypot(this.path[k].x - this.path[k - 1].x, this.path[k].z - this.path[k - 1].z);
-    const cave = buildCave();
-    const p0 = this.path[0], p1 = this.path[1];
-    cave.position.set(p0.x - Math.sign(p1.x - p0.x) * 1.2, 0, p0.z - Math.sign(p1.z - p0.z) * 1.2);
-    cave.rotation.y = Math.atan2(p1.x - p0.x, p1.z - p0.z);
-    this.world.add(cave);
     const end = this.path[this.path.length - 1], prev = this.path[this.path.length - 2];
     const castle = buildCastle();
     castle.position.set(end.x, 0, end.z);
@@ -385,9 +394,24 @@ export class SlimeSiege {
     this.updateHud();
   }
 
+  /** An extra path, followed by the rest of the main path from where it joins. */
+  private joinRoute(extra: [number, number][], main: [number, number][]): [number, number][] {
+    const [jc, jr] = extra[extra.length - 1];
+    for (let k = 0; k + 1 < main.length; k++) {
+      const [c0, r0] = main[k], [c1, r1] = main[k + 1];
+      const onSeg = (c0 === c1 && jc === c0 && jr >= Math.min(r0, r1) && jr <= Math.max(r0, r1)) || (r0 === r1 && jr === r0 && jc >= Math.min(c0, c1) && jc <= Math.max(c0, c1));
+      if (!onSeg) continue;
+      const rest = main.slice(k + 1);
+      if (rest.length && rest[0][0] === jc && rest[0][1] === jr) rest.shift();
+      return [...extra, ...rest];
+    }
+    return [...extra, main[main.length - 1]];
+  }
+
   private nearPathPoint(x: number, z: number, r: number) {
-    for (let k = 1; k < this.path.length; k++) {
-      const a = this.path[k - 1], b = this.path[k];
+    if (!this.routes.length) return false;
+    for (const route of this.routes) for (let k = 1; k < route.pts.length; k++) {
+      const a = route.pts[k - 1], b = route.pts[k];
       const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz || 1;
       const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / L, 0, 1);
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < r) return true;
@@ -396,12 +420,13 @@ export class SlimeSiege {
   }
 
   /** Where a slime is after walking `d` meters down the path. */
-  private along(d: number): { x: number; z: number; dir: number } {
+  private along(d: number, route = 0): { x: number; z: number; dir: number } {
     let left = d;
-    for (let k = 1; k < this.path.length; k++) {
-      const a = this.path[k - 1], b = this.path[k];
-      const L = Math.hypot(b.x - a.x, b.z - a.z);
-      if (left <= L || k === this.path.length - 1) {
+    const pts = this.routes[route].pts;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k];
+      const L = Math.hypot(b.x - a.x, b.z - a.z) || 0.001;
+      if (left <= L || k === pts.length - 1) {
         const t = clamp(left / L, 0, 1);
         return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, dir: Math.atan2(b.x - a.x, b.z - a.z) };
       }
@@ -443,25 +468,26 @@ export class SlimeSiege {
     this.waveTime = 0;
     this.waveRunning = true;
     this.wave++;
+    this.fixedThisBreak = false;
     this.beep(300, 600, 0.3, "square", 0.04);
     if (kinds.includes("king")) this.toast("👑 THE KING SLIME IS COMING! 👑", 3);
     else this.toast(`🟢 Wave ${this.wave} of ${this.map.waves}!`, 1.6);
     this.updateHud();
   }
 
-  private spawn(kind: SlimeKind, d = 0) {
+  private spawn(kind: SlimeKind, d = 0, route = Math.floor(Math.random() * this.routes.length)) {
     const info = SLIMES[kind];
     const scale = (1 + (this.wave - 1) * 0.3) * (1 + this.mapIndex * 0.3);
     const hp = kind === "king" ? info.hp * (1 + this.mapIndex * 0.15) : info.hp * scale;
     const { g, body, bar, barBack } = buildSlime(kind);
     this.world.add(g);
-    const s: Slime = { kind, hp, max: hp, d, speed: info.speed * T * 0.5, g, body, bar, barBack, slowT: 0, slowBy: 1, hop: Math.random() * 6, dead: false, hitT: 0 };
+    const s: Slime = { kind, hp, max: hp, d, route, speed: info.speed * T * 0.5, g, body, bar, barBack, slowT: 0, slowBy: 1, hop: Math.random() * 6, dead: false, hitT: 0 };
     this.slimes.push(s);
     this.placeSlime(s);
   }
 
   private placeSlime(s: Slime) {
-    const p = this.along(s.d);
+    const p = this.along(s.d, s.route);
     const size = SLIMES[s.kind].size;
     const h = Math.abs(Math.sin(s.hop)) * size * 0.6;
     s.g.position.set(p.x, size + h, p.z);
@@ -493,8 +519,8 @@ export class SlimeSiege {
     this.beep(s.kind === "gold" ? 900 : 500, 200, 0.15, "sine", 0.05);
     if (s.kind === "gold") this.floatToast(`Gold slime! +${info.coins} 🪙`);
     // Purple slimes split in two!
-    if (s.kind === "purple") { this.spawn("mini", s.d + 0.3); this.spawn("mini", Math.max(0, s.d - 0.3)); }
-    if (s.kind === "king") { for (let i = 0; i < 6; i++) this.spawn("mini", Math.max(0, s.d - i * 0.4)); this.toast("👑 You beat the King Slime! 👑", 3); }
+    if (s.kind === "purple") { this.spawn("mini", s.d + 0.3, s.route); this.spawn("mini", Math.max(0, s.d - 0.3), s.route); }
+    if (s.kind === "king") { for (let i = 0; i < 6; i++) this.spawn("mini", Math.max(0, s.d - i * 0.4), s.route); this.toast("👑 You beat the King Slime! 👑", 3); }
     s.g.removeFromParent();
     this.updateHud();
   }
@@ -560,7 +586,7 @@ export class SlimeSiege {
     const near = this.inRange(t, info.range[L]);
     if (!near.length) return;
     // Aim at the slime that is furthest along the path.
-    near.sort((a, b) => b.d - a.d);
+    near.sort((a, b) => (this.routes[a.route].len - a.d) - (this.routes[b.route].len - b.d));
     const first = near[0];
     if (info.kind !== "frost" && info.kind !== "flame") t.head.rotation.y = Math.atan2(first.g.position.x - t.x, first.g.position.z - t.z);
     if (t.cool > 0) return;
@@ -575,7 +601,7 @@ export class SlimeSiege {
       const m = ball(0.18, 0x2a2a2a);
       this.scene.add(m);
       // Aim a little ahead of the slime.
-      const ahead = this.along(first.d + first.speed * first.slowBy * 0.5);
+      const ahead = this.along(first.d + first.speed * first.slowBy * 0.5, first.route);
       this.shots.push({ m, x: t.x, y: top, z: t.z, tx: ahead.x, tz: ahead.z, speed: 10, dmg: info.dmg[L], splash: 1.1 * T, t: 0, from: [t.x, t.z] });
       this.beep(150, 60, 0.2, "sawtooth", 0.05);
     } else if (info.kind === "frost") {
@@ -731,7 +757,7 @@ export class SlimeSiege {
       const v = s.speed * s.slowBy;
       s.d += v * dt;
       s.hop += dt * (5 + v);
-      if (s.d >= this.pathLen) {
+      if (s.d >= this.routes[s.route].len) {
         s.dead = true;
         s.g.removeFromParent();
         this.hearts -= SLIMES[s.kind].harm;
@@ -883,7 +909,11 @@ export class SlimeSiege {
   private updateHud() {
     this.ui.hud.innerHTML = `❤️ ${Math.max(0, this.hearts)} &nbsp; 🪙 ${this.coins}<br><span style="font-size:18px">${this.map.emoji} ${this.map.name} · Wave ${this.wave} / ${this.map.waves}</span>`;
     const heal = document.getElementById("ss-heal");
-    if (heal) heal.style.opacity = this.hearts < START_HEARTS && this.coins >= HEAL_COST ? "1" : "0.5";
+    if (heal) {
+      const can = this.hearts < START_HEARTS && !this.waveRunning && this.slimes.length === 0 && !this.fixedThisBreak && this.coins >= this.healCost();
+      heal.style.opacity = can ? "1" : "0.5";
+      heal.innerHTML = this.fixedThisBreak ? "❤️ Fixed!" : `❤️ Fix castle · 🪙${this.healCost()}`;
+    }
     const w = document.getElementById("ss-wave") as HTMLButtonElement | null;
     if (w) {
       const canSend = !this.waveRunning && this.wave < this.map.waves;
@@ -926,13 +956,23 @@ export class SlimeSiege {
   }
   private floatToast(text: string) { this.toast(text, 1.2); }
 
-  /** Pay coins to fix your castle: +1 heart. */
+  /** Fixing gets pricier every time you do it. */
+  private healCost() { return HEAL_COST + this.fixes * 30; }
+  private fixes = 0;
+  private fixedThisBreak = false;
+
+  /** Between waves (once per break), pay coins to fix your castle: +2 hearts. */
   private fixCastle() {
     if (this.state !== "play") return;
     if (this.hearts >= START_HEARTS) { this.toast("Your castle is already fully fixed! ❤️", 1.4); return; }
-    if (this.coins < HEAL_COST) { this.toast(`You need ${HEAL_COST} 🪙 to fix the castle.`, 1.4); return; }
-    this.coins -= HEAL_COST;
-    this.hearts++;
+    if (this.waveRunning || this.slimes.length > 0) { this.toast("You can only fix the castle between waves, when no slimes are around!", 2); return; }
+    if (this.fixedThisBreak) { this.toast("You already fixed the castle this break. Beat the next wave first!", 2); return; }
+    const cost = this.healCost();
+    if (this.coins < cost) { this.toast(`You need ${cost} 🪙 to fix the castle.`, 1.4); return; }
+    this.coins -= cost;
+    this.hearts = Math.min(START_HEARTS, this.hearts + 2);
+    this.fixes++;
+    this.fixedThisBreak = true;
     const end = this.path[this.path.length - 1];
     this.puff(end.x, end.z, 0xff6a8a, 10);
     this.jingle([660, 880], 0.08);
@@ -979,7 +1019,7 @@ export class SlimeSiege {
       ⬆ Click a tower to upgrade it (U) or sell it (X). Each tower goes up to level 3.<br>
       ▶ Press <b>Space</b> to send the next wave. Sending it early gives bonus coins!<br>
       ⏩ Press <b>F</b> to speed up the game. Esc pauses.<br>
-      ❤️ Lost hearts? Press <b>❤️ Fix castle</b> (or H) to buy one back for ${HEAL_COST} coins.<br>
+      ❤️ Lost hearts? Between waves, press <b>❤️ Fix castle</b> (or H) to get 2 back. Only once per break, and it costs more each time!<br>
       🟢 Green slimes are easy. 🔵 Blue ones are fast. 🔴 Red ones are tough. 🟣 Purple ones split in two! 🟡 Gold ones give lots of coins.<br>
       👑 Watch out for the King Slime!<br>
       ⭐ Keep 15 hearts or more for 3 stars.</div>`, [["⬅ Back", "#5a5a6a", () => this.showTitle()]]);
