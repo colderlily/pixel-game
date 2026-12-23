@@ -353,15 +353,6 @@ export class SlimeSiege {
         }
       }
     }
-    // Trees and things on some grass tiles (you can't build there).
-    for (let k = 0; k < 14; k++) {
-      const c = Math.floor(Math.random() * COLS), r = Math.floor(Math.random() * ROWS);
-      if (this.blocked[c][r]) continue;
-      this.blocked[c][r] = true;
-      const d = buildDeco(th.deco, th.decoColor);
-      d.position.set(cellX(c), 0, cellZ(r));
-      this.world.add(d);
-    }
     this.routes = routeCorners.map((rc) => {
       const pts = rc.map(([c, r]) => ({ x: cellX(c), z: cellZ(r) }));
       let len = 0;
@@ -839,7 +830,7 @@ export class SlimeSiege {
       if (!cell) { this.selected = undefined; this.showPanel(); return; }
       this.hover = cell;
       this.selected = this.selected && this.selected.c === cell.c && this.selected.r === cell.r ? undefined : cell;
-      if (this.selected && this.blocked[cell.c][cell.r]) { this.toast("You can't build on the path or on trees.", 1.4); this.selected = undefined; }
+      if (this.selected && this.blocked[cell.c][cell.r]) { this.toast("You can't build on the path.", 1.4); this.selected = undefined; }
       this.showPanel();
       this.showCursor();
     });
