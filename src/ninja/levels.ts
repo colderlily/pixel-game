@@ -34,7 +34,7 @@ const NIGHT: Theme = { sky: 0x0a1030, horizon: 0x3a3a7a, fog: 0x1a2050, top: 0x8
 // --- Built levels ---------------------------------------------------------------------------------
 // These levels are snapped together from pieces that are always possible to beat.
 
-type Piece = "gap" | "steps" | "plaza" | "shaft" | "mover" | "ride" | "lift" | "dash" | "bridge" | "market";
+type Piece = "gap" | "steps" | "plaza" | "shaft" | "mover" | "ride" | "lift" | "dash" | "bridge" | "market" | "zigzag" | "pillars" | "gauntlet";
 interface Cursor { x: number; top: number; edge: number }
 
 function rng(seed: number) {
@@ -150,6 +150,50 @@ function built(name: string, emoji: string, theme: Theme, pieces: Piece[], seed:
           fishLine(x - 8, top + 3, near - 5, near - 25, 6);
           spots.push(() => k.bell(x + 8, top + 4, near - 15));
           c.edge = near - 30;
+        } else if (p === "zigzag") {
+          // Four little roofs, hopping left, right, left, right.
+          let z = c.edge, x = c.x, third: V3 = [0, 0, 0];
+          for (let s = 0; s < 4; s++) {
+            x = c.x + (s % 2 === 0 ? -3 : 3); z -= 2.5 + 1.5;
+            k.box(x, top, z, 3, 3);
+            if (s === 1) fishLine(x, top, z, z, 1);
+            if (s === 2) third = [x, top, z];
+            z -= 1.5;
+          }
+          cp(x, top, z + 1.5);
+          spots.push(() => k.bell(third[0], third[1] + 2.2, third[2]));
+          c.x = x; c.edge = z;
+        } else if (p === "pillars") {
+          // Skinny pillars: careful hops!
+          let z = c.edge, t = top;
+          const x = c.x, rises = [0.5, 0.5, 0, -0.5, 0.5];
+          let mid: V3 = [0, 0, 0];
+          rises.forEach((rise, s) => {
+            t += rise; z -= 2.5 + 0.8;
+            k.box(x, t, z, 1.6, 1.6, 12);
+            if (s === 2) mid = [x, t, z];
+            z -= 0.8;
+          });
+          k.hint(x, top, c.edge + 1, "Skinny pillars! Little hops, and watch your shadow.", 2);
+          const zc = z - 2.5 - 2.5;
+          k.box(x, t, zc, 5, 5);
+          cp(x, t, zc + 1);
+          fishLine(x, t, zc + 1.5, zc - 1.5, 2);
+          spots.push(() => k.bell(mid[0], mid[1] + 2.2, mid[2]));
+          c.top = t; c.edge = zc - 2.5;
+        } else if (p === "gauntlet") {
+          // A long street with guards walking across it. Hide behind the crates!
+          const near = c.edge - 2, x = c.x;
+          k.box(x, top, near - 12, 10, 24);
+          cp(x, top, near - 1);
+          k.dog(x - 3.5, top, near - 5, x + 3.5, near - 5);
+          k.dog(x + 3.5, top, near - 12, x - 3.5, near - 12);
+          k.dog(x - 3.5, top, near - 19, x + 3.5, near - 19);
+          for (const [cx, cz] of [[-2, -3], [2.5, -8.5], [-2.5, -8.5], [0, -15.5], [3, -21.5], [-3, -21.5]]) k.crate(x + cx, top, near + cz);
+          fishLine(x - 4, top, near - 2, near - 22, 5);
+          for (const [lx, lz] of [[-4.5, -0.5], [4.5, -0.5], [-4.5, -23.5], [4.5, -23.5]]) k.lantern(x + lx, top, near + lz);
+          spots.push(() => { k.box(x + 7.5, top + 2, near - 12, 2, 2); k.bell(x + 7.5, top + 3, near - 12); });
+          c.edge = near - 24;
         }
       });
       // Three gold balls, spread out over the level.
@@ -177,7 +221,75 @@ const MORE: Level[] = [
   built("Starlight Rooftops", "⭐", { sky: 0x050820, horizon: 0x3a2a7a, fog: 0x14103a, top: 0x3a5aa8, side: 0x3a3a5a, wall: 0xd8d8f0, moon: 0xfff8d8 }, ["market", "shaft", "plaza", "mover", "ride", "bridge"], 18, 8),
   built("Volcano Dojo", "🌋", { sky: 0x200808, horizon: 0xa83a1a, fog: 0x401410, top: 0x3a2a2a, side: 0x5a2a1a, wall: 0xd8a87a, moon: 0xffa87a, petals: 0xff6a2a }, ["gap", "plaza", "shaft", "mover", "dash", "lift", "bridge", "plaza"], 19, 10),
   built("Sky Fortress", "🏰", { sky: 0x0a1030, horizon: 0x5a7ab8, fog: 0x2a3a6a, top: 0x6a6a8a, side: 0x8a8aa8, wall: 0xe8e8f8, moon: 0xffffff }, ["steps", "market", "shaft", "ride", "plaza", "shaft", "mover", "dash", "bridge"], 20, 10),
+  built("Koi Pond Gardens", "🐟", { sky: 0x0a1a28, horizon: 0x2a6a6a, fog: 0x14303a, top: 0x6aa84a, side: 0x4a3a2a, wall: 0xe8d8b8, moon: 0xf0fff0 }, ["zigzag", "plaza", "gap", "pillars", "ride", "shaft"], 21, 8),
+  built("Paper Lantern Alley", "🏮", { sky: 0x1a0814, horizon: 0x9a3a2a, fog: 0x3a1420, top: 0xb84a2a, side: 0x5a2a2a, wall: 0xf0e0c0, moon: 0xffd0a0 }, ["gauntlet", "zigzag", "shaft", "mover", "steps", "dash"], 22, 9),
+  built("Misty Mountain Pass", "🏔️", { sky: 0x18202a, horizon: 0x6a7a8a, fog: 0x4a5a6a, top: 0x8a9a8a, side: 0x5a5a5a, wall: 0xc8c8c8, moon: 0xffffff, snow: true }, ["steps", "pillars", "lift", "plaza", "zigzag", "shaft", "gap"], 23, 9),
+  built("Firefly Swamp", "✨", { sky: 0x081410, horizon: 0x2a4a2a, fog: 0x10241a, top: 0x4a6a3a, side: 0x3a3a2a, wall: 0x8a9a6a, moon: 0xe8ffb8, petals: 0xd8ff6a }, ["gap", "zigzag", "bridge", "pillars", "mover", "plaza", "dash"], 24, 9),
+  built("Golden Temple", "🛕", { sky: 0x1a1008, horizon: 0x8a6a2a, fog: 0x3a2a10, top: 0xe8b84a, side: 0x8a5a2a, wall: 0xf8e0a0, moon: 0xfff0c0 }, ["plaza", "shaft", "gauntlet", "lift", "pillars", "ride", "shaft"], 25, 10),
+  built("Rainy Rooftops", "🌧️", { sky: 0x0a1018, horizon: 0x3a4a5a, fog: 0x1a2430, top: 0x4a5a7a, side: 0x3a3a4a, wall: 0xb8c0d0, moon: 0xd8e0f0, petals: 0x9ab8ff }, ["zigzag", "dash", "market", "mover", "pillars", "shaft", "bridge"], 26, 10),
+  built("Dragon Gate", "🐉", { sky: 0x18080a, horizon: 0x8a2a2a, fog: 0x3a1014, top: 0xc83a2a, side: 0x5a2a1a, wall: 0xe8c89a, moon: 0xffb88a }, ["gap", "gauntlet", "shaft", "zigzag", "lift", "dash", "plaza", "pillars"], 27, 10),
+  built("Aurora Ice Palace", "🌌", { sky: 0x050a20, horizon: 0x2a8a8a, fog: 0x0a2030, top: 0xd8f8ff, side: 0x6a8ab8, wall: 0xa8f0e8, moon: 0xffffff, snow: true }, ["steps", "ride", "pillars", "shaft", "market", "zigzag", "lift", "dash"], 28, 11),
+  built("Shadow Clan Hideout", "🌑", { sky: 0x050508, horizon: 0x2a2a3a, fog: 0x0a0a14, top: 0x3a3a4a, side: 0x1a1a2a, wall: 0x7a7a9a, moon: 0xc8c8ff }, ["gauntlet", "shaft", "pillars", "plaza", "mover", "zigzag", "shaft", "bridge"], 29, 11),
+  built("Moon Tower", "🌕", { sky: 0x080a28, horizon: 0x4a4a9a, fog: 0x14184a, top: 0xc8c8e8, side: 0x5a5a8a, wall: 0xf0f0ff, moon: 0xfffff0 }, ["zigzag", "lift", "shaft", "pillars", "gauntlet", "lift", "shaft", "dash", "pillars", "plaza"], 30, 12),
 ];
+
+// --- Even more levels: made from a list of places, getting longer and harder as you go ---------
+
+const PLACES: [string, string, Theme][] = [
+  ["Cherry Creek", "🍒", { sky: 0x1a0a18, horizon: 0x8a3a5a, fog: 0x3a1a2a, top: 0xd84a6a, side: 0x5a3a3a, wall: 0xf8e0e8, moon: 0xffe8f0, petals: 0xff8ab8 }],
+  ["Owl Woods", "🦉", { sky: 0x0a140a, horizon: 0x3a5a3a, fog: 0x142014, top: 0x5a7a3a, side: 0x4a3a2a, wall: 0xa89a7a, moon: 0xf0f0c8 }],
+  ["Rice Terraces", "🌾", { sky: 0x101a10, horizon: 0x6a8a3a, fog: 0x2a3a1a, top: 0x9ac84a, side: 0x6a5a3a, wall: 0xe8e0b0, moon: 0xfff8d0 }],
+  ["Teahouse Roofs", "🍵", { sky: 0x0a1414, horizon: 0x3a6a5a, fog: 0x142a24, top: 0x4a8a6a, side: 0x4a3a2a, wall: 0xe0e8d0, moon: 0xe8fff0 }],
+  ["Fox Shrine", "🦊", { sky: 0x1a0c08, horizon: 0x9a4a1a, fog: 0x3a1a0a, top: 0xe86a2a, side: 0x5a2a1a, wall: 0xf8d8b0, moon: 0xffd8a8, petals: 0xffa84a }],
+  ["Bubble Bay", "🫧", { sky: 0x081428, horizon: 0x2a6a9a, fog: 0x10284a, top: 0x6ab8e8, side: 0x3a4a6a, wall: 0xd8f0ff, moon: 0xf0faff, petals: 0xc8f0ff }],
+  ["Sunset Docks", "🌅", { sky: 0x200a10, horizon: 0xc85a2a, fog: 0x4a1a14, top: 0x9a6a4a, side: 0x5a3a2a, wall: 0xf0c8a0, moon: 0xffc080 }],
+  ["Pine Ridge", "🌲", { sky: 0x0a1418, horizon: 0x2a4a4a, fog: 0x142428, top: 0x3a6a4a, side: 0x3a3a2a, wall: 0x8aa88a, moon: 0xe8f8ff, snow: true }],
+  ["Candy Castle", "🍭", { sky: 0x1a0a28, horizon: 0x9a4ab8, fog: 0x3a1a48, top: 0xff8ad8, side: 0x8a4a9a, wall: 0xfff0f8, moon: 0xfff0ff, petals: 0xffc8f0 }],
+  ["Iron Forge", "⚒️", { sky: 0x140a08, horizon: 0x6a3a1a, fog: 0x2a1408, top: 0x5a5a6a, side: 0x3a2a2a, wall: 0xa89888, moon: 0xffa860 }],
+  ["Cloud Garden", "🌤️", { sky: 0x0a1848, horizon: 0x6a8ad8, fog: 0x2a4a8a, top: 0xf8f8ff, side: 0xc8d8f0, wall: 0xffffff, moon: 0xffffff, petals: 0xffffff }],
+  ["Jade Palace", "🟢", { sky: 0x081a10, horizon: 0x2a8a5a, fog: 0x0a3020, top: 0x3ac88a, side: 0x2a5a3a, wall: 0xd8f8e0, moon: 0xe0ffe8 }],
+  ["Spider Cave", "🕷️", { sky: 0x050508, horizon: 0x2a1a2a, fog: 0x0a050a, top: 0x4a3a4a, side: 0x2a1a2a, wall: 0x6a5a6a, moon: 0xd8c8ff }],
+  ["Pumpkin Patch", "🎃", { sky: 0x140808, horizon: 0x8a4a0a, fog: 0x2a1408, top: 0xe8802a, side: 0x4a2a1a, wall: 0x6a8a3a, moon: 0xffd080, petals: 0xffa040 }],
+  ["Windmill Hills", "🌬️", { sky: 0x0a1428, horizon: 0x4a6a9a, fog: 0x1a2a48, top: 0x7ab85a, side: 0x5a4a3a, wall: 0xf0f0e8, moon: 0xffffff }],
+  ["Coral Reef City", "🐠", { sky: 0x041428, horizon: 0x1a6a8a, fog: 0x08243a, top: 0xff8a6a, side: 0x3a4a6a, wall: 0xffd8c8, moon: 0xd8ffff, petals: 0x8affff }],
+  ["Desert Fort", "🏜️", { sky: 0x1a1008, horizon: 0xa8783a, fog: 0x3a2810, top: 0xe8c87a, side: 0x9a7a4a, wall: 0xf8e8c0, moon: 0xfff0d0 }],
+  ["Tiger Temple", "🐯", { sky: 0x180c04, horizon: 0x9a5a1a, fog: 0x34200a, top: 0xf0a02a, side: 0x3a2a1a, wall: 0xfff0d8, moon: 0xffe0a0 }],
+  ["Glow Mushroom Forest", "🍄", { sky: 0x08051a, horizon: 0x4a2a8a, fog: 0x140a2a, top: 0xa84ae8, side: 0x3a2a4a, wall: 0x8affd8, moon: 0xd8a8ff, petals: 0x8affd8 }],
+  ["Bell Tower", "🔔", { sky: 0x0a0a1a, horizon: 0x4a4a7a, fog: 0x1a1a30, top: 0x8a6a4a, side: 0x4a3a3a, wall: 0xe8d8c0, moon: 0xfff8e0 }],
+  ["Penguin Glacier", "🐧", { sky: 0x0a1428, horizon: 0x8ab8e8, fog: 0x4a6a9a, top: 0xffffff, side: 0x8ab8e8, wall: 0xd8f8ff, moon: 0xffffff, snow: true }],
+  ["Silk Road", "🐫", { sky: 0x1a100a, horizon: 0x8a5a3a, fog: 0x3a2014, top: 0xc8906a, side: 0x6a4a3a, wall: 0xe8c0a0, moon: 0xffe0c0 }],
+  ["Thunder Dojo", "🥋", { sky: 0x08081a, horizon: 0x3a3a8a, fog: 0x10102a, top: 0x6a5a8a, side: 0x3a3a4a, wall: 0xfff8a0, moon: 0xffff80 }],
+  ["Rainbow Falls", "🌈", { sky: 0x0a1030, horizon: 0x5a8ad8, fog: 0x1a2a5a, top: 0x8ad86a, side: 0x5a5a7a, wall: 0xffffff, moon: 0xffffff, petals: 0xff8ad8 }],
+  ["Ninja Academy", "🎓", { sky: 0x100a18, horizon: 0x5a3a6a, fog: 0x201428, top: 0x6a4a3a, side: 0x3a2a2a, wall: 0xe8e0d0, moon: 0xfff0d8 }],
+  ["Floating Islands", "🏝️", { sky: 0x081438, horizon: 0x4a7ac8, fog: 0x1a3070, top: 0x6ac85a, side: 0x7a5a3a, wall: 0xe8f0ff, moon: 0xffffff }],
+  ["Ruby Mines", "❤️", { sky: 0x140408, horizon: 0x6a1a2a, fog: 0x280810, top: 0xe83a4a, side: 0x3a2a2a, wall: 0xff8a9a, moon: 0xffa8b8 }],
+  ["Owl Clock Tower", "🕰️", { sky: 0x0a0a14, horizon: 0x5a4a3a, fog: 0x1a1810, top: 0xa8885a, side: 0x5a4a3a, wall: 0xf0e0b8, moon: 0xfff0c0 }],
+  ["Stormy Sea Ship", "🏴‍☠️", { sky: 0x050a14, horizon: 0x2a3a5a, fog: 0x0a1428, top: 0x7a5a3a, side: 0x4a3a2a, wall: 0xd8c8a8, moon: 0xd8e8ff }],
+  ["Moon Rabbit Garden", "🐇", { sky: 0x080a20, horizon: 0x4a4a8a, fog: 0x14183a, top: 0xe8e8f8, side: 0x6a6a8a, wall: 0xfff8f0, moon: 0xfffff8, petals: 0xffffff }],
+  ["Lava Lake", "🔥", { sky: 0x200404, horizon: 0xc83a0a, fog: 0x4a0a04, top: 0x2a1a1a, side: 0x6a1a0a, wall: 0xffa84a, moon: 0xff8a3a, petals: 0xff6a1a }],
+  ["Crane Lake", "🦢", { sky: 0x0a141a, horizon: 0x3a6a7a, fog: 0x142a30, top: 0x9ac8c8, side: 0x4a5a5a, wall: 0xf8ffff, moon: 0xf8ffff }],
+  ["Emperor's Garden", "👑", { sky: 0x14080a, horizon: 0x8a3a4a, fog: 0x30141a, top: 0xd8a83a, side: 0x6a2a2a, wall: 0xfff0d0, moon: 0xffe8b0, petals: 0xffd84a }],
+  ["Frozen Waterfall", "❄️", { sky: 0x0a1020, horizon: 0x6a8ab8, fog: 0x2a3a5a, top: 0xe8f8ff, side: 0x7a9ab8, wall: 0xb8e8ff, moon: 0xffffff, snow: true }],
+  ["Starfall Valley", "🌠", { sky: 0x04041a, horizon: 0x3a2a7a, fog: 0x0a0a2a, top: 0x5a4aa8, side: 0x2a2a4a, wall: 0xfff8c8, moon: 0xfffff0, petals: 0xfff8a0 }],
+  ["Samurai Bridge", "⚔️", { sky: 0x100808, horizon: 0x6a3a2a, fog: 0x281410, top: 0x9a3a2a, side: 0x4a2a1a, wall: 0xe8d0b0, moon: 0xffd8b8 }],
+  ["Echo Canyon", "🪨", { sky: 0x140c08, horizon: 0x8a5a3a, fog: 0x2a1a10, top: 0xb87a4a, side: 0x6a4a2a, wall: 0xd8a87a, moon: 0xffe0c0 }],
+  ["Phoenix Peak", "🐦‍🔥", { sky: 0x1a0604, horizon: 0xd85a1a, fog: 0x401408, top: 0xff8a2a, side: 0x6a2a1a, wall: 0xffd88a, moon: 0xffc06a, petals: 0xffb03a }],
+  ["Ghost Ship", "⛵", { sky: 0x05080a, horizon: 0x2a4a4a, fog: 0x0a1414, top: 0x4a5a5a, side: 0x2a3a3a, wall: 0x9ad8c8, moon: 0xc8fff0 }],
+  ["Heaven's Gate", "🌟", { sky: 0x0a1040, horizon: 0x8a8ae8, fog: 0x2a2a7a, top: 0xfff0b0, side: 0xd8d8f8, wall: 0xffffff, moon: 0xffffff, petals: 0xfff8c8 }],
+];
+
+const ALL_PIECES: Piece[] = ["gap", "steps", "plaza", "shaft", "mover", "ride", "lift", "dash", "bridge", "market", "zigzag", "pillars", "gauntlet"];
+
+const EVEN_MORE: Level[] = PLACES.map(([name, emoji, theme], i) => {
+  const r = rng(1000 + i * 7);
+  const length = 6 + Math.floor((i / PLACES.length) * 6); // 6 pieces at first, up to 11
+  const pieces: Piece[] = [];
+  while (pieces.length < length) {
+    const p = ALL_PIECES[Math.floor(r() * ALL_PIECES.length)];
+    if (p !== pieces[pieces.length - 1]) pieces.push(p); // never the same piece twice in a row
+  }
+  return built(name, emoji, theme, pieces, 31 + i, 8 + Math.floor((i / PLACES.length) * 5));
+});
 
 export const LEVELS: Level[] = [
   {
@@ -474,6 +586,7 @@ export const LEVELS: Level[] = [
     },
   },
   ...MORE,
+  ...EVEN_MORE,
   {
     name: "Shogun Stomp", emoji: "👺", theme: { sky: 0x200a18, horizon: 0x6a2a3a, fog: 0x3a1a28, top: 0x9a7a5a, side: 0x5a3a2a, wall: 0x6a4a3a, moon: 0xffc8a8 }, killY: -10,
     build(k) {
