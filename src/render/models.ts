@@ -2,6 +2,16 @@ import * as THREE from "three";
 import type { InventoryItemId } from "../inventory";
 import type { Look } from "../world/layout";
 import { boxMesh, mat, unitBox } from "./voxel";
+import { isSeason, SEASON } from "../seasons";
+
+/** Put the season's hat on a villager (unless they already wear one, like the wizard). */
+export function dressForSeason(rig: PersonRig, look: Look | "hero") {
+  if (!SEASON || LOOKS[look].hat !== undefined) return;
+  const hat = buildHat(SEASON.hat);
+  hat.scale.setScalar(1.3);
+  hat.position.set(0, 1.8, -0.02);
+  rig.body.add(hat);
+}
 
 // Blocky models for everything that moves or can be picked up. Every model
 // stands on y = 0 and faces +z (south, toward the camera) before rotation.
@@ -567,6 +577,27 @@ export function buildHat(id: string): THREE.Group {
     return m;
   };
   switch (id) {
+    case "santa": {
+      // Red and floppy: the tip leans back, with a white fluffy brim and pompom.
+      add(0.66, 0.14, 0.64, 0xffffff, 0, 0, 0);
+      const tip = cone(0.3, 0.6, 0xd42a2a, 0.12);
+      tip.rotation.x = -0.45;
+      tip.position.z -= 0.1;
+      add(0.16, 0.16, 0.16, 0xffffff, 0, 0.62, -0.32);
+      break;
+    }
+    case "witch":
+      add(1.0, 0.05, 1.0, 0x2a1d33, 0, 0, 0);
+      cone(0.32, 0.8, 0x2a1d33, 0.04).rotation.z = 0.18;
+      add(0.62, 0.1, 0.62, 0xf07a1a, 0, 0.08, 0);
+      add(0.12, 0.12, 0.03, 0xffd24a, 0, 0.12, 0.32);
+      break;
+    case "sunhat":
+      add(1.15, 0.05, 1.15, 0xf4d87a, 0, 0, 0);
+      add(0.58, 0.28, 0.58, 0xf0cf6a, 0, 0.04, 0);
+      add(0.6, 0.08, 0.6, 0x4ab0e8, 0, 0.08, 0);
+      add(0.14, 0.14, 0.06, 0xff7aa8, 0.22, 0.12, 0.28);
+      break;
     case "party":
       cone(0.22, 0.55, 0xe84a8a, 0);
       add(0.1, 0.1, 0.1, 0xffe08a, 0, 0.55, 0);
@@ -758,6 +789,8 @@ export class TreeField {
             { w: 0.7 * s, h: 0.5 * s, d: 0.7 * s, y: 2.5 * s, dx: -0.08, dz: 0.08 },
           ];
     const colors = [0x6b4226, ...TREE_COLORS[kind]];
+    // At Christmas the tops of the trees have snow on them.
+    if (kind !== "bush" && isSeason("christmas")) colors[3] = 0xf4f8fc;
     this.shapes.push(shape);
     this.positions.push({ x, z });
     shape.forEach((_p, i) => {

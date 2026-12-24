@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { glow, inked, toon } from "../sprout/look";
 import { LEVELS, type Kit, type Level, type V3 } from "./levels";
 
+/** How far the camera looks down at the cat when a level starts. */
+const START_PITCH = 0.38;
 const GRAVITY = 32;
 const JUMP = 12.5;
 const DOUBLE_JUMP = 11;
@@ -269,7 +271,7 @@ export class NinjaCat {
   private finished = false;
 
   private yaw = 0;
-  private pitch = 0.38;
+  private pitch = START_PITCH;
   private camDist = 8.5;
   private camY = 0;
   private keys = new Set<string>();
@@ -582,6 +584,12 @@ export class NinjaCat {
   /** Phone controls: a plus pad on the left to move, a jumping cat button on the right, and a few action buttons. */
   private buildTouch() {
     this.ui.help.style.display = "none";
+    // Keep words off the buttons: messages go up top, and the top line gets out of the corners.
+    Object.assign(this.ui.toast.style, { bottom: "auto", top: "96px", maxWidth: "calc(100vw - 40px)", font: "800 16px 'Trebuchet MS', system-ui, sans-serif" });
+    Object.assign(this.ui.title.style, { font: "900 16px 'Trebuchet MS', system-ui, sans-serif", padding: "0 120px", boxSizing: "border-box" });
+    Object.assign(this.ui.hud.style, { font: "900 18px 'Trebuchet MS', system-ui, sans-serif" });
+    Object.assign(this.ui.seen.style, { font: "900 16px 'Trebuchet MS', system-ui, sans-serif" });
+    Object.assign(this.ui.bossBar.style, { width: "min(460px, calc(100vw - 200px))" });
     const pad = this.div({ position: "fixed", left: "18px", bottom: "18px", width: "216px", height: "216px", touchAction: "none", userSelect: "none", webkitUserSelect: "none" });
     const hold = (el: HTMLElement, code: string) => {
       const down = (e: PointerEvent) => { e.preventDefault(); el.setPointerCapture?.(e.pointerId); if (!this.keys.has(code)) this.pressed.add(code); this.keys.add(code); el.style.background = "rgba(255,255,255,0.55)"; this.wakeAudio(); };
@@ -609,27 +617,25 @@ export class NinjaCat {
     // The jump button with a jumping cat, and the action buttons around it.
     const right = this.div({ position: "fixed", right: "18px", bottom: "18px", width: "250px", height: "230px", touchAction: "none", userSelect: "none", webkitUserSelect: "none" });
     key(right, `<div style="text-align:center;line-height:1"><div style="font-size:46px">🐈</div><div style="font-size:15px">JUMP</div></div>`, "Space", { right: "0", bottom: "0", width: "118px", height: "118px", borderRadius: "50%", background: "rgba(80,200,120,0.45)" });
-    key(right, "⚔️", "KeyJ", { right: "132px", bottom: "6px", width: "78px", height: "78px", borderRadius: "50%", background: "rgba(230,80,80,0.45)" });
-    key(right, "⭐", "KeyK", { right: "128px", bottom: "100px", width: "62px", height: "62px", borderRadius: "50%", font: "900 26px system-ui" });
-    key(right, "💨", "ShiftLeft", { right: "40px", bottom: "132px", width: "62px", height: "62px", borderRadius: "50%", font: "900 26px system-ui" });
-    key(right, "🥷", "KeyC", { right: "190px", bottom: "164px", width: "56px", height: "56px", borderRadius: "50%", font: "900 24px system-ui" });
+    key(right, "SWORDS", "KeyJ", { right: "132px", bottom: "6px", width: "78px", height: "78px", borderRadius: "50%", background: "rgba(230,80,80,0.45)", font: "900 15px system-ui" });
+    key(right, "STAR", "KeyK", { right: "128px", bottom: "100px", width: "62px", height: "62px", borderRadius: "50%", font: "900 14px system-ui" });
+    key(right, "DASH", "ShiftLeft", { right: "40px", bottom: "132px", width: "62px", height: "62px", borderRadius: "50%", font: "900 14px system-ui" });
+    key(right, "SNEAK", "KeyC", { right: "190px", bottom: "164px", width: "56px", height: "56px", borderRadius: "50%", font: "900 12px system-ui" });
     const pauseB = this.div({ position: "fixed", right: "14px", top: "54px", width: "52px", height: "52px", borderRadius: "12px", background: "rgba(0,0,0,0.4)", border: "2px solid #fff", color: "#fff", font: "900 24px system-ui", display: "flex", alignItems: "center", justifyContent: "center", touchAction: "none" }, document.body, "⏸");
     pauseB.addEventListener("pointerdown", (e) => { e.preventDefault(); if (this.state === "play") this.pause(); });
-    // Swipe on the game to turn the camera.
-    const canvas = this.renderer.domElement;
-    canvas.style.touchAction = "none";
-    let id = -1, lx = 0, ly = 0;
-    canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; id = e.pointerId; lx = e.clientX; ly = e.clientY; });
-    canvas.addEventListener("pointermove", (e) => {
-      if (e.pointerId !== id) return;
-      this.mouseDX += (e.clientX - lx) * 1.6; this.mouseDY += (e.clientY - ly) * 1.2;
-      lx = e.clientX; ly = e.clientY;
-    });
-    const end = (e: PointerEvent) => { if (e.pointerId === id) id = -1; };
-    canvas.addEventListener("pointerup", end);
-    canvas.addEventListener("pointercancel", end);
-    this.ui.touchHint = this.div({ position: "fixed", left: "0", right: "0", bottom: "250px", textAlign: "center", color: "#fff", font: "700 15px system-ui", textShadow: "0 2px 4px #000", pointerEvents: "none", opacity: "0.8" }, document.body, "Swipe the screen to look around");
-    setTimeout(() => (this.ui.touchHint.style.display = "none"), 12000);
+    // On a small screen the two sets of buttons would run into each other: shrink them to fit side by side.
+    const fit = () => {
+      const w = window.innerWidth, h = window.innerHeight;
+      const scale = Math.min(1, (w - 30) / (216 + 250 + 30), (h - 130) / 230);
+      pad.style.transformOrigin = "bottom left";
+      right.style.transformOrigin = "bottom right";
+      pad.style.transform = right.style.transform = `scale(${Math.max(0.55, scale)})`;
+    };
+    window.addEventListener("resize", fit);
+    fit();
+    // On a phone the camera stays where it starts (behind the cat, looking down a little):
+    // a thumb sliding off the buttons used to spin it around.
+    this.renderer.domElement.style.touchAction = "none";
   }
 
   private button(parent: HTMLElement, label: string, color: string, fn: () => void, off = false) {
@@ -1463,8 +1469,14 @@ export class NinjaCat {
 
   private updateCamera(dt: number) {
     const k = this.keys;
-    this.yaw -= this.mouseDX * 0.0028;
-    this.pitch = clamp(this.pitch + this.mouseDY * 0.0022, -0.1, 1.1);
+    if (this.isTouch()) {
+      // Phones and tablets: always the starting view.
+      this.yaw = 0;
+      this.pitch = START_PITCH;
+    } else {
+      this.yaw -= this.mouseDX * 0.0028;
+      this.pitch = clamp(this.pitch + this.mouseDY * 0.0022, -0.1, 1.1);
+    }
     this.mouseDX = this.mouseDY = 0;
     if (k.has("KeyQ")) this.yaw += dt * 2.2;
     if (k.has("KeyE")) this.yaw -= dt * 2.2;

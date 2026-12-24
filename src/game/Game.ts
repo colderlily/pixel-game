@@ -120,6 +120,8 @@ import {
   isTwoStory,
 } from "../world/layout";
 import { drawMinimap } from "./minimap";
+import { animateChristmasTree, buildChristmasTree, buildPumpkins, type ChristmasTree } from "../world/seasonal";
+import { isSeason, SEASON, todayKey } from "../seasons";
 import { Collision } from "./collision";
 import { BASIC_KINDS, ELITE_KINDS, Enemy, setMonsterLevel, type EnemyKind } from "./Enemy";
 import { BIRD_EXPERT_HEARTS, BIRDS, buildBird, FEED_REWARD, JOURNAL_REWARD, type BirdInfo, type BirdModel } from "./birds";
@@ -398,12 +400,21 @@ interface BirdSpot {
   phase: number;
 }
 const HEART_DROP_CHANCE = 0.35;
-const LIGHT_POOL = 8;
+/**
+ * A weak computer (little memory or few cores, like many Chromebooks) starts on lighter graphics,
+ * so the game runs smoothly from the start instead of lagging until it notices.
+ */
+const WEAK_DEVICE = (() => {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  return (nav.deviceMemory !== undefined && nav.deviceMemory <= 4) || (navigator.hardwareConcurrency ?? 8) <= 4;
+})();
+/** How many lamps and fires near you can light things up at once (each one costs a lot to draw). */
+const LIGHT_POOL = WEAK_DEVICE ? 4 : 8;
 
 // The sun's shadow box is moved in whole shadow-map pixels, so shadows stay
 // still instead of shimmering as the player walks.
 const SHADOW_SIZE = 30;
-const SHADOW_MAP = 2048;
+const SHADOW_MAP = WEAK_DEVICE ? 1024 : 2048;
 const SUN_OFFSET = new THREE.Vector3(-21, 32, 28);
 const SUN_DIR = SUN_OFFSET.clone().normalize();
 const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -960,6 +971,9 @@ export class Game {
   private hemi!: THREE.HemisphereLight;
   private sun!: THREE.DirectionalLight;
   private lightPool: THREE.PointLight[] = [];
+  /** The big tree in the Starter Village square (only at Christmas). */
+  private christmasTree?: ChristmasTree;
+  private seasonGreeted = false;
   private playerLight!: THREE.PointLight;
 
   // Player and state
@@ -1022,7 +1036,8 @@ export class Game {
   // Frame-rate watch: if the first few seconds run slowly, draw less detail.
   private perfTime = 0;
   private perfFrames = 0;
-  private lowQuality = false;
+  /** 0 is full graphics; each step up is lighter (see lowerQuality). */
+  private qualityStep = WEAK_DEVICE ? 1 : 0;
 
   // DOM overlays
   private fade: HTMLDivElement;
@@ -1044,10 +1059,11 @@ export class Game {
 
   constructor(host: HTMLElement) {
     installOcclusionFade();
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Smooth edges cost a lot on a weak computer, and can only be chosen here, at the start.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !WEAK_DEVICE, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = WEAK_DEVICE ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = DAY.exposure;
     host.appendChild(this.renderer.domElement);
@@ -1364,6 +1380,7 @@ export class Game {
     scene.fog = new THREE.Fog(DAY.sky.clone(), 60, 140);
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
+    this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
     this.sun = sun;
@@ -1390,6 +1407,61 @@ export class Game {
     // Fetch the birds' real photos in the background so their cards show them instantly.
     preloadBirdPhotos(BIRDS.map((b) => b.wiki));
     this.nextFishBubblesAt = randomBetween(2500, 4500);
+  }
+
+  // --- Seasons ---------------------------------------------------------------------
+
+  /** In the corner of the Starter Village square, clear of the warp stone and the bakery stall. */
+  private static readonly SQUARE_CORNER = { x: DEFAULT_SPAWN.x + 5, z: DEFAULT_SPAWN.y - 10 };
+  private static readonly GIFT_KEY = "greenmeadow-christmas-gift";
+  private static readonly GIFTS: Array<Array<[InventoryItemId, number]>> = [
+    [["goldenApple", 1], ["apple", 4]],
+    [["diamond", 1]],
+    [["healPotion", 2], ["speedPotion", 1]],
+    [["iceGem", 2], ["starShard", 1]],
+    [["emerald", 2], ["gold", 3]],
+    [["strengthPotion", 1], ["food", 4]],
+  ];
+
+  private decorateForSeason() {
+    const { x, z } = Game.SQUARE_CORNER;
+    if (isSeason("christmas")) this.christmasTree = buildChristmasTree(this.worldGroup, this.collision, this.world.lights, x, z);
+    // Halloween: a ring of jack-o'-lanterns around the warp stone.
+    const stone = WARP_STONES.find((w) => w.island === "starter");
+    if (isSeason("halloween") && stone) buildPumpkins(this.worldGroup, this.world.lights, stone.x, stone.y, 4.2);
+  }
+
+  private giftOpenedToday() {
+    try {
+      return window.localStorage.getItem(Game.GIFT_KEY) === todayKey();
+    } catch {
+      return false;
+    }
+  }
+
+  /** One present a day from under the tree (a bigger one on Christmas Day). */
+  private openChristmasGift() {
+    if (this.giftOpenedToday()) return;
+    try {
+      window.localStorage.setItem(Game.GIFT_KEY, todayKey());
+    } catch {
+      /* no storage: still give the present */
+    }
+    const today = new Date();
+    const christmasDay = today.getMonth() === 11 && today.getDate() === 25;
+    const gift = Game.GIFTS[Math.floor(Math.random() * Game.GIFTS.length)];
+    const coins = christmasDay ? 100 : 25;
+    let inventory = this.inventory;
+    for (const [id, count] of christmasDay ? [...gift, ["goldenApple", 2] as [InventoryItemId, number]] : gift) {
+      for (let i = 0; i < count; i++) inventory = addInventoryItem(inventory, id);
+    }
+    this.inventory = inventory;
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    const items = gift.map(([id, n]) => `${n} ${INVENTORY_ITEMS.find((it) => it.id === id)?.label ?? id}`).join(", ");
+    playChestOpen();
+    this.toast(`🎁 ${christmasDay ? "MERRY CHRISTMAS! A big present: " : "A present! "}${coins} coins, ${items}${christmasDay ? " and 2 golden apples" : ""}!`, 4000, "#ffe08a");
+    const t = this.christmasTree!;
+    this.floatText(`+${coins} 🪙`, t.x, 3, t.z + 2, "#ffe08a");
   }
 
   // --- Birdwatching ----------------------------------------------------------------
@@ -1725,6 +1797,8 @@ export class Game {
   /** Things that fall from the sky on some islands, matching their names (not every island has one). */
   private snow?: THREE.Points;
   private snowKind = "";
+  /** At Christmas, gentle snow falls everywhere that has nothing else falling. */
+  private static readonly CHRISTMAS_SNOW = { what: "snow", colors: [0xffffff, 0xeef6ff], size: 0.14, speed: 1.0, drift: 0.5 };
   private static readonly FALLING: Record<string, { what: string; colors: number[]; size: number; speed: number; drift: number; floor?: number }> = {
     glacier: { what: "snow", colors: [0xffffff, 0xeef6ff], size: 0.18, speed: 1.4, drift: 0.4 },
     frost: { what: "snow", colors: [0xffffff, 0xeef6ff], size: 0.16, speed: 1.2, drift: 0.5 },
@@ -1745,7 +1819,7 @@ export class Game {
   private updateSnow(dt: number) {
     const p = this.player;
     const kind = islandAt(p.pos.x, p.pos.z)?.id ?? "";
-    const fall = Game.FALLING[kind];
+    const fall = Game.FALLING[kind] ?? (isSeason("christmas") ? Game.CHRISTMAS_SNOW : undefined);
     if (!fall) {
       if (this.snow) this.snow.visible = false;
       return;
@@ -1922,18 +1996,44 @@ export class Game {
 
   // --- Main loop ----------------------------------------------------------------
 
-  /** After about three seconds, switch to a lighter look if the game runs under ~40 fps. */
+  /**
+   * Keep an eye on the frame rate the whole time: every few seconds under ~40 fps,
+   * step down to a lighter look (simpler shadows, then a lower resolution, then no shadows).
+   */
   private watchFrameRate(rawDt: number) {
-    if (this.lowQuality || this.perfTime > 3) return;
+    if (this.qualityStep >= 4) return;
+    // A long pause (a tab in the background, a menu loading) isn't the game being slow.
+    if (rawDt > 0.5) return;
     this.perfTime += rawDt;
     this.perfFrames++;
-    if (this.perfTime <= 3 || this.perfFrames / this.perfTime >= 40) return;
-    this.lowQuality = true;
-    this.renderer.setPixelRatio(1);
-    this.renderer.shadowMap.type = THREE.BasicShadowMap;
-    this.sun.shadow.mapSize.set(1024, 1024);
-    this.sun.shadow.map?.dispose();
-    this.sun.shadow.map = null;
+    if (this.perfTime < 3) return;
+    const fps = this.perfFrames / this.perfTime;
+    this.perfTime = 0;
+    this.perfFrames = 0;
+    if (fps < 40) this.lowerQuality();
+  }
+
+  private lowerQuality() {
+    this.qualityStep++;
+    const r = this.renderer;
+    const shadowSize = (size: number) => {
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    };
+    if (this.qualityStep === 1) {
+      r.shadowMap.type = THREE.BasicShadowMap;
+      shadowSize(1024);
+    } else if (this.qualityStep === 2) {
+      r.setPixelRatio(0.8);
+      shadowSize(512);
+    } else if (this.qualityStep === 3) {
+      r.setPixelRatio(0.65);
+    } else {
+      // Last step: no shadows at all.
+      r.shadowMap.enabled = false;
+      this.sun.castShadow = false;
+    }
     this.resize();
   }
 
@@ -2102,6 +2202,11 @@ export class Game {
     const now = this.now;
     const p = this.player;
     this.updateSnow(dt);
+    if (this.christmasTree) animateChristmasTree(this.christmasTree, now / 1000);
+    if (SEASON && !this.seasonGreeted) {
+      this.seasonGreeted = true;
+      this.toast(`${SEASON.name} is here! Everyone dressed up for it.${isSeason("christmas") ? " Open a present under the tree in the Starter Village!" : ""}`, 4500, "#ffe08a");
+    }
 
     // Skeletons burn up in daylight and rise again after dark.
     const night = getNightAmount();
@@ -2897,11 +3002,10 @@ export class Game {
       this.gainMaterials([["meteorite", 0.15, 1, 1], ["iceGem", 0.12, 1, 1], ["starShard", 0.03, 1, 1]], enemy.pos.x, enemy.pos.z);
     }
     if (this.area !== "world") {
-      // Down in a dungeon: the coins (and sometimes a heart) go straight to you.
+      // Down in a dungeon: the coins go straight to you (no healing: dungeons are meant to be tough).
       const coins = randomBetween(2, 6) * (enemy.boss ? 5 : 1) * this.coinBoost();
       this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
       this.floatText(`+${coins} coins`, enemy.pos.x, 1.8, enemy.pos.z, "#ffe08a");
-      if (Math.random() < HEART_DROP_CHANCE * 2) this.player.heal(1);
       if (this.dungeonEnemies.every((m) => m.dead)) {
         playQuestComplete();
         this.toast("🏆 Dungeon cleared! The treasure chest is open for you.", 4000);
@@ -3484,6 +3588,14 @@ export class Game {
       const where = (bird.info.habitat ?? "tree") === "tree" ? "in the tree" : bird.info.look.swims ? "on the water" : "over there";
       setHudLine("prompt", this.showingMessage ? this.message : known ? `E  Look at the ${bird.info.name}` : `E  Look at the bird ${where}`, PROMPT);
       if (!this.showingMessage && e) this.openBirdCard(bird, known ? "In your Bird Journal" : "You spotted a bird!");
+      return;
+    }
+
+    const xmasTree = this.christmasTree;
+    if (xmasTree && p.elevation < 0.5 && distance(p.pos.x, p.pos.z, xmasTree.x, xmasTree.z) < 2.8) {
+      const opened = this.giftOpenedToday();
+      setHudLine("prompt", this.showingMessage ? this.message : opened ? "🎄 You opened today's present. Come back tomorrow for another!" : "E  Open a present 🎁", PROMPT);
+      if (!this.showingMessage && !opened && e) this.openChristmasGift();
       return;
     }
 

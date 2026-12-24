@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { randomBetween, randomFloat, randomPick } from "../core/rng";
-import { animateWalk, buildFish, buildItem, buildPerson, type PersonRig } from "../render/models";
+import { animateWalk, buildFish, buildItem, buildPerson, dressForSeason, type PersonRig } from "../render/models";
+import { SEASON } from "../seasons";
 import { boxMesh } from "../render/voxel";
 import {
   defaultNpcLines,
@@ -57,6 +58,7 @@ export class Npc {
     this.group = group;
     this.onCatch = onCatch;
     this.rig = buildPerson(def.look);
+    dressForSeason(this.rig, def.look);
     this.name = def.name ?? defaultNpcName(def.look);
     this.activity = def.activity ?? "wander";
     this.questId = def.questId;
@@ -70,6 +72,8 @@ export class Npc {
           : this.activity === "chopping"
             ? ["I am practicing on this log.", "Don't worry, I never chop the village trees."]
             : defaultNpcLines(def.look));
+    // Everyone has something to say about the season.
+    if (SEASON) this.lines = [...this.lines, SEASON.hello];
     this.pos = { x: def.x, z: def.y };
     this.home = { x: def.x, z: def.y };
     this.nextMove = this.activity === "wander" ? now + randomBetween(500, 2500) : Infinity;

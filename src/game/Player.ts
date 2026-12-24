@@ -4,6 +4,7 @@ import type { InventoryItemId } from "../inventory";
 import { animateWalk, buildHat, buildHorse, buildItem, buildPerson, buildShield, type HorseModel, type PersonRig } from "../render/models";
 import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
+import { SEASON } from "../seasons";
 
 export const PLAYER_RADIUS = 0.28;
 const SWING_MS = 260;
@@ -123,6 +124,8 @@ export class Player {
   setHat(id: string) {
     if (this.hatMesh) this.rig.body.remove(this.hatMesh);
     this.hatMesh = undefined;
+    // No hat of your own on: wear the season's hat, like everyone else.
+    id ||= SEASON?.hat ?? "";
     if (!id) return;
     this.hatMesh = buildHat(id);
     // Hats are drawn a bit bigger than the head, so they're easy to see.

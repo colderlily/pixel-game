@@ -598,7 +598,17 @@ export interface HudLineOptions {
 interface LineEntry {
   el: HTMLDivElement;
   options: Required<HudLineOptions>;
+  /** What the line shows now, so the same text isn't written again every frame. */
+  content?: string;
+  /** Everything its last placement depended on: if none of it changed, it stays put. */
+  placed?: string;
 }
+
+/** The canvas size from this frame's layout check, so it's only measured once a frame. */
+let frameScale = 0;
+let rootW = 0;
+let rootH = 0;
+let lastLayout = "";
 
 const DEFAULTS: Required<HudLineOptions> = {
   x: 0,
@@ -622,6 +632,7 @@ let inventoryBar: HTMLDivElement | null = null;
 /** How far the item bar sits above the bottom of the screen (in 800×600 HUD units). */
 const BAR_LIFT = 44;
 let inventorySlots: HTMLDivElement[] = [];
+let lastSelectedSlot = -1;
 let inventoryKeys: HTMLSpanElement[] = [];
 let inventoryLabels: HTMLSpanElement[] = [];
 let inventorySelectHandler: ((index: number) => void) | null = null;
@@ -658,6 +669,7 @@ export function initHud(canvas: HTMLCanvasElement) {
 
 // The HUD is laid out on an 800x600 page, fitted (and centred) inside the canvas.
 function getScale(): number {
+  if (frameScale) return frameScale;
   if (!currentCanvas) return 1;
   const rect = currentCanvas.getBoundingClientRect();
   return Math.min(rect.width / BASE_WIDTH, rect.height / BASE_HEIGHT);
@@ -666,9 +678,19 @@ function getScale(): number {
 function syncLayout() {
   if (!root || !currentCanvas) return;
   const rect = currentCanvas.getBoundingClientRect();
-  const scale = getScale();
+  const scale = Math.min(rect.width / BASE_WIDTH, rect.height / BASE_HEIGHT);
+  frameScale = scale;
   const width = BASE_WIDTH * scale;
   const height = BASE_HEIGHT * scale;
+  // Nothing moved or resized since last frame: every line is already in its place.
+  const layout = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+  if (layout === lastLayout) {
+    for (const entry of lines.values()) applyLine(entry, scale);
+    return;
+  }
+  lastLayout = layout;
+  rootW = width;
+  rootH = height;
   root.style.left = `${rect.left + (rect.width - width) / 2}px`;
   root.style.top = `${rect.top + (rect.height - height) / 2}px`;
   root.style.width = `${width}px`;
@@ -715,6 +737,7 @@ function createInventoryBar() {
   });
 
   inventorySlots = [];
+  lastSelectedSlot = -1;
   inventoryKeys = [];
   inventoryLabels = [];
   const icons = renderItemIcons(INVENTORY_ITEMS.map((item) => item.id));
@@ -869,6 +892,8 @@ export function updateInventoryBar(selectedIndex: number, inventory?: Inventory)
       if (slot.style.opacity !== opacity) slot.style.opacity = opacity;
     }
   }
+  if (selectedIndex === lastSelectedSlot) return;
+  lastSelectedSlot = selectedIndex;
   inventorySlots.forEach((slot, index) => {
     slot.style.borderColor = index === selectedIndex ? "#ffe08a" : "#756447";
     slot.style.background = index === selectedIndex ? "#3d3825" : "transparent";
@@ -1083,6 +1108,10 @@ export function updateInventoryModal(state: InventoryModalState) {
 // painted frame, even though the DOM reports it as fully visible.
 function applyLine(entry: LineEntry, scale: number) {
   const { el, options } = entry;
+  // Measuring a line makes the browser lay out the page again, which is slow: skip lines that haven't changed.
+  const placed = `${scale}|${rootW}x${rootH}|${el.style.display}|${entry.content ?? ""}|${options.x},${options.y},${options.fontSize},${options.color},${options.background},${options.padding},${options.align},${options.maxWidth},${options.originX},${options.originY}`;
+  if (placed === entry.placed) return;
+  entry.placed = placed;
   Object.assign(el.style, {
     position: "absolute",
     width: "auto",
@@ -1111,8 +1140,8 @@ function applyLine(entry: LineEntry, scale: number) {
   // a bottom- or edge-anchored line can end up partly or fully outside the
   // viewport even though its "logical" position is correct.
   if (root) {
-    const maxLeft = root.clientWidth - el.offsetWidth;
-    const maxTop = root.clientHeight - el.offsetHeight;
+    const maxLeft = (rootW || root.clientWidth) - el.offsetWidth;
+    const maxTop = (rootH || root.clientHeight) - el.offsetHeight;
     left = Math.max(0, Math.min(left, Math.max(0, maxLeft)));
     top = Math.max(0, Math.min(top, Math.max(0, maxTop)));
   }
@@ -1139,8 +1168,12 @@ function ensureLine(key: string, options: HudLineOptions): LineEntry {
 export function setHudLine(key: string, text: string, options: HudLineOptions) {
   if (!root) return;
   const entry = ensureLine(key, options);
-  entry.el.textContent = text;
-  entry.el.style.display = text ? "block" : "none";
+  if (entry.content !== text) {
+    entry.content = text;
+    entry.el.textContent = text;
+  }
+  const display = text ? "block" : "none";
+  if (entry.el.style.display !== display) entry.el.style.display = display;
   applyLine(entry, getScale());
 }
 
@@ -1160,6 +1193,7 @@ export function resetTransientHudLines() {
     if (key === "hp" || key === "kills" || key === "money" || key === "clock") continue;
     entry.el.style.display = "none";
     entry.el.textContent = "";
+    entry.content = "";
   }
 }
 
@@ -1217,8 +1251,9 @@ function setHearts(hp: number, maxHp: number) {
       );
     }
     entry.el.innerHTML = hearts.join("");
+    entry.content = key;
     entry.el.setAttribute("aria-label", `Health ${Math.round(hp * 10) / 10} of ${maxHp} hearts`);
   }
-  entry.el.style.display = "flex";
+  if (entry.el.style.display !== "flex") entry.el.style.display = "flex";
   applyLine(entry, getScale());
 }
