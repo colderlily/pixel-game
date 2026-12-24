@@ -49,38 +49,65 @@ if (mode === "islands") {
 } else if (mode === "sprout") {
   launch("Sprout's Sky Garden", () => import("./sprout/SproutGame").then(({ SproutGame }) => new SproutGame(app)));
 } else {
+  // The game menu is a normal page that scrolls (the games lock the page, but this isn't a game).
+  // Scrolling the whole page works on every phone; a scrolling box on a locked page doesn't always.
+  for (const el of [document.documentElement, document.body]) Object.assign(el.style, { overflow: "auto", height: "auto", minHeight: "100%" });
+  app.style.display = "none";
+  document.body.style.background = "linear-gradient(#3f86c8, #8cc1e2 55%, #d3e6e8) fixed";
+  const phone = window.matchMedia("(max-width: 700px)").matches;
   const box = document.createElement("div");
   Object.assign(box.style, {
-    // Scrolls on a phone, so every game can be reached (it stays centered when it all fits).
-    position: "fixed", inset: "0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "safe center", gap: "22px",
-    overflowY: "auto", padding: "24px 12px", boxSizing: "border-box", webkitOverflowScrolling: "touch",
-    background: "linear-gradient(#3f86c8, #8cc1e2 55%, #d3e6e8)", fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff",
+    minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: phone ? "14px" : "22px",
+    padding: phone ? "20px 12px 90px" : "28px 16px 40px", boxSizing: "border-box", fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff",
   });
   const title = document.createElement("div");
   title.textContent = "Pick your adventure!";
   Object.assign(title.style, { fontSize: "clamp(30px, 8vw, 46px)", fontWeight: "900", textAlign: "center", textShadow: "0 3px 6px rgba(0,0,0,0.35)" });
   box.appendChild(title);
   const row = document.createElement("div");
-  Object.assign(row.style, { display: "flex", gap: "26px", flexWrap: "wrap", justifyContent: "center" });
+  Object.assign(row.style, { display: "flex", gap: phone ? "12px" : "26px", flexWrap: "wrap", justifyContent: "center", width: "100%" });
   box.appendChild(row);
-  const button = (emoji: string, name: string, what: string, game: string, color: string) => {
+  const games: Array<[string, string, string, string, string]> = [
+    ["🏝️", "Greenmeadow", "The blocky island adventure: quests, shops, bosses, dragons and the Starfall Isles.", "islands", "#3a9a6a"],
+    ["🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a"],
+    ["✈️", "Sky Aces", "NEW! Fighter jet team battle: 50 vs 50 jets! 10 jets to pick from, guns, lock-on missiles, and press 1-9 to switch jets.", "jets", "#2a5ad8"],
+    ["🐱", "Ninja Cat", "NEW! Be a ninja cat with two swords! Sneak past guards, wall jump up castles and beat Shogun Stomp!", "ninja", "#3a2a5a"],
+    ["🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 10 floating worlds.", "sprout", "#ff8a4a"],
+    ["🟢", "Slime Siege", "NEW! Tower defense: build archers, cannons, frost and lightning towers to stop the slimes. 10 maps and the King Slime!", "slimes", "#3a8a3a"],
+  ];
+  for (const [emoji, name, what, game, color] of games) {
     const b = document.createElement("button");
-    b.innerHTML = `<div style="font-size:64px">${emoji}</div><div style="font-size:28px;font-weight:900">${name}</div><div style="font-size:16px;opacity:0.9;max-width:240px">${what}</div>`;
+    // On a phone each game is a short wide card (picture on the left), so more of them fit on the screen.
+    b.innerHTML = phone
+      ? `<div style="font-size:46px;flex-shrink:0">${emoji}</div><div style="text-align:left"><div style="font-size:22px;font-weight:900">${name}</div><div style="font-size:14px;opacity:0.92">${what}</div></div>`
+      : `<div style="font-size:64px">${emoji}</div><div style="font-size:28px;font-weight:900">${name}</div><div style="font-size:16px;opacity:0.9;max-width:240px;margin:0 auto">${what}</div>`;
     Object.assign(b.style, {
-      width: "min(300px, 90vw)", padding: "22px", flexShrink: "0", borderRadius: "22px", border: "4px solid #fff", background: color, color: "#fff", cursor: "pointer",
-      fontFamily: "inherit", boxShadow: "0 8px 20px rgba(0,0,0,0.25)", transition: "transform 0.15s",
+      width: phone ? "100%" : "300px", maxWidth: phone ? "520px" : "none", padding: phone ? "14px 16px" : "22px", borderRadius: "22px", border: "4px solid #fff",
+      background: color, color: "#fff", cursor: "pointer", fontFamily: "inherit", boxShadow: "0 8px 20px rgba(0,0,0,0.25)", transition: "transform 0.15s",
+      display: phone ? "flex" : "block", alignItems: "center", gap: "14px", touchAction: "manipulation",
     });
     b.onmouseenter = () => (b.style.transform = "scale(1.05)");
     b.onmouseleave = () => (b.style.transform = "");
     // A new number each time, so a phone never opens an old saved copy of the game.
     b.onclick = () => (location.search = `?game=${game}&v=${Date.now().toString(36)}`);
     row.appendChild(b);
-  };
-  button("🏝️", "Greenmeadow", "The blocky island adventure: quests, shops, bosses, dragons and the Starfall Isles.", "islands", "#3a9a6a");
-  button("🐉", "Dragon Sky", "NEW! Fly your own dragon, breathe fire, pop goblin balloons and rescue 8 dragon eggs.", "dragon", "#c8463a");
-  button("✈️", "Sky Aces", "NEW! Fighter jet team battle: 50 vs 50 jets! 10 jets to pick from, Guns, lock-on missiles, and press 1-9 to switch jets.", "jets", "#2a5ad8");
-  button("🐱", "Ninja Cat", "NEW! Be a ninja cat with two swords! Sneak past guards, wall jump up castles and beat Shogun Stomp!", "ninja", "#3a2a5a");
-  button("🌱", "Sprout's Sky Garden", "NEW! A 3D platformer. Hop, double jump and stomp across 10 floating worlds.", "sprout", "#ff8a4a");
-  button("🟢", "Slime Siege", "NEW! Tower defense: build archers, cannons, frost and lightning towers to stop the slimes. 10 maps and the King Slime!", "slimes", "#3a8a3a");
+  }
   document.body.appendChild(box);
+
+  // A hint at the bottom while there are more games further down.
+  const more = document.createElement("div");
+  more.textContent = "⬇ Scroll down for more games ⬇";
+  Object.assign(more.style, {
+    position: "fixed", left: "50%", bottom: "14px", transform: "translateX(-50%)", padding: "10px 18px", borderRadius: "999px",
+    background: "rgba(0,0,0,0.55)", color: "#fff", fontFamily: "'Trebuchet MS', system-ui, sans-serif", fontSize: "16px", fontWeight: "900",
+    whiteSpace: "nowrap", pointerEvents: "none", transition: "opacity 0.3s",
+  });
+  document.body.appendChild(more);
+  const checkMore = () => {
+    const left = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+    more.style.opacity = left > 40 ? "1" : "0";
+  };
+  window.addEventListener("scroll", checkMore, { passive: true });
+  window.addEventListener("resize", checkMore);
+  checkMore();
 }
