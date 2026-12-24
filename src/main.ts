@@ -72,7 +72,8 @@ if (mode === "islands") {
     });
     b.onmouseenter = () => (b.style.transform = "scale(1.05)");
     b.onmouseleave = () => (b.style.transform = "");
-    b.onclick = () => (location.search = `?game=${game}`);
+    // A new number each time, so a phone never opens an old saved copy of the game.
+    b.onclick = () => (location.search = `?game=${game}&v=${Date.now().toString(36)}`);
     row.appendChild(b);
   };
   button("🏝️", "Greenmeadow", "The blocky island adventure: quests, shops, bosses, dragons and the Starfall Isles.", "islands", "#3a9a6a");
