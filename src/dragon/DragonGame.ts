@@ -2,6 +2,7 @@
 // beat the Thunder Zeppelin and rescue all 8 dragon eggs. It's harder than the other games!
 
 import * as THREE from "three";
+import { addTouchControls, TOUCH, type TouchControls } from "../core/touch";
 import { toon } from "../sprout/look";
 import {
   bake, buildBalloon, buildDragon, buildCoin, buildEgg, buildGlider, buildNest, buildRing, buildSkyIsland, buildZeppelin,
@@ -203,7 +204,8 @@ export class DragonGame {
   private audio?: AudioContext;
 
   constructor(host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Phones and tablets: no smooth edges and smaller shadows, so it runs smoothly.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !TOUCH });
     this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -220,6 +222,15 @@ export class DragonGame {
     this.makeBuddies();
     this.buildUi();
     this.bindInput();
+    this.touch = addTouchControls({
+      stick: "arrows",
+      buttons: [
+        { label: "🔥<br>FIRE", code: "Space", color: "rgba(230,90,40,.6)" },
+        { label: "BOOST", code: "ShiftLeft", color: "rgba(60,140,230,.5)" },
+        { label: "FLIP", code: "KeyQ" },
+      ],
+      top: [{ label: "⏸ PAUSE", code: "KeyP" }],
+    });
     this.resize();
     window.addEventListener("resize", () => this.resize());
     window.addEventListener("pagehide", () => this.writeSave());
@@ -252,7 +263,7 @@ export class DragonGame {
     s.fog = new THREE.Fog(0xcde4f4, 260, 1350);
     s.add(new THREE.HemisphereLight(0xdcefff, 0x5a6a4a, 1.15));
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 500 });
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.06;
@@ -512,8 +523,11 @@ export class DragonGame {
 
   // --- Main loop ------------------------------------------------------------------------------
 
+  private touch?: TouchControls;
+
   private frame() {
     requestAnimationFrame(() => this.frame());
+    this.touch?.show(this.playing && !this.paused);
     const t = performance.now();
     const dt = Math.min(0.05, (t - this.last) / 1000);
     this.last = t;

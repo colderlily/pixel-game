@@ -4,6 +4,7 @@
 // If Jets 1 to 9 all get shot down, you bail out!
 
 import * as THREE from "three";
+import { addTouchControls, TOUCH, type TouchControls } from "../core/touch";
 import { glow, inked, toon } from "../sprout/look";
 import { bake } from "../dragon/models";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -346,7 +347,8 @@ export class JetGame {
       const d = Number(localStorage.getItem(DIFF_KEY));
       if (d >= 0 && d < DIFFS.length && localStorage.getItem(DIFF_KEY) !== null) this.diff = d;
     } catch { /* no saving */ }
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Phones and tablets: no smooth edges, so it runs smoothly.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !TOUCH });
     this.renderer.setPixelRatio(1);
     host.appendChild(this.renderer.domElement);
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh" });
@@ -375,6 +377,18 @@ export class JetGame {
     }
     this.buildUi();
     this.bindInput();
+    this.touch = addTouchControls({
+      stick: "arrows",
+      buttons: [
+        { label: "🔫<br>GUNS", code: "Space", color: "rgba(230,80,80,.55)" },
+        { label: "🚀<br>MISSILE", code: "KeyF", color: "rgba(230,160,40,.55)" },
+        { label: "BOOST", code: "ShiftLeft", color: "rgba(60,140,230,.5)" },
+        { label: "FLARES", code: "KeyX" },
+        { label: "ROLL", code: "KeyQ" },
+        { label: "NEXT<br>JET", code: "KeyC" },
+      ],
+      top: [{ label: "⏸ PAUSE", code: "KeyP" }],
+    });
     window.addEventListener("resize", () => this.resize());
     this.resize();
     this.showTitle();
@@ -1130,8 +1144,11 @@ export class JetGame {
   }
 
   // --- Every frame ---
+  private touch?: TouchControls;
+
   private frame() {
     requestAnimationFrame(() => this.frame());
+    this.touch?.show(this.mode === "play" && !this.paused);
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;

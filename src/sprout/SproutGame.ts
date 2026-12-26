@@ -2,6 +2,7 @@
 // Golden Acorns, and stomp Baron Bramble to bring the sunshine back.
 
 import * as THREE from "three";
+import { addTouchControls, TOUCH, type TouchControls } from "../core/touch";
 import {
   buildAcorn, buildBaron, buildBee, buildBeetle, buildBush, buildCrate, buildCrystal, buildFlag, buildGoalFlower,
   buildMushroom, buildPortal, buildSeed, buildSprout, buildTree, glow, inked, SKINS, toon, type BaronRig, type SproutRig,
@@ -173,7 +174,8 @@ export class SproutGame {
   private toastUntil = 0;
 
   constructor(host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Phones and tablets: no smooth edges and smaller shadows, so it runs smoothly.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !TOUCH });
     this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -198,7 +200,7 @@ export class SproutGame {
     this.buildCloudSea();
 
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 200 });
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.05;
@@ -213,6 +215,18 @@ export class SproutGame {
 
     this.buildHud();
     this.bindInput();
+    this.touch = addTouchControls({
+      stick: "wasd",
+      buttons: [
+        { label: "🌱<br>JUMP", code: "Space", color: "rgba(80,200,120,.55)" },
+        { label: "PUNCH", code: "KeyF", color: "rgba(230,80,80,.5)" },
+        { label: "DASH", code: "ShiftLeft", color: "rgba(60,140,230,.5)" },
+        { label: "POUND", code: "KeyX" },
+        { label: "⟲<br>TURN", code: "KeyQ" },
+        { label: "⟳<br>TURN", code: "KeyE" },
+      ],
+      top: [{ label: "⏸ PAUSE", code: "Escape" }],
+    });
     this.loadLevel(HUB);
     // Carry on from the last save.
     const spot = this.save.spot;
@@ -631,8 +645,11 @@ export class SproutGame {
 
   // --- Main loop ------------------------------------------------------------------------
 
+  private touch?: TouchControls;
+
   private frame() {
     requestAnimationFrame(() => this.frame());
+    this.touch?.show(this.started && !this.paused && !this.finished);
     const t = performance.now();
     const dt = Math.min(0.05, (t - this.last) / 1000);
     this.last = t;

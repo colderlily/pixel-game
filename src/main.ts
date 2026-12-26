@@ -21,7 +21,12 @@ function showError(msg: string) {
   errorBox.querySelector("code")!.textContent = msg;
 }
 window.addEventListener("error", (e) => showError(e.message || String(e.error)));
-window.addEventListener("unhandledrejection", (e) => showError(String(e.reason)));
+window.addEventListener("unhandledrejection", (e) => {
+  // Phones and tablets can't lock the mouse (the games try to on a tap): that's not a crash.
+  const why = String((e.reason as { message?: string })?.message ?? e.reason);
+  if (/pointer ?lock|NotSupportedError|WrongDocumentError/i.test(why) || (e.reason as { name?: string })?.name === "NotSupportedError") return;
+  showError(String(e.reason));
+});
 
 // Show a loading screen while a game builds its world, so it's never just black.
 async function launch(name: string, load: () => Promise<unknown>) {

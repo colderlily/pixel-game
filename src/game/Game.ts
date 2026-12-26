@@ -120,6 +120,7 @@ import {
   isTwoStory,
 } from "../world/layout";
 import { drawMinimap } from "./minimap";
+import { addTouchControls, TOUCH, type TouchControls } from "../core/touch";
 import { animateChristmasTree, buildChristmasTree, buildPumpkins, type ChristmasTree } from "../world/seasonal";
 import { isSeason, SEASON, todayKey } from "../seasons";
 import { Collision } from "./collision";
@@ -139,7 +140,7 @@ import { activeSet, addSuit, ARMOR_SETS, SET_BONUS_BLOCK, setFor, type ArmorSet,
 type ShopPage = "BUY" | "SELL" | "UPGRADES" | "HATS" | "ARMOR" | "SETS";
 import { hasUpgrade, isTrinketOn, MAX_PETS_OUT, petOut, PETS, petsOut, SHOES, toggleTrinket, togglePet, TRINKETS, wearShoes, wornShoes, type HatId, type UpgradeId } from "../upgrades";
 import { addHat, addUpgrade, removeUpgrade, PRICE_UP, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
-import { getItemIconUrl } from "../hud";
+import { getItemIconUrl, inventoryBarClearance } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
 import { buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
 import { ALL_BUILDINGS, BUILDING_DOOR_COL, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINES, type BuildingSpot } from "../world/layout";
@@ -405,6 +406,8 @@ const HEART_DROP_CHANCE = 0.35;
  * so the game runs smoothly from the start instead of lagging until it notices.
  */
 const WEAK_DEVICE = (() => {
+  // Phones and tablets (like a Fire tablet) count too.
+  if (TOUCH) return true;
   const nav = navigator as Navigator & { deviceMemory?: number };
   return (nav.deviceMemory !== undefined && nav.deviceMemory <= 4) || (navigator.hardwareConcurrency ?? 8) <= 4;
 })();
@@ -971,6 +974,8 @@ export class Game {
   private hemi!: THREE.HemisphereLight;
   private sun!: THREE.DirectionalLight;
   private lightPool: THREE.PointLight[] = [];
+  /** Phone and tablet controls (none on a computer). */
+  private touch?: TouchControls;
   /** The big tree in the Starter Village square (only at Christmas). */
   private christmasTree?: ChristmasTree;
   private seasonGreeted = false;
@@ -1103,6 +1108,24 @@ export class Game {
 
     this.player = new Player(getMaxHp(), saved.player && saved.player.hp > 0 ? saved.player.hp : undefined);
     this.applyUpgrades();
+    // Phones and tablets: a thumb stick and buttons, above the item bar (you can also tap the ground to walk there).
+    this.touch = addTouchControls({
+      stick: "wasd",
+      lift: inventoryBarClearance(),
+      topY: 44,
+      buttons: [
+        { label: "⚔️<br>USE", code: "Space", color: "rgba(230,80,80,.55)" },
+        { label: "TALK<br>OPEN", code: "KeyE", color: "rgba(80,200,120,.55)" },
+        { label: "🛡<br>SHIELD", code: "KeyC" },
+        { label: "🌀<br>WARP", code: "KeyJ", color: "rgba(150,90,230,.5)" },
+      ],
+      top: [
+        { label: "🎒 BAG", code: "KeyP" },
+        { label: "🗺 MAP", code: "KeyO" },
+        { label: "💾 SAVE", code: "KeyK" },
+        { label: "✖ CLOSE", code: "Escape" },
+      ],
+    });
     this.kills = saved.player?.kills ?? 0;
     // Start where you were when the game last saved (Greenmeadow, a far island...).
     // A brand-new game, or a save from before the islands moved, starts in the Starter Village.
@@ -2052,6 +2075,8 @@ export class Game {
     } else if (input.justPressed("KeyM")) this.setMapMode(this.mapMode === "small" ? "big" : this.mapMode === "big" ? "hidden" : "small");
 
     input.mouseLook = settings.camera === "mouse" && this.area === "world";
+    // The phone controls step aside while the screen fades between places.
+    this.touch?.show(!this.busy);
     if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 

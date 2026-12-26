@@ -2,6 +2,7 @@
 // Build towers on the grass to stop them, upgrade them, and survive every wave.
 
 import * as THREE from "three";
+import { TOUCH } from "../core/touch";
 import { toon, glow } from "../sprout/look";
 import { COLS, MAPS, ROWS, type SlimeMap } from "./maps";
 
@@ -242,18 +243,21 @@ export class SlimeSiege {
   private toastT = 0;
 
   constructor(host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    // Phones and tablets: tap to build. Drawn at normal sharpness with no smooth edges, so it runs smoothly.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !TOUCH });
+    this.renderer.setPixelRatio(TOUCH ? 1 : Math.min(2, window.devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(this.renderer.domElement);
+    // A finger on the field builds: it never scrolls or zooms the page.
+    this.renderer.domElement.style.touchAction = "none";
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100vw", height: "100vh", touchAction: "none" });
     document.body.style.margin = "0";
     document.body.style.overflow = "hidden";
 
     this.sun.position.set(-14, 30, 16);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -24, right: 24, top: 20, bottom: -20, near: 1, far: 80 });
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun, this.hemi, this.world);

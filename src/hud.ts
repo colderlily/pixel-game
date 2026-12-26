@@ -881,6 +881,11 @@ function drawNotebookIcon(): string {
 
 const treasureCounts = new Map<number, { slot: HTMLDivElement; count: HTMLSpanElement }>();
 
+/** How far up from the bottom of the screen the item bar reaches, so phone controls can sit above it. */
+export function inventoryBarClearance(): number {
+  return (BAR_LIFT + 54) * getScale();
+}
+
 export function updateInventoryBar(selectedIndex: number, inventory?: Inventory) {
   if (!inventoryBar) return;
   if (inventory) {
