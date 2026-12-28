@@ -1909,20 +1909,25 @@ export class Game {
       for (let i = 0; i < count; i++) pos.setY(i, floor + Math.random() * H);
     }
     this.snow.visible = true;
-    // It follows you around: pieces drift down and sideways, and wrap around when they leave the box.
-    this.snow.position.set(p.pos.x, 0, p.pos.z);
+    // The flakes stay put in the world (they don't move with you). Ones you walk away from
+    // wrap around to the far side of the area around you, so it's always falling where you are.
+    this.snow.position.set(0, 0, 0);
     const attr = this.snow.geometry.getAttribute("position") as THREE.BufferAttribute;
     const a = attr.array as Float32Array;
     const t = this.now / 1000;
+    const px = p.pos.x;
+    const pz = p.pos.z;
+    const wrap = (v: number, c: number) => c + ((((v - c + W / 2) % W) + W) % W) - W / 2;
     for (let i = 0; i < a.length; i += 3) {
       a[i + 1] -= dt * fall.speed * (0.85 + (i % 7) * 0.05);
       a[i] += (Math.sin(t + i) * 0.4 + (fall.drift > 2 ? 1 : 0)) * dt * fall.drift;
-      if (a[i] > W / 2) a[i] -= W;
+      a[i] = wrap(a[i], px);
+      a[i + 2] = wrap(a[i + 2], pz);
       const floor = fall.floor ?? 0;
       if (a[i + 1] < floor) {
         a[i + 1] = H + floor - Math.random() * 2;
-        a[i] = (Math.random() - 0.5) * W;
-        a[i + 2] = (Math.random() - 0.5) * W;
+        a[i] = px + (Math.random() - 0.5) * W;
+        a[i + 2] = pz + (Math.random() - 0.5) * W;
       }
     }
     attr.needsUpdate = true;
@@ -2299,7 +2304,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-28c";
+    const VERSION = "2026-12-28d";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2309,6 +2314,9 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "85vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:30px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🧝 <b>Fantasy folk</b>: elves, dwarves, mushroom folk, ember folk, crystal folk and more live on the other islands!<br>
+      🔵 <b>Smooth, rounded</b> people, monsters and trees (no more blocky)<br>
+      🐾 Your <b>pets follow you into dungeons</b> now<br>
       🌄 <b>A whole new look</b>: dark and warm, golden light and deep shadows<br>
       🌳 Trees <b>sway in the wind</b> and 🌊 <b>waves roll</b> across the sea<br>
       🦋 <b>Butterflies</b> in the day, ✨ <b>fireflies</b> at night<br>
@@ -5887,10 +5895,21 @@ export class Game {
     if (this.pets.length !== petsOut().length) this.refreshPets();
     const p = this.player;
     const outside = this.area === "world";
+    // Pets come with you into dungeons to help fight, but wait outside shops and houses.
+    const dungeonRoom = this.area === "interior" && this.interior?.dungeonLevel ? this.interior.room : undefined;
+    const along = outside || !!dungeonRoom;
     const now = this.now;
     this.pets.forEach((pet, i) => {
-      pet.root.visible = outside;
-      if (!outside) return;
+      pet.root.visible = along;
+      if (!along) return;
+      const home = dungeonRoom ? dungeonRoom.group : this.worldGroup;
+      if (pet.root.parent !== home) {
+        // Just came through a door: appear right beside you.
+        home.add(pet.root);
+        pet.x = p.pos.x + (i ? 0.8 : -0.8);
+        pet.z = p.pos.z + 0.8;
+        pet.target = undefined;
+      }
       const flyer = pet.id === "petDragon";
       // Chase a nearby monster, or follow along behind you.
       if (pet.target && (pet.target.dead || pet.target.asleep || distance(pet.target.pos.x, pet.target.pos.z, p.pos.x, p.pos.z) > 9)) pet.target = undefined;
@@ -5927,7 +5946,7 @@ export class Game {
         this.floatText(flyer ? "🔥" : pet.id === "petKitten" ? "💢" : "💥", pet.target.pos.x, 1.6, pet.target.pos.z, "#ffb03a", 500);
         if (pet.target.dead) { this.onEnemyKilled(pet.target); pet.target = undefined; }
       }
-      const ground = groundHeightAt(pet.x, pet.z, 0);
+      const ground = dungeonRoom ? dungeonRoom.heightAt(pet.x, pet.z, 0) : groundHeightAt(pet.x, pet.z, 0);
       pet.y = flyer ? ground + 1.4 + Math.sin(now / 300 + i) * 0.15 : ground + Math.abs(Math.sin(pet.hop)) * 0.12;
       pet.root.position.set(pet.x, pet.y, pet.z);
       const face = Math.atan2(tx - pet.x, tz - pet.z);

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { setOcclusionBox, tagObjectBox } from "./occlusion";
 
 // Shared materials and a batcher that merges static blocks into a few big
@@ -25,7 +26,8 @@ export function mat(color: number, options: MatOptions = {}): THREE.MeshStandard
       color,
       roughness: options.roughness ?? 0.9,
       metalness: options.metalness ?? 0,
-      flatShading: true,
+      // Smooth shading, so the rounded shapes look soft instead of blocky.
+      flatShading: false,
       emissive: options.emissive ?? 0x000000,
       emissiveIntensity: options.emissiveIntensity ?? 1,
       transparent: options.transparent ?? false,
@@ -37,6 +39,8 @@ export function mat(color: number, options: MatOptions = {}): THREE.MeshStandard
 }
 
 export const unitBox = new THREE.BoxGeometry(1, 1, 1);
+/** A box with soft rounded edges: people, animals, monsters, items and props are made of these. */
+export const roundBox = new RoundedBoxGeometry(1, 1, 1, 1, 0.16);
 
 /** A box mesh standing on y (its bottom), centered on x/z. */
 export function boxMesh(
@@ -50,7 +54,7 @@ export function boxMesh(
   options: MatOptions = {},
 ): THREE.Mesh {
   const material = typeof color === "number" ? mat(color, options) : color;
-  const mesh = new THREE.Mesh(unitBox, material);
+  const mesh = new THREE.Mesh(roundBox, material);
   mesh.scale.set(w, h, d);
   mesh.position.set(x, y + h / 2, z);
   mesh.castShadow = true;

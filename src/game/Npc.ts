@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { randomBetween, randomFloat, randomPick } from "../core/rng";
-import { animateWalk, buildFish, buildItem, buildPerson, dressForSeason, type PersonRig } from "../render/models";
+import { animateWalk, buildFish, buildItem, buildPerson, dressForSeason, ISLAND_SPECIES, type PersonRig } from "../render/models";
 import { SEASON } from "../seasons";
 import { boxMesh } from "../render/voxel";
 import {
   defaultNpcLines,
   defaultNpcName,
+  islandAt,
   POND_CENTER,
   type NpcActivity,
   type NpcDef,
@@ -57,7 +58,9 @@ export class Npc {
   constructor(def: NpcDef, group: THREE.Group, now: number, onCatch: (npc: Npc) => void) {
     this.group = group;
     this.onCatch = onCatch;
-    this.rig = buildPerson(def.look);
+    // Some regions are home to animal folk instead of people.
+    const species = ISLAND_SPECIES[islandAt(def.x + 0.5, def.y + 0.5)?.id ?? ""] ?? "human";
+    this.rig = buildPerson(def.look, species, Math.floor(def.x * 7 + def.y * 13));
     dressForSeason(this.rig, def.look);
     this.name = def.name ?? defaultNpcName(def.look);
     this.activity = def.activity ?? "wander";

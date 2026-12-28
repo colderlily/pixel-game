@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { InventoryItemId } from "../inventory";
 import { addTreeSway } from "./wind";
 import type { Look } from "../world/layout";
-import { boxMesh, mat, unitBox } from "./voxel";
+import { boxMesh, mat } from "./voxel";
 import { isSeason, SEASON } from "../seasons";
 
 /** Put the season's hat on a villager (unless they already wear one, like the wizard). */
@@ -58,8 +58,159 @@ function part(group: THREE.Object3D, w: number, h: number, d: number, color: num
   return mesh;
 }
 
-export function buildPerson(look: Look | "hero"): PersonRig {
-  const p = LOOKS[look];
+// --- Fantasy folk: villagers in some regions aren't human. They look and live like people
+// (clothes, houses, jobs), but they're elves, dwarves, mushroom folk and more.
+
+export type Species = "human" | "elf" | "dwarf" | "mushroom" | "ember" | "crystal" | "stone" | "sky" | "moon" | "sea" | "gnome";
+
+/** Which folk live on each island (anywhere not listed is human). */
+export const ISLAND_SPECIES: Record<string, Species> = {
+  forest: "elf", aurora: "elf",
+  frost: "dwarf", mithril: "dwarf", glacier: "dwarf",
+  marsh: "mushroom",
+  volcano: "ember", desert: "ember",
+  crystal: "crystal",
+  pebble: "stone",
+  skyreach: "sky", cloud: "sky", starfall: "sky", starpeak: "sky", comet: "sky",
+  moon: "moon",
+  reef: "sea", fisher: "sea",
+  farm: "gnome", candy: "gnome",
+};
+
+/** Skin colors for each folk (one is picked per villager). */
+const SKIN: Record<Exclude<Species, "human">, number[]> = {
+  elf: [0xe8e0c0, 0xd8e4c0, 0xcfe0c8],
+  dwarf: [0xe8b48a, 0xd89a72, 0xc88a62],
+  mushroom: [0xf0e4cc, 0xe8dcc0],
+  ember: [0xd8502a, 0xc8401e, 0xe0602e],
+  crystal: [0x8ac8f0, 0xa0d8f8, 0xb8a8f0],
+  stone: [0x8a8a8e, 0x9a968e, 0x7a7e86],
+  sky: [0xf8f4ff, 0xf0f0fa],
+  moon: [0xb8c4e8, 0xc8c0f0],
+  sea: [0x6ab8b0, 0x5aa8c0, 0x7ac0a8],
+  gnome: [0xf0c8a0, 0xe8b890],
+};
+
+function sphere(parent: THREE.Object3D, r: number, color: number | THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) {
+  const m: THREE.Mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), typeof color === "number" ? mat(color) : color);
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+
+function cone(parent: THREE.Object3D, r: number, h: number, color: number | THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0) {
+  const m: THREE.Mesh = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), typeof color === "number" ? mat(color) : color);
+  m.position.set(x, y, z);
+  m.rotation.set(rx, 0, rz);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+
+const glow = (color: number) => mat(color, { emissive: color, emissiveIntensity: 1.4 });
+
+/** What makes each folk different: ears, beards, caps, flames, crystals, wings, fins... */
+function addFolkParts(root: THREE.Group, body: THREE.Group, folk: Exclude<Species, "human">, skin: number, headY: number, seed: number) {
+  const pick = <T,>(list: T[]) => list[Math.abs(seed) % list.length];
+  switch (folk) {
+    case "elf":
+      // Long pointy ears, and they're a bit taller and slimmer.
+      for (const s of [-1, 1]) cone(body, 0.06, 0.34, skin, s * 0.33, headY + 0.06, -0.02, 0, -s * 1.15);
+      sphere(body, 0.335, pick([0xf0e0a0, 0xe8e8e8, 0x6a3a2a]), 0, headY + 0.06, -0.06, 1, 1, 1).scale.set(1, 0.95, 1.05);
+      root.scale.y *= 1.08;
+      root.scale.x *= 0.94;
+      break;
+    case "dwarf": {
+      // Short and broad, with a big braided beard.
+      const beard = pick([0xb8602a, 0x6a4a2a, 0xd8d8d8, 0x2a1a12]);
+      part(body, 0.5, 0.5, 0.16, beard, 0, 0.98, 0.24);
+      part(body, 0.14, 0.24, 0.14, beard, 0, 0.78, 0.28);
+      sphere(body, 0.335, beard, 0, headY + 0.06, -0.06, 1, 0.8, 1);
+      root.scale.y *= 0.78;
+      root.scale.x *= 1.15;
+      root.scale.z *= 1.1;
+      break;
+    }
+    case "mushroom": {
+      // A big spotted mushroom cap instead of hair.
+      const capColor = pick([0xd8342a, 0x8a5a3a, 0xe8a83a, 0x9a5ad8]);
+      const cap = sphere(body, 0.55, capColor, 0, headY + 0.22, 0, 1, 0.55, 1);
+      cap.castShadow = true;
+      for (const [x, z] of [[0.25, 0.25], [-0.3, 0.1], [0.05, -0.32], [0.32, -0.12], [-0.15, 0.36]]) sphere(body, 0.07, 0xffffff, x, headY + 0.36, z, 1, 0.5, 1);
+      break;
+    }
+    case "ember":
+      // Hair made of glowing flames.
+      for (const [x, z, h] of [[0, 0, 0.5], [-0.15, -0.05, 0.36], [0.15, -0.05, 0.38], [0, -0.17, 0.4]]) cone(body, 0.12, h, glow(0xff8a2a), x, headY + 0.28 + h / 3, z);
+      cone(body, 0.08, 0.3, glow(0xffe04a), 0, headY + 0.44, 0.04);
+      break;
+    case "crystal":
+      // Shining crystals growing from the head.
+      for (const [x, z, rz, h] of [[0, 0, 0, 0.42], [-0.17, -0.04, 0.4, 0.3], [0.17, -0.04, -0.4, 0.3], [0, -0.18, -0.2, 0.26]]) {
+        const c = cone(body, 0.08, h, mat(0xd8f0ff, { emissive: 0x4a8ad8, emissiveIntensity: 0.9 }), x, headY + 0.3 + h / 3, z, 0, rz);
+        c.geometry = new THREE.ConeGeometry(0.08, h, 5);
+      }
+      break;
+    case "stone":
+      // Rocky lumps and glowing eyes.
+      for (const [x, y, z, r] of [[0.2, headY + 0.2, -0.05, 0.12], [-0.18, headY + 0.24, 0, 0.1], [0, headY + 0.3, -0.1, 0.13], [0.3, 1.1, 0, 0.12], [-0.3, 1.1, 0, 0.12]]) {
+        const rock = sphere(body, r, 0x6a6a70, x, y, z);
+        rock.geometry = new THREE.IcosahedronGeometry(r, 0);
+      }
+      for (const ex of [-0.11, 0.11]) sphere(body, 0.05, glow(0x7af0ff), ex, headY + 0.04, 0.29, 1, 1, 0.5);
+      root.scale.x *= 1.1;
+      break;
+    case "sky": {
+      // Little feathered wings and a golden halo.
+      for (const s of [-1, 1]) {
+        const wing = sphere(body, 0.3, 0xffffff, s * 0.3, 0.95, -0.3, 0.35, 1, 0.12);
+        wing.rotation.z = s * 0.5;
+      }
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.03, 6, 20), glow(0xffe07a));
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(0, headY + 0.48, 0);
+      body.add(halo);
+      sphere(body, 0.335, 0xf8f0c8, 0, headY + 0.06, -0.06, 1, 0.9, 1);
+      break;
+    }
+    case "moon":
+      // Glowing eyes and two little antennae with lights on the ends.
+      for (const s of [-1, 1]) {
+        sphere(body, 0.055, glow(0xd8e0ff), s * 0.11, headY + 0.04, 0.29, 1, 1.2, 0.5);
+        part(body, 0.025, 0.3, 0.025, skin, s * 0.12, headY + 0.25, -0.02).rotation.z = -s * 0.3;
+        sphere(body, 0.05, glow(0xc8b0ff), s * 0.18, headY + 0.56, -0.02);
+      }
+      sphere(body, 0.335, 0x4a3a8a, 0, headY + 0.06, -0.06, 1, 0.9, 1);
+      break;
+    case "sea":
+      // Fins for ears and a fin down the back of the head.
+      for (const s of [-1, 1]) {
+        const fin = cone(body, 0.12, 0.26, 0x3a8ab0, s * 0.33, headY + 0.04, -0.02, 0, -s * 1.3);
+        fin.scale.z = 0.3;
+      }
+      part(body, 0.05, 0.3, 0.34, 0x3a8ab0, 0, headY + 0.22, -0.12);
+      break;
+    case "gnome": {
+      // Tiny, with a big round nose, white beard and a tall pointy hat.
+      const hat = pick([0xd8342a, 0x3a6ad8, 0x4aa84a, 0xe8a83a]);
+      cone(body, 0.36, 0.8, hat, 0, headY + 0.6, -0.02, -0.15);
+      sphere(body, 0.08, 0xf0a888, 0, headY - 0.02, 0.32);
+      part(body, 0.4, 0.3, 0.12, 0xf4f4f4, 0, 1.12, 0.24);
+      root.scale.multiplyScalar(0.72);
+      break;
+    }
+  }
+}
+
+export function buildPerson(look: Look | "hero", species: Species = "human", seed = 0): PersonRig {
+  const folk = species !== "human" ? species : undefined;
+  const skins = folk ? SKIN[folk] : undefined;
+  const skin = skins ? skins[Math.abs(seed) % skins.length] : 0;
+  // Fantasy folk: their own skin color, and their own hair (or caps, flames, crystals...).
+  const base = LOOKS[look];
+  const p: Palette = folk ? { ...base, skin, hair: undefined, beard: undefined, longHair: false, hat: undefined } : base;
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -107,7 +258,8 @@ export function buildPerson(look: Look | "hero"): PersonRig {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), mat(0x1d1d1d));
     eye.position.set(ex, headY + 0.04, 0.28);
     eye.scale.set(1, 1.25, 0.5);
-    body.add(eye);
+    // Stone and moon folk have glowing eyes instead.
+    if (folk !== "stone" && folk !== "moon") body.add(eye);
   }
   if (p.hair !== undefined) {
     // A rounded cap of hair over the top and back of the head.
@@ -137,6 +289,7 @@ export function buildPerson(look: Look | "hero"): PersonRig {
   body.add(armor);
 
   root.scale.setScalar(PERSON_SCALE);
+  if (folk) addFolkParts(root, body, folk, skin, headY, seed);
   return { root, body, legL, legR, armL, armR, hand, shieldMount, armor };
 }
 
@@ -768,11 +921,12 @@ export class TreeField {
   private positions: Array<{ x: number; z: number }> = [];
 
   constructor(count: number) {
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
     addTreeSway(material);
-    this.meshes = Array.from({ length: 4 }, () => {
+    this.meshes = Array.from({ length: 4 }, (_, part) => {
       // Own geometry per mesh: each carries per-tree bounds for see-through trees.
-      const geometry = unitBox.clone();
+      // Round trunks and puffy round leaf clumps, not cubes.
+      const geometry = part === 0 ? new THREE.CylinderGeometry(0.42, 0.5, 1, 8) : new THREE.IcosahedronGeometry(0.6, 1);
       geometry.setAttribute("occBoxMin", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
       geometry.setAttribute("occBoxMax", new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3));
       const mesh = new THREE.InstancedMesh(geometry, material, count);
