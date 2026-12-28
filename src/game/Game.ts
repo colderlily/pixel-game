@@ -2,6 +2,7 @@ import { playWhistle, playPop } from "../sound";
 import { POTIONS } from "../inventory";
 import { settings } from "../settings";
 import { Ambient } from "../world/ambient";
+import { windTime } from "../render/wind";
 import { Farm, GROW_SECONDS, MAX_CROPS } from "../world/farm";
 import { getSavedCrops, isShadowKingBeaten, markShadowKingBeaten, setSavedCrops } from "../gameState";
 import { addStat, checkTrophies, trophyLines, type TrophyFacts } from "../achievements";
@@ -1083,7 +1084,8 @@ export class Game {
     this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = WEAK_DEVICE ? THREE.BasicShadowMap : THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // Neutral keeps colors bright and rich (the old filmic look made the grass muddy).
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = DAY.exposure;
     host.appendChild(this.renderer.domElement);
     // A soft dark edge around the screen, like a movie.
@@ -2089,6 +2091,7 @@ export class Game {
     const dt = Math.min(0.05, rawDt);
     this.watchFrameRate(rawDt);
     this.now += dt * 1000;
+    windTime.value = this.now / 1000;
     const input = this.input;
 
     if (input.wheel) this.zoom = clamp(this.zoom + input.wheel * 0.1, 0.45, 2.2);
@@ -2295,7 +2298,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-28";
+    const VERSION = "2026-12-28b";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {

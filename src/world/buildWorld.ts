@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { tagStaticScenery } from "../render/occlusion";
+import { addWaterWaves } from "../render/wind";
 import { Rng } from "../core/rng";
 import type { Collision, Solid } from "../game/collision";
 import { buildChicken, buildSheep, TreeField, type TreeKind } from "../render/models";
@@ -296,6 +297,7 @@ function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
   water.position.set(OCEAN.x + OCEAN.width / 2, -0.32, OCEAN.y + OCEAN.height / 2);
   water.receiveShadow = true;
   group.add(water);
+  addWaterWaves(water.material as THREE.Material);
   objects.water = water;
 
   // Glints in three groups that fade in and out at different times.
@@ -336,6 +338,7 @@ function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
   pondWater.position.set(POND_CENTER.x, -0.18, POND_CENTER.y);
   pondWater.receiveShadow = true;
   group.add(pondWater);
+  addWaterWaves(pondWater.material as THREE.Material);
   objects.pondWater = pondWater;
 }
 

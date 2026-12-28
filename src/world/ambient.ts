@@ -4,7 +4,7 @@ import * as THREE from "three";
 // butterflies in the daytime, fireflies at night, and a passing rain shower now and then.
 // Everything floats in a box around the player, so it costs the same anywhere you go.
 
-const BUTTERFLIES = 36;
+const BUTTERFLIES = 10;
 const FIREFLIES = 70;
 const RAIN = 600;
 const RIPPLES = 40;
@@ -22,8 +22,49 @@ interface Butterfly {
   phase: number;
 }
 
+/**
+ * One butterfly wing, lying flat and sticking out sideways from the body (side 1 = right, -1 = left).
+ * Front of the butterfly is +x. Colors fade darker toward the edges.
+ */
+function butterflyWing(side: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  // Drawn with x = forward, y = out from the body.
+  shape.moveTo(0.03, 0.01);
+  shape.bezierCurveTo(0.14, 0.06, 0.26, 0.2, 0.2, 0.32); // front edge of the big wing
+  shape.bezierCurveTo(0.14, 0.38, 0.02, 0.32, -0.01, 0.12); // its rounded tip
+  shape.bezierCurveTo(-0.08, 0.26, -0.2, 0.26, -0.19, 0.16); // the smaller back wing
+  shape.bezierCurveTo(-0.18, 0.07, -0.08, 0.02, -0.04, 0.01);
+  shape.closePath();
+  const geo = new THREE.ShapeGeometry(shape, 6);
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const out = pos.getY(i);
+    pos.setXYZ(i, x, 0, out * side);
+    // Bright near the body, a dark band at the outside edge.
+    const d = Math.hypot(x, out) / 0.34;
+    const k = d > 0.82 ? 0.25 : 1 - d * 0.25;
+    colors[i * 3] = colors[i * 3 + 1] = colors[i * 3 + 2] = k;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Butterfly meadows: patches of the map (about one spot in five). */
+function meadow(x: number, z: number): boolean {
+  return Math.sin(x * 0.11 + 1.3) * Math.sin(z * 0.13 + 0.7) > 0.55;
+}
+
 export class Ambient {
-  private butterflies: THREE.InstancedMesh;
+  /** All the butterflies: right wings, left wings and bodies, one draw each. */
+  private butterflies = new THREE.Group();
+  private wingsR: THREE.InstancedMesh;
+  private wingsL: THREE.InstancedMesh;
+  private bodies: THREE.InstancedMesh;
+  private wingMatrix = new THREE.Matrix4();
+  private flapMatrix = new THREE.Matrix4();
   private flyers: Butterfly[] = [];
   private fireflies: THREE.Points;
   private fireflyPhase: number[] = [];
@@ -50,16 +91,25 @@ export class Ambient {
 
   constructor(scene: THREE.Scene, isLand: (x: number, z: number) => boolean) {
     this.isLand = isLand;
-    // Butterflies: two wings in one shape. Each one flaps by squashing its width.
-    const wing = new THREE.PlaneGeometry(0.7, 0.42);
-    wing.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.95 });
-    this.butterflies = new THREE.InstancedMesh(wing, mat, BUTTERFLIES);
-    this.butterflies.frustumCulled = false;
+    // Butterflies: a thin dark body and two real wings (a big rounded front wing and a smaller back one),
+    // hinged at the body so they flap up and down. Wing edges are darker, like real butterflies.
+    const wingR = butterflyWing(1);
+    const wingL = butterflyWing(-1);
+    const wingMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, vertexColors: true });
+    this.wingsR = new THREE.InstancedMesh(wingR, wingMat, BUTTERFLIES);
+    this.wingsL = new THREE.InstancedMesh(wingL, wingMat, BUTTERFLIES);
+    const bodyGeo = new THREE.BoxGeometry(0.26, 0.05, 0.05);
+    this.bodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshBasicMaterial({ color: 0x2a1d14 }), BUTTERFLIES);
     const c = new THREE.Color();
     for (let i = 0; i < BUTTERFLIES; i++) {
-      this.butterflies.setColorAt(i, c.setHex(BUTTERFLY_COLORS[i % BUTTERFLY_COLORS.length]));
+      c.setHex(BUTTERFLY_COLORS[i % BUTTERFLY_COLORS.length]);
+      this.wingsR.setColorAt(i, c);
+      this.wingsL.setColorAt(i, c);
       this.flyers.push({ x: 1e9, z: 1e9, y: 1, heading: Math.random() * 6.28, turn: 0, phase: Math.random() * 10 });
+    }
+    for (const m of [this.wingsR, this.wingsL, this.bodies]) {
+      m.frustumCulled = false;
+      this.butterflies.add(m);
     }
     scene.add(this.butterflies);
 
@@ -173,10 +223,25 @@ export class Ambient {
         const b = this.flyers[i];
         // Too far away (or brand new): pop up somewhere new near the player, over land.
         if (Math.abs(b.x - px) > BOX || Math.abs(b.z - pz) > BOX) {
-          for (let tries = 0; tries < 6; tries++) {
-            b.x = px + (Math.random() - 0.5) * BOX * 1.8;
-            b.z = pz + (Math.random() - 0.5) * BOX * 1.8;
-            if (this.isLand(b.x, b.z)) break;
+          // Only in a few meadow patches here and there, not everywhere.
+          b.x = 1e9;
+          for (let tries = 0; tries < 10; tries++) {
+            const x = px + (Math.random() - 0.5) * BOX * 1.8;
+            const z = pz + (Math.random() - 0.5) * BOX * 1.8;
+            if (this.isLand(x, z) && meadow(x, z)) {
+              b.x = x;
+              b.z = z;
+              break;
+            }
+          }
+          if (b.x === 1e9) {
+            // No meadow nearby: hide this one for now.
+            this.matrix.makeScale(0, 0, 0);
+            this.bodies.setMatrixAt(i, this.matrix);
+            this.wingsR.setMatrixAt(i, this.matrix);
+            this.wingsL.setMatrixAt(i, this.matrix);
+            b.x = px + BOX * 3;
+            continue;
           }
         }
         b.turn += (Math.random() - 0.5) * dt * 6;
@@ -191,15 +256,18 @@ export class Ambient {
         } else b.heading += Math.PI * 0.75; // turn back from the sea
         b.phase += dt;
         b.y = 1.0 + Math.sin(b.phase * 1.7) * 0.35 + Math.sin(b.phase * 0.5) * 0.4;
-        const flap = 0.25 + Math.abs(Math.sin(b.phase * 14)) * 0.75;
+        // Wings beat from nearly flat to almost touching above the back.
+        const flap = 0.15 + (0.5 + 0.5 * Math.sin(b.phase * 16)) * 1.15;
         this.pos.set(b.x, b.y, b.z);
         this.quat.setFromEuler(this.euler.set(0, -b.heading, 0));
         const s = butterflyLight;
-        this.scale.set(s * flap, s, s);
+        this.scale.set(s, s, s);
         this.matrix.compose(this.pos, this.quat, this.scale);
-        this.butterflies.setMatrixAt(i, this.matrix);
+        this.bodies.setMatrixAt(i, this.matrix);
+        this.wingsR.setMatrixAt(i, this.wingMatrix.multiplyMatrices(this.matrix, this.flapMatrix.makeRotationX(-flap)));
+        this.wingsL.setMatrixAt(i, this.wingMatrix.multiplyMatrices(this.matrix, this.flapMatrix.makeRotationX(flap)));
       }
-      this.butterflies.instanceMatrix.needsUpdate = true;
+      for (const m of [this.wingsR, this.wingsL, this.bodies]) m.instanceMatrix.needsUpdate = true;
     }
 
     // --- Fireflies (night).

@@ -27,10 +27,11 @@ const SEASONS: Record<SeasonId, Season> = {
 export function seasonOn(date: Date): Season | undefined {
   const month = date.getMonth() + 1;
   const day = date.getDate();
-  if (month === 12 || (month === 1 && day <= 6)) return SEASONS.christmas;
-  if (month === 10) return SEASONS.halloween;
-  if ((month === 3 && day >= 20) || month === 4) return SEASONS.spring;
-  if ((month === 6 && day >= 21) || month === 7 || month === 8) return SEASONS.summer;
+  // Only close to the holiday itself: the rest of the year has no theme.
+  if (month === 12 && day >= 18 && day <= 26) return SEASONS.christmas;
+  if (month === 10 && day >= 24) return SEASONS.halloween;
+  if ((month === 3 && day >= 28) || (month === 4 && day <= 10)) return SEASONS.spring;
+  if ((month === 6 && day >= 28) || (month === 7 && day <= 7)) return SEASONS.summer;
   return undefined;
 }
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { InventoryItemId } from "../inventory";
+import { addTreeSway } from "./wind";
 import type { Look } from "../world/layout";
 import { boxMesh, mat, unitBox } from "./voxel";
 import { isSeason, SEASON } from "../seasons";
@@ -768,6 +769,7 @@ export class TreeField {
 
   constructor(count: number) {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
+    addTreeSway(material);
     this.meshes = Array.from({ length: 4 }, () => {
       // Own geometry per mesh: each carries per-tree bounds for see-through trees.
       const geometry = unitBox.clone();
