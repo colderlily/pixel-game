@@ -35,7 +35,18 @@ async function launch(name: string, load: () => Promise<unknown>) {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   try {
     await load();
+    sessionStorage.removeItem("reloadedForUpdate");
   } catch (err) {
+    // After an update, an old saved copy of this page can ask for game files that no longer exist.
+    // Reload once with a fresh address to get the newest version instead of crashing.
+    const why = err instanceof Error ? err.message : String(err);
+    if (/dynamically imported module|Failed to fetch|Importing a module script failed|error loading dynamically/i.test(why) && !sessionStorage.getItem("reloadedForUpdate")) {
+      sessionStorage.setItem("reloadedForUpdate", "1");
+      const url = new URL(location.href);
+      url.searchParams.set("v", Date.now().toString(36));
+      location.replace(url.toString());
+      return;
+    }
     showError(err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err));
   }
   cover.done();
