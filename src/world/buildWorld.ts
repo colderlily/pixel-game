@@ -140,9 +140,10 @@ export interface WorldObjects {
 
 // --- Ground ------------------------------------------------------------------------
 
-const GRASS = [0x7cc35a, 0x76bd54, 0x82c960, 0x72b852];
-const PATH = [0x8a6142, 0x805a3b, 0x936a48];
-const SAND = [0xd8bd7f, 0xcfb274];
+// Dark and warm: deep olive grass, warm earthy paths, amber sand.
+const GRASS = [0x5a8f3c, 0x548a38, 0x639a43, 0x4e8133];
+const PATH = [0x7a5236, 0x704b30, 0x84593a];
+const SAND = [0xc9a46a, 0xbf9a60];
 /** Snowy islands (Glacier Gate): white snow instead of grass, and icy shores instead of sand. */
 const SNOW = [0xf4f8fc, 0xeaf1f8, 0xffffff, 0xe2ecf5];
 const ICE_SHORE = [0xcfe4f0, 0xbfd9ea];
@@ -291,7 +292,7 @@ function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
 
   const water = new THREE.Mesh(
     new THREE.PlaneGeometry(OCEAN.width, OCEAN.height),
-    new THREE.MeshStandardMaterial({ color: 0x2f8fb0, transparent: true, opacity: 0.82, roughness: 0.2, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({ color: 0x1d6478, transparent: true, opacity: 0.86, roughness: 0.2, metalness: 0.1 }),
   );
   water.rotation.x = -Math.PI / 2;
   water.position.set(OCEAN.x + OCEAN.width / 2, -0.32, OCEAN.y + OCEAN.height / 2);
@@ -331,7 +332,7 @@ function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
   group.add(pondBed);
   const pondWater = new THREE.Mesh(
     new THREE.CircleGeometry(1, 32),
-    new THREE.MeshStandardMaterial({ color: 0x3e91a4, transparent: true, opacity: 0.85, roughness: 0.15 }),
+    new THREE.MeshStandardMaterial({ color: 0x2a6f7a, transparent: true, opacity: 0.87, roughness: 0.15 }),
   );
   pondWater.rotation.x = -Math.PI / 2;
   pondWater.scale.set(POND.width / 2 + 0.6, POND.height / 2 + 0.6, 1);

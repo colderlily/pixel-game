@@ -753,8 +753,8 @@ export function buildHat(id: string): THREE.Group {
 export type TreeKind = "green" | "autumn" | "bush";
 
 const TREE_COLORS: Record<TreeKind, number[]> = {
-  green: [0x3f9a45, 0x37893e, 0x4fae4f],
-  autumn: [0xe08a2e, 0xd27125, 0xeea33a],
+  green: [0x2f7a38, 0x2a6c33, 0x3b8a40],
+  autumn: [0xc8701f, 0xb65c1a, 0xd8882a],
   bush: [0x4fae4f, 0xd9534f, 0x4fae4f],
 };
 

@@ -433,7 +433,8 @@ const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), S
 const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
 
 // Same sky and light values as the rotatable 3D map page.
-const DAY = { sky: new THREE.Color(0x9fd3e6), sun: 2.6, hemi: 1.1, exposure: 1.05 };
+// Dark and warm: a dusty golden haze, strong golden sun, and deep shadows (less fill light).
+const DAY = { sky: new THREE.Color(0xa8917a), sun: 3.0, hemi: 0.7, exposure: 0.98 };
 const RAIN_SKY = new THREE.Color(0x7d8794);
 const SUNSET_SKY = new THREE.Color(0xff9466);
 const SUNSET_LIGHT = new THREE.Color(0xff9d5c);
@@ -1092,7 +1093,7 @@ export class Game {
     const vignette = document.createElement("div");
     Object.assign(vignette.style, {
       position: "absolute", inset: "0", pointerEvents: "none",
-      background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(10,5,20,0.55) 100%)",
+      background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(30,12,0,0.6) 100%)",
     });
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
     host.appendChild(vignette);
@@ -1411,9 +1412,9 @@ export class Game {
   }
 
   private addSkyLights(scene: THREE.Scene, shadowSize: number) {
-    const hemi = new THREE.HemisphereLight(0xcfeaff, 0x5a7a3a, DAY.hemi);
+    const hemi = new THREE.HemisphereLight(0xffdcae, 0x3a2a1a, DAY.hemi);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff0d0, DAY.sun);
+    const sun = new THREE.DirectionalLight(0xffc98a, DAY.sun);
     sun.castShadow = true;
     sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
     Object.assign(sun.shadow.camera, { left: -shadowSize, right: shadowSize, top: shadowSize, bottom: -shadowSize, near: 1, far: 120 });
@@ -1426,7 +1427,7 @@ export class Game {
   private buildOverworld() {
     const scene = this.worldScene;
     scene.background = DAY.sky.clone();
-    scene.fog = new THREE.Fog(DAY.sky.clone(), 60, 140);
+    scene.fog = new THREE.Fog(DAY.sky.clone(), 45, 130);
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
     this.decorateForSeason();
@@ -2298,7 +2299,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-28b";
+    const VERSION = "2026-12-28c";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2308,6 +2309,8 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "85vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:30px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🌄 <b>A whole new look</b>: dark and warm, golden light and deep shadows<br>
+      🌳 Trees <b>sway in the wind</b> and 🌊 <b>waves roll</b> across the sea<br>
       🦋 <b>Butterflies</b> in the day, ✨ <b>fireflies</b> at night<br>
       🌧 <b>Rain</b> with splashes (the first shower comes in a few seconds!)<br>
       🌅 <b>Golden sunsets</b> and ⭐ stars in the sea at night<br>
@@ -5612,7 +5615,7 @@ export class Game {
     (this.worldScene.background as THREE.Color).copy(sky);
     this.worldScene.fog!.color.copy(sky);
     this.sun.intensity = (DAY.sun + (NIGHT.sun - DAY.sun) * night) * (1 - this.ambient.rainAmount * 0.35);
-    this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden);
+    this.sun.color.set(0xffc98a).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden);
     this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
     r.toneMappingExposure = DAY.exposure + (NIGHT.exposure - DAY.exposure) * night;
     this.world.windowMaterial.emissiveIntensity = 0.4 + night * 2.2;
