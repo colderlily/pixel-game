@@ -28,7 +28,7 @@ export function seasonOn(date: Date): Season | undefined {
   const month = date.getMonth() + 1;
   const day = date.getDate();
   // Only close to the holiday itself: the rest of the year has no theme.
-  if (month === 12 && day >= 18 && day <= 26) return SEASONS.christmas;
+  if (month === 12 && day >= 18) return SEASONS.christmas;
   if (month === 10 && day >= 24) return SEASONS.halloween;
   if ((month === 3 && day >= 28) || (month === 4 && day <= 10)) return SEASONS.spring;
   if ((month === 6 && day >= 28) || (month === 7 && day <= 7)) return SEASONS.summer;
