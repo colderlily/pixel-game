@@ -1090,10 +1090,11 @@ export class Game {
     const vignette = document.createElement("div");
     Object.assign(vignette.style, {
       position: "absolute", inset: "0", pointerEvents: "none",
-      background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 60%, rgba(10,5,20,0.38) 100%)",
+      background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(10,5,20,0.55) 100%)",
     });
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
     host.appendChild(vignette);
+    Game.showUpdatePopup();
     this.input = new Input(this.renderer.domElement);
     initHud(this.renderer.domElement);
 
@@ -2289,6 +2290,40 @@ export class Game {
     setSavedCrops(this.farm.save());
     playPop();
     this.setMessage(`Planted a carrot! It will be ripe in about ${Math.round(GROW_SECONDS / 60)} minutes (faster in rain). ${this.inventory.seeds} seeds left.`);
+  }
+
+  /** A big "what's new" card the first time you play after an update. */
+  private static showUpdatePopup() {
+    const KEY = "greenmeadowUpdateSeen";
+    const VERSION = "2026-12-28";
+    if (localStorage.getItem(KEY) === VERSION) return;
+    const card = document.createElement("div");
+    Object.assign(card.style, {
+      position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", zIndex: "99998",
+      background: "linear-gradient(160deg,#2c4a3a,#1d2924)", color: "#fff6d8", border: "4px solid #ffe08a", borderRadius: "16px",
+      padding: "18px 26px", fontFamily: "'Trebuchet MS',system-ui,sans-serif", fontSize: "17px", lineHeight: "1.6",
+      boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "85vh", overflow: "auto", textAlign: "left",
+    });
+    card.innerHTML = `<div style="font-size:30px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🦋 <b>Butterflies</b> in the day, ✨ <b>fireflies</b> at night<br>
+      🌧 <b>Rain</b> with splashes (the first shower comes in a few seconds!)<br>
+      🌅 <b>Golden sunsets</b> and ⭐ stars in the sea at night<br>
+      🏆 <b>26 Trophies</b> that pay coins: press <b>P</b> → TROPHIES<br>
+      🥕 <b>Farming</b>: buy seeds at the market, press <b>F</b> on grass to plant, <b>F</b> to pick<br>
+      👹 <b>Giant monsters</b> every night (big loot!)<br>
+      🌑 <b>The Shadow King</b>: beat the 4 Guardian bosses and he rises! (See QUESTS)<br>
+      <div style="text-align:center;margin-top:12px"><button style="font-size:20px;font-weight:900;padding:10px 26px;border-radius:10px;border:3px solid #fff;background:#4b8b3c;color:#fff;cursor:pointer">OK, LET'S PLAY!</button></div>`;
+    const close = () => {
+      localStorage.setItem(KEY, VERSION);
+      card.remove();
+      window.removeEventListener("keydown", onKey, true);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "Enter" || e.code === "Escape" || e.code === "Space") close();
+    };
+    card.querySelector("button")!.addEventListener("click", close);
+    window.addEventListener("keydown", onKey, true);
+    document.body.appendChild(card);
   }
 
   /** How many of the 4 Guardian bosses (the dungeon bosses) you've beaten. */
@@ -5570,11 +5605,11 @@ export class Game {
     }
     // Sunrise and sunset: the sky and the light go golden-orange while it gets dark (or light).
     const golden = Math.sin(night * Math.PI) * (1 - this.ambient.rainAmount * 0.8);
-    const sky = DAY.sky.clone().lerp(NIGHT.sky, night).lerp(SUNSET_SKY, golden * 0.65).lerp(RAIN_SKY, this.ambient.rainAmount * (1 - night) * 0.7);
+    const sky = DAY.sky.clone().lerp(NIGHT.sky, night).lerp(SUNSET_SKY, golden * 0.85).lerp(RAIN_SKY, this.ambient.rainAmount * (1 - night) * 0.7);
     (this.worldScene.background as THREE.Color).copy(sky);
     this.worldScene.fog!.color.copy(sky);
     this.sun.intensity = (DAY.sun + (NIGHT.sun - DAY.sun) * night) * (1 - this.ambient.rainAmount * 0.35);
-    this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden * 0.8);
+    this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden);
     this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
     r.toneMappingExposure = DAY.exposure + (NIGHT.exposure - DAY.exposure) * night;
     this.world.windowMaterial.emissiveIntensity = 0.4 + night * 2.2;

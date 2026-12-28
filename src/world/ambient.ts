@@ -4,12 +4,12 @@ import * as THREE from "three";
 // butterflies in the daytime, fireflies at night, and a passing rain shower now and then.
 // Everything floats in a box around the player, so it costs the same anywhere you go.
 
-const BUTTERFLIES = 16;
+const BUTTERFLIES = 36;
 const FIREFLIES = 70;
 const RAIN = 600;
 const RIPPLES = 40;
 const SEA_STARS = 160;
-const POLLEN = 90;
+const POLLEN = 160;
 const BOX = 22; // half-width of the area around the player
 const BUTTERFLY_COLORS = [0xffd23f, 0xff7eb6, 0x8fd3ff, 0xffffff, 0xff9a3c, 0xc9a2ff];
 
@@ -43,6 +43,7 @@ export class Ambient {
   rainAmount = 0;
   private raining = false;
   private nextWeatherAt = 0;
+  private firstShower = true;
 
   /** True where the ground is land a butterfly might visit. */
   private isLand: (x: number, z: number) => boolean;
@@ -50,7 +51,7 @@ export class Ambient {
   constructor(scene: THREE.Scene, isLand: (x: number, z: number) => boolean) {
     this.isLand = isLand;
     // Butterflies: two wings in one shape. Each one flaps by squashing its width.
-    const wing = new THREE.PlaneGeometry(0.34, 0.2);
+    const wing = new THREE.PlaneGeometry(0.7, 0.42);
     wing.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.95 });
     this.butterflies = new THREE.InstancedMesh(wing, mat, BUTTERFLIES);
@@ -74,7 +75,7 @@ export class Ambient {
     fgeo.setAttribute("color", new THREE.BufferAttribute(fcol, 3));
     this.fireflies = new THREE.Points(
       fgeo,
-      new THREE.PointsMaterial({ size: 0.22, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.PointsMaterial({ size: 0.4, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.fireflies.frustumCulled = false;
     this.fireflies.visible = false;
@@ -121,7 +122,7 @@ export class Ambient {
     for (let i = 0; i < POLLEN; i++) ppos[i * 3] = 1e9;
     const pgeo = new THREE.BufferGeometry();
     pgeo.setAttribute("position", new THREE.BufferAttribute(ppos, 3));
-    this.pollen = new THREE.Points(pgeo, new THREE.PointsMaterial({ size: 0.07, color: 0xfff4c8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.pollen = new THREE.Points(pgeo, new THREE.PointsMaterial({ size: 0.13, color: 0xfff4c8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.pollen.frustumCulled = false;
     scene.add(this.pollen);
   }
@@ -152,11 +153,13 @@ export class Ambient {
     this.extras(dt, t, px, pz, night);
 
     // --- Weather: every couple of minutes it may start or stop raining.
-    if (this.nextWeatherAt === 0) this.nextWeatherAt = now + 90_000 + Math.random() * 120_000;
+    // The first shower comes soon, so you get to see it.
+    if (this.nextWeatherAt === 0) this.nextWeatherAt = now + 25_000;
     if (now >= this.nextWeatherAt) {
       const was = this.raining;
-      this.raining = this.raining ? Math.random() < 0.25 : Math.random() < 0.35;
+      this.raining = this.firstShower ? true : this.raining ? Math.random() < 0.25 : Math.random() < 0.45;
       this.nextWeatherAt = now + (this.raining ? 60_000 + Math.random() * 60_000 : 120_000 + Math.random() * 180_000);
+      this.firstShower = false;
       if (was !== this.raining) onWeather?.(this.raining);
     }
     const target = this.raining && rainAllowed ? 1 : 0;
@@ -187,7 +190,7 @@ export class Ambient {
           b.z = nz;
         } else b.heading += Math.PI * 0.75; // turn back from the sea
         b.phase += dt;
-        b.y = 0.7 + Math.sin(b.phase * 1.7) * 0.35 + Math.sin(b.phase * 0.5) * 0.4;
+        b.y = 1.0 + Math.sin(b.phase * 1.7) * 0.35 + Math.sin(b.phase * 0.5) * 0.4;
         const flap = 0.25 + Math.abs(Math.sin(b.phase * 14)) * 0.75;
         this.pos.set(b.x, b.y, b.z);
         this.quat.setFromEuler(this.euler.set(0, -b.heading, 0));
