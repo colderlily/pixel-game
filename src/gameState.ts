@@ -1,3 +1,4 @@
+import { getTrophySnapshot, restoreTrophies, type TrophySnapshot } from "./achievements";
 import { getUpgradeSnapshot, restoreUpgrades, type UpgradeSnapshot } from "./upgrades";
 // Scene instances (MainScene, InteriorScene) are torn down and recreated on
 // every transition, so anything that needs to survive a door trip — which
@@ -54,6 +55,14 @@ export interface GameProgressSnapshot {
   perks?: PerkId[];
   /** Quest things you've switched off (the Wind Cape). */
   perksOff?: PerkId[];
+  /** Trophies and the counters behind them. */
+  trophies?: TrophySnapshot;
+  /** How many bosses you have beaten. */
+  bossesBeaten?: number;
+  /** Carrots you planted, and how far they've grown. */
+  crops?: Array<{ x: number; z: number; grown: number }>;
+  /** The final boss is beaten: the islands are saved! */
+  shadowKingBeaten?: boolean;
 }
 
 // --- Quest rewards: new moves and the Wind Cape -------------------------------
@@ -84,6 +93,30 @@ export function addPerk(id: PerkId): void {
 export function togglePerk(id: PerkId): void {
   if (perksOff.has(id)) perksOff.delete(id);
   else perksOff.add(id);
+}
+
+let savedCrops: Array<{ x: number; z: number; grown: number }> = [];
+export function getSavedCrops(): Array<{ x: number; z: number; grown: number }> {
+  return savedCrops;
+}
+export function setSavedCrops(list: Array<{ x: number; z: number; grown: number }>): void {
+  savedCrops = list;
+}
+
+let shadowKingBeaten = false;
+export function isShadowKingBeaten(): boolean {
+  return shadowKingBeaten;
+}
+export function markShadowKingBeaten(): void {
+  shadowKingBeaten = true;
+}
+
+let bossesBeaten = 0;
+export function getBossesBeaten(): number {
+  return bossesBeaten;
+}
+export function addBossBeaten(): void {
+  bossesBeaten++;
 }
 
 // --- Pickaxe and houses you build --------------------------------------------
@@ -357,6 +390,10 @@ export function getGameProgressSnapshot(): GameProgressSnapshot {
     playerHouses: playerHouses.map((h) => ({ ...h })),
     perks: [...perks],
     perksOff: [...perksOff],
+    trophies: getTrophySnapshot(),
+    bossesBeaten,
+    crops: savedCrops.map((c) => ({ ...c })),
+    shadowKingBeaten,
   };
 }
 
@@ -392,6 +429,10 @@ export function restoreGameProgress(value: unknown): void {
   if (Array.isArray(saved.perks)) for (const id of saved.perks) if (id in PERKS) perks.add(id);
   if (Array.isArray(saved.perksOff)) for (const id of saved.perksOff) if (id in PERKS) perksOff.add(id);
   restoreUpgrades(saved.upgrades);
+  restoreTrophies(saved.trophies);
+  shadowKingBeaten = saved.shadowKingBeaten === true;
+  savedCrops = Array.isArray(saved.crops) ? saved.crops.filter((c) => typeof c?.x === "number" && typeof c?.z === "number") : [];
+  bossesBeaten = typeof saved.bossesBeaten === "number" && Number.isFinite(saved.bossesBeaten) ? Math.max(0, Math.floor(saved.bossesBeaten)) : 0;
   playerHouses.length = 0;
   if (Array.isArray(saved.playerHouses)) {
     for (const h of saved.playerHouses) {

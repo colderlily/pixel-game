@@ -1,6 +1,11 @@
 import { playWhistle, playPop } from "../sound";
 import { POTIONS } from "../inventory";
 import { settings } from "../settings";
+import { Ambient } from "../world/ambient";
+import { Farm, GROW_SECONDS, MAX_CROPS } from "../world/farm";
+import { getSavedCrops, isShadowKingBeaten, markShadowKingBeaten, setSavedCrops } from "../gameState";
+import { addStat, checkTrophies, trophyLines, type TrophyFacts } from "../achievements";
+import { addBossBeaten, foundBirdCount as trophyBirdCount, getBossesBeaten, questsFinished as trophyQuests } from "../gameState";
 import * as THREE from "three";
 import { Input, SLOT_KEYS } from "../core/input";
 import { Registry } from "../core/registry";
@@ -175,10 +180,12 @@ const SHOP_STOCK: Array<{ id: InventoryItemId; price: number; count: number }> =
   { id: "wood", price: 15, count: 10 },
   { id: "rock", price: 25, count: 10 },
   { id: "fish", price: 12, count: 3 },
+  { id: "seeds", price: 6, count: 3 },
 ];
 /** Everything you can sell her (tools for about half what they cost). Bonfires stay put. */
 const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
   { id: "fish", price: 4 },
+  { id: "carrot", price: 3 },
   { id: "wood", price: 2 },
   { id: "rock", price: 1 },
   { id: "food", price: 2 },
@@ -292,6 +299,7 @@ const STORES: Record<string, { title: string; greeting: string; pages?: ShopPage
     stock: [
       { id: "apple", price: 4, count: 1 }, { id: "apple", price: 15, count: 5 }, { id: "food", price: 4, count: 1 },
       { id: "food", price: 18, count: 5 }, { id: "goldenApple", price: 40, count: 1 }, { id: "fish", price: 6, count: 1 },
+      { id: "seeds", price: 6, count: 3 }, { id: "seeds", price: 18, count: 10 },
     ],
   },
   "Potion Brewer Hazel": {
@@ -425,6 +433,9 @@ const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
 
 // Same sky and light values as the rotatable 3D map page.
 const DAY = { sky: new THREE.Color(0x9fd3e6), sun: 2.6, hemi: 1.1, exposure: 1.05 };
+const RAIN_SKY = new THREE.Color(0x7d8794);
+const SUNSET_SKY = new THREE.Color(0xff9466);
+const SUNSET_LIGHT = new THREE.Color(0xff9d5c);
 const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure: 1.2 };
 
 const PROMPT: HudLineOptions = { x: 400, y: 500, originX: 0.5, originY: 0.5, fontSize: 12, color: "#fffbe3", background: "#263b32", padding: 6 };
@@ -937,6 +948,9 @@ export class Game {
 
   // Overworld
   private worldScene = new THREE.Scene();
+  private nextTrophyCheck = 0;
+  private farm = new Farm(this.worldScene);
+  private ambient = new Ambient(this.worldScene, (x, z) => isIslandTile(Math.floor(x), Math.floor(z)) && !isPondWater(Math.floor(x), Math.floor(z)));
   private worldGroup = new THREE.Group();
   private collision: Collision;
   private world!: WorldObjects;
@@ -1072,6 +1086,14 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = DAY.exposure;
     host.appendChild(this.renderer.domElement);
+    // A soft dark edge around the screen, like a movie.
+    const vignette = document.createElement("div");
+    Object.assign(vignette.style, {
+      position: "absolute", inset: "0", pointerEvents: "none",
+      background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 60%, rgba(10,5,20,0.38) 100%)",
+    });
+    if (getComputedStyle(host).position === "static") host.style.position = "relative";
+    host.appendChild(vignette);
     this.input = new Input(this.renderer.domElement);
     initHud(this.renderer.domElement);
 
@@ -1127,6 +1149,7 @@ export class Game {
       ],
     });
     this.kills = saved.player?.kills ?? 0;
+    this.farm.load(getSavedCrops());
     // Start where you were when the game last saved (Greenmeadow, a far island...).
     // A brand-new game, or a save from before the islands moved, starts in the Starter Village.
     let spawnX = DEFAULT_SPAWN.x;
@@ -2223,10 +2246,184 @@ export class Game {
     }
   }
 
+  /** F: pick a ripe carrot next to you, or plant a seed on the grass in front of you. */
+  private useFarm() {
+    const p = this.player;
+    const crop = this.farm.nearest(p.pos.x, p.pos.z);
+    if (crop) {
+      if (!this.farm.isRipe(crop)) {
+        const pct = Math.floor((crop.grown / GROW_SECONDS) * 100);
+        this.setMessage(`This carrot is still growing (${pct}%). Rain makes it grow twice as fast!`);
+        return;
+      }
+      this.farm.harvest(crop);
+      const carrots = 2 + (Math.random() < 0.4 ? 1 : 0);
+      const seeds = Math.random() < 0.5 ? 1 : 0;
+      this.inventory = { ...this.inventory, carrot: this.inventory.carrot + carrots, seeds: this.inventory.seeds + seeds };
+      addStat("crops");
+      setSavedCrops(this.farm.save());
+      playPop();
+      this.floatText(`+${carrots} carrots${seeds ? " +1 seed" : ""}`, crop.x + 0.5, 1, crop.z + 0.5, "#ffb050", 1400);
+      this.setMessage(`Harvested ${carrots} carrots!${seeds ? " You found a seed too." : ""} Sell them at a shop.`);
+      return;
+    }
+    if (this.inventory.seeds <= 0) {
+      this.setMessage("You need carrot seeds to farm. Buy them at the market, then press F on open grass.");
+      return;
+    }
+    const tx = Math.floor(p.pos.x + p.facing.x * 0.9);
+    const tz = Math.floor(p.pos.z + p.facing.z * 0.9);
+    const blocked =
+      !isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || isBridgeTile(tx, tz) || this.collision.hits(tx + 0.5, tz + 0.5, 0.4) ||
+      this.world.doors.some((d) => Math.abs(d.x - (tx + 0.5)) < 1.5 && Math.abs(d.z - (tz + 0.5)) < 1.5);
+    if (blocked || this.farm.at(tx, tz)) {
+      this.setMessage("You can't plant there. Face some open grass and press F.");
+      return;
+    }
+    if (this.farm.count >= MAX_CROPS) {
+      this.setMessage(`Your farm is full (${MAX_CROPS} carrots). Pick some before planting more!`);
+      return;
+    }
+    this.inventory = { ...this.inventory, seeds: this.inventory.seeds - 1 };
+    this.farm.plant(tx, tz);
+    setSavedCrops(this.farm.save());
+    playPop();
+    this.setMessage(`Planted a carrot! It will be ripe in about ${Math.round(GROW_SECONDS / 60)} minutes (faster in rain). ${this.inventory.seeds} seeds left.`);
+  }
+
+  /** How many of the 4 Guardian bosses (the dungeon bosses) you've beaten. */
+  private guardiansBeaten(): number {
+    const claimed = readClaimedChests(this.registry.get("claimedChests"));
+    return Game.WORLD_BOSSES.filter((b) => claimed.includes(b.id)).length;
+  }
+
+  private shadowKing?: Enemy;
+  private nextShadowCheck = 0;
+  private nextMinionsAt = 0;
+  private gianted = false;
+
+  /**
+   * The story's ending: with all 4 Guardians gone, the seal breaks and the Shadow King
+   * rises at night near you. He calls shadow minions to fight for him.
+   * Also: when night falls, a few monsters grow into Giants.
+   */
+  private updateStory(night: number) {
+    const now = this.now;
+    const p = this.player;
+    // Giants: once each night.
+    if (night >= 0.6 && !this.gianted) {
+      this.gianted = true;
+      const awake = this.enemies.filter((e) => !e.dead && !e.boss && !e.worldBoss && !e.giant);
+      for (let i = 0; i < 3 && awake.length; i++) {
+        const e = awake.splice(Math.floor(Math.random() * awake.length), 1)[0];
+        e.makeGiant();
+      }
+      if (awake.length) this.toast("🌙 Night falls... some monsters have grown into GIANTS! (big loot)", 3000, "#c8b0ff");
+    } else if (night < 0.2) this.gianted = false;
+
+    if (now < this.nextShadowCheck) return;
+    this.nextShadowCheck = now + 1500;
+    const king = this.shadowKing;
+    if (king && !king.dead) {
+      // Shadow minions, a couple at a time.
+      if (now >= this.nextMinionsAt) {
+        this.nextMinionsAt = now + 10_000;
+        const minions = this.enemies.filter((e) => !e.dead && e.shadow).length;
+        for (let i = 0; i < 2 && minions + i < 6; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const x = king.pos.x + Math.cos(a) * 2.5;
+          const z = king.pos.z + Math.sin(a) * 2.5;
+          if (!isIslandTile(Math.floor(x), Math.floor(z)) || isWaterTile(Math.floor(x), Math.floor(z))) continue;
+          const m = new Enemy(x, z, i % 2 ? "skeleton" : "wraith");
+          m.shadow = true;
+          m.shadowify();
+          m.hp *= 2;
+          this.enemies.push(m);
+          this.worldGroup.add(m.root);
+        }
+        this.floatText("🌑 Rise, my shadows!", king.pos.x, 5.5, king.pos.z, "#c8a0ff", 1800);
+      }
+      if (distance(p.pos.x, p.pos.z, king.pos.x, king.pos.z) < 18) this.setMessage(`🌑 SHADOW KING: ${Math.max(0, Math.ceil(king.hp))} health left`);
+      return;
+    }
+    if (isShadowKingBeaten() || this.guardiansBeaten() < 4 || night < 0.6 || p.isDead) return;
+    // Find open ground a little way from you.
+    for (let tries = 0; tries < 30; tries++) {
+      const a = Math.random() * Math.PI * 2;
+      const x = p.pos.x + Math.cos(a) * 9;
+      const z = p.pos.z + Math.sin(a) * 9;
+      const tx = Math.floor(x);
+      const tz = Math.floor(z);
+      if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || isBridgeTile(tx, tz) || this.collision.hits(x, z, 0.6)) continue;
+      const boss = new Enemy(x, z, "wraith");
+      boss.makeWorldBoss("boss-shadowKing", "🌑 Shadow King", Math.round(600 * (1 + 0.2 * (playerLevel() - 1))));
+      boss.damage += 1;
+      boss.root.scale.setScalar(3.4);
+      boss.reach = 2.2;
+      boss.shadowify();
+      this.shadowKing = boss;
+      this.enemies.push(boss);
+      this.worldGroup.add(boss.root);
+      this.nextMinionsAt = now + 6000;
+      playQuestComplete();
+      this.toast("🌑 The 4 Guardians kept him sealed away... now the SHADOW KING is free! Defeat him to save the islands!", 7000, "#d0a8ff");
+      return;
+    }
+  }
+
+  private onShadowKingBeaten(king: Enemy) {
+    markShadowKingBeaten();
+    this.shadowKing = undefined;
+    // His shadows fade away with him.
+    for (const e of this.enemies) if (e.shadow && !e.dead) e.takeDamage(9999, king.pos.x, king.pos.z, this.now);
+    const coins = 1500 * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.inventory = { ...this.inventory, diamond: this.inventory.diamond + 5, goldenApple: this.inventory.goldenApple + 5, starShard: this.inventory.starShard + 5 };
+    addBonusMaxHp(2);
+    this.player.maxHp += 2;
+    this.player.heal(this.player.maxHp);
+    playQuestComplete();
+    this.floatText(`+${coins} coins`, king.pos.x, 4, king.pos.z, "#ffe08a", 3000);
+    this.toast(`🌟 YOU DEFEATED THE SHADOW KING! The islands are saved! +2 ❤️, ${coins} coins, 5 diamonds, 5 golden apples, 5 star shards!`, 9000, "#ffe08a");
+  }
+
+  private trophyFacts(): TrophyFacts {
+    return {
+      kills: this.kills,
+      treasure: treasureFound(),
+      treasureTotal: BUILDING_COUNT,
+      quests: trophyQuests(),
+      birds: trophyBirdCount(),
+      coins: getCoins(this.registry.get("coins")),
+      level: playerLevel(),
+      bossesBeaten: getBossesBeaten(),
+      guardians: this.guardiansBeaten(),
+      shadowKing: isShadowKingBeaten(),
+    };
+  }
+
   private updateWorld(dt: number, attacking: boolean) {
     const now = this.now;
     const p = this.player;
     this.updateSnow(dt);
+    // Butterflies, fireflies and rain showers (no rain where snow or embers already fall).
+    const fallsHere = !!Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] || isSeason("christmas");
+    this.ambient.update(dt, now, p.pos.x, p.pos.z, getNightAmount(), !fallsHere, (raining) =>
+      this.toast(raining ? "🌧 It's starting to rain..." : "🌤 The rain stopped. The sun is back!", 2600, "#bcd8ff"),
+    );
+    if (this.ambient.rainAmount > 0.8) addStat("rainWalks", dt);
+    this.farm.update(dt, this.ambient.rainAmount > 0.5);
+    this.updateStory(getNightAmount());
+    if (this.input.justPressed("KeyF") && !p.isDead && p.elevation < 0.5) this.useFarm();
+    // Trophies: check a couple of times a second and pay out anything new.
+    if (now >= this.nextTrophyCheck) {
+      this.nextTrophyCheck = now + 500;
+      for (const t of checkTrophies(this.trophyFacts())) {
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), t.reward));
+        playQuestComplete();
+        this.toast(`🏆 TROPHY: ${t.emoji} ${t.name}! +${t.reward} coins`, 3500, "#ffd84a");
+      }
+    }
     if (this.christmasTree) animateChristmasTree(this.christmasTree, now / 1000);
     if (SEASON && !this.seasonGreeted) {
       this.seasonGreeted = true;
@@ -3007,6 +3204,13 @@ export class Game {
 
   private onEnemyKilled(enemy: Enemy) {
     this.kills++;
+    if (enemy.worldBoss || enemy.boss) addBossBeaten();
+    if (enemy.worldBoss === "boss-shadowKing") this.onShadowKingBeaten(enemy);
+    if (enemy.giant) {
+      const bonus = 15 * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), bonus));
+      this.floatText(`GIANT! +${bonus} coins`, enemy.pos.x, 2.6, enemy.pos.z, "#ffe08a", 1500);
+    }
     if (enemy.worldBoss) this.onWorldBossBeaten(enemy);
     // The Vampire Fang: sometimes a defeated monster heals you.
     if (upgradeActive("vampireFang") && !this.player.isDead && this.player.hp < this.player.maxHp && Math.random() < 0.3) {
@@ -3078,6 +3282,7 @@ export class Game {
     const woodCount = upgradeActive("lumberGloves") ? 5 : 3;
     for (let i = 0; i < woodCount; i++) this.spawnPickup("wood", tree.x + (i - (woodCount - 1) / 2) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
     const extra = this.gainMaterials([["apple", upgradeActive("appleBasket") ? 1 : 0.4, 1, 2], ["feather", 0.25, 1, 1]], tree.x, tree.z);
+    addStat("trees");
     this.setMessage(`Tree chopped! Pick up the ${woodCount} wood nearby.${extra.length ? ` You also got ${extra.join(" and ")}!` : ""}`);
   }
 
@@ -3170,6 +3375,7 @@ export class Game {
     let inventory = this.inventory;
     const got = BOULDER_ROCKS[Math.floor(Math.random() * BOULDER_ROCKS.length)] + (upgradeActive("rockHammer") ? 2 : 0);
     for (let i = 0; i < got; i++) inventory = addInventoryItem(inventory, "rock");
+    addStat("rocks");
     // Every so often there's something shiny inside.
     const luck = (this.area === "world" ? 1 : 2) * (upgradeActive("luck") ? 2 : 1);
     const roll = Math.random();
@@ -3414,6 +3620,7 @@ export class Game {
     this.player.swing(this.now);
     const pondFish = upgradeActive("fishNet") ? 2 : 1;
     for (let i = 0; i < pondFish; i++) this.inventory = addInventoryItem(this.inventory, "fish");
+    addStat("fish", pondFish);
     this.floatText(`+${pondFish} fish`, this.fishSpot.x, 0.6, this.fishSpot.z, "#b9f1f1");
     this.nextFishAt = this.now + 1800;
     this.clearFishBubbles();
@@ -3508,6 +3715,7 @@ export class Game {
     // Sea fish are bigger than pond fish: sometimes you land two.
     const count = (Math.random() < 0.2 ? 2 : 1) + (upgradeActive("fishNet") ? 1 : 0);
     for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
+    addStat("fish", count);
     this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
     const shell = this.gainMaterials([["shell", 0.3, 1, 1]], line.x, line.z);
     this.setMessage((count >= 2 ? `Great catch! ${count} fish.` : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
@@ -4976,6 +5184,7 @@ export class Game {
       shieldRaised: this.player?.isShieldRaised ?? false,
       saveStatus: this.saveStatus,
       quests: this.questLines(),
+      trophies: trophyLines(this.trophyFacts()),
       birdJournal: this.birdJournal(),
       gear: this.gearView(),
     });
@@ -4988,6 +5197,15 @@ export class Game {
     const lines: string[] = [];
     const done: string[] = [];
     let finished = 0;
+    // The main story, always on top.
+    const g = this.guardiansBeaten();
+    lines.push(
+      isShadowKingBeaten()
+        ? "🌟 STORY COMPLETE: You defeated the Shadow King and saved the islands! You're a true hero."
+        : g < 4
+          ? `📖 STORY: The Shadow King\n   Long ago, 4 Guardians sealed the Shadow King away. But they've turned wild and guard their dungeons now.\n   Beat all 4 Guardian bosses (${g}/4): the Goblin King, the Orc Warlord, the Volcano Wraith and the Frost Giant.\n   But beware... when the last one falls, the seal breaks!`
+          : "📖 STORY: The seal is broken! The SHADOW KING rises at NIGHT, close to wherever you are. Defeat him to save the islands!\n   Watch out: he keeps calling shadow minions to help him.",
+    );
     const elder = getElderQuest();
     const kills = Math.min(this.kills, QUEST_KILL_TARGET);
     if (elder.completed) {
@@ -5133,7 +5351,7 @@ export class Game {
 
   /** Everything worth saving except the clock and position, to notice when something changed. */
   private progressFingerprint(): string {
-    const { clock: _clock, ...progress } = getGameProgressSnapshot();
+    const { clock: _clock, crops: _crops, ...progress } = getGameProgressSnapshot();
     return JSON.stringify([this.inventory, this.registry.get("coins"), this.selectedItemIndex, this.registry.get("armorEquipped"), this.registry.get("houseStorage"), this.kills, this.player.maxHp, progress]);
   }
 
@@ -5143,6 +5361,7 @@ export class Game {
    * K or SAVE GAME always saves.
    */
   private saveCurrentGame(auto = false): string {
+    setSavedCrops(this.farm.save());
     if (auto && savedAt() > this.knownSaveAt) {
       if (!this.warnedOtherTab) {
         this.warnedOtherTab = true;
@@ -5349,11 +5568,13 @@ export class Game {
       r.toneMappingExposure = 1.1;
       return;
     }
-    const sky = DAY.sky.clone().lerp(NIGHT.sky, night);
+    // Sunrise and sunset: the sky and the light go golden-orange while it gets dark (or light).
+    const golden = Math.sin(night * Math.PI) * (1 - this.ambient.rainAmount * 0.8);
+    const sky = DAY.sky.clone().lerp(NIGHT.sky, night).lerp(SUNSET_SKY, golden * 0.65).lerp(RAIN_SKY, this.ambient.rainAmount * (1 - night) * 0.7);
     (this.worldScene.background as THREE.Color).copy(sky);
     this.worldScene.fog!.color.copy(sky);
-    this.sun.intensity = DAY.sun + (NIGHT.sun - DAY.sun) * night;
-    this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night);
+    this.sun.intensity = (DAY.sun + (NIGHT.sun - DAY.sun) * night) * (1 - this.ambient.rainAmount * 0.35);
+    this.sun.color.set(0xfff0d0).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden * 0.8);
     this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
     r.toneMappingExposure = DAY.exposure + (NIGHT.exposure - DAY.exposure) * night;
     this.world.windowMaterial.emissiveIntensity = 0.4 + night * 2.2;

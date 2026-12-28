@@ -291,6 +291,18 @@ export function buildItem(id: InventoryItemId | "pickaxe"): THREE.Group {
       add(0.1, 0.3, 0.1, c, -0.13, -0.06, 0.04).rotation.z = 0.6;
       break;
     }
+    case "seeds":
+      add(0.36, 0.42, 0.06, 0xd9c08a, 0, 0, 0);
+      add(0.36, 0.06, 0.07, 0xa8865a, 0, 0.22, 0);
+      add(0.16, 0.16, 0.07, 0xff8a2a, 0, 0.02, 0.01);
+      add(0.06, 0.1, 0.07, 0x4caf50, 0, 0.14, 0.01);
+      break;
+    case "carrot":
+      add(0.16, 0.36, 0.16, 0xff8a2a, 0, -0.05, 0).rotation.z = 0.3;
+      add(0.08, 0.14, 0.08, 0xff8a2a, -0.08, -0.28, 0).rotation.z = 0.3;
+      add(0.05, 0.22, 0.05, 0x4caf50, 0.08, 0.24, 0).rotation.z = -0.2;
+      add(0.05, 0.2, 0.05, 0x5cc060, 0.0, 0.24, 0).rotation.z = 0.4;
+      break;
     case "apple":
       add(0.3, 0.28, 0.3, 0xd42a2a, 0, 0, 0);
       add(0.04, 0.1, 0.04, 0x5a3a20, 0, 0.18, 0);

@@ -246,6 +246,35 @@ export class Enemy {
     return now < this.invulnerableUntil;
   }
 
+  /** A rare night-time giant: bigger, tougher, and it drops more. */
+  giant = false;
+  /** One of the Shadow King's minions. */
+  shadow = false;
+  makeGiant() {
+    this.giant = true;
+    this.hp *= 3;
+    this.damage += 0.5;
+    this.reach *= 1.4;
+    this.root.scale.multiplyScalar(1.6);
+  }
+
+  /** Dark purple and glowing: the Shadow King and his minions. */
+  shadowify() {
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+      if (!m || !("color" in m)) return;
+      const dark = m.clone();
+      dark.color = m.color.clone().lerp(new THREE.Color(0x2a0f45), 0.7);
+      if ("emissive" in dark) {
+        dark.emissive = new THREE.Color(0x6a2aff);
+        dark.emissiveIntensity = 0.35;
+      }
+      mesh.material = dark;
+    });
+  }
+
   /** Turn this monster into a dungeon boss with this much health. */
   makeBoss(hp: number) {
     this.boss = true;

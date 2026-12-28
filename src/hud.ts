@@ -17,7 +17,7 @@ export interface HudState {
 }
 
 // Items opens first; one press of ← from there shows your quests.
-export const INVENTORY_PAGES = ["options", "quests", "equipment", "gear", "help", "notes", "birds", "save"] as const;
+export const INVENTORY_PAGES = ["options", "quests", "equipment", "gear", "help", "trophies", "notes", "birds", "save"] as const;
 export type InventoryModalPage = (typeof INVENTORY_PAGES)[number];
 
 const PAGE_TITLES: Record<InventoryModalPage, string> = {
@@ -25,6 +25,7 @@ const PAGE_TITLES: Record<InventoryModalPage, string> = {
   equipment: "ITEMS",
   gear: "GEAR",
   help: "HOW TO USE",
+  trophies: "TROPHIES",
   quests: "QUESTS",
   notes: "MY NOTES",
   birds: "BIRD JOURNAL",
@@ -61,6 +62,8 @@ const HOW_TO_USE = [
   "   The OLD MINE: walk into the dark mouth south of the farm to go down into the cave. It has 12 boulders and a chest.",
   "   The PEBBLE MINE: a second mining cave on Pebble Cove (warp there with J). Walk into its dark mouth. It has its own boulders and chest.",
   "🦘 JUMP with SHIFT. 📷 To turn the camera with the mouse, pick it on the OPTIONS tab, then just move the mouse left or right.",
+  "🥕 FARMING: Buy carrot seeds at the market. Face open grass and press F to plant. Carrots grow in about 2½ minutes (twice as fast in the rain!). Press F next to a ripe one to pick it, then sell carrots at a shop.",
+  "🏆 TROPHIES: See the TROPHIES page. Each trophy you earn pays coins!",
   "⛏ MATERIALS: Boulders give coal, copper, iron and rare crystals. Trees drop apples and feathers. Sea fishing brings up seashells. Skeletons drop bones, spiders drop silk. See them all on the ITEMS page, and sell them at the market.",
   "🗺 WORLD MAP: Press O to see the whole world at once, with a red dot where you are. It shows how many quests and treasure chests you've done in the Meadowlands, Starter Isle, Dragonvale and the Sunset Isles. Press O again to close it.",
   "🗡 SWORD LEVELS: Every 5 quests you finish, your sword levels up and hits 10% harder. Your sword level is in the top left.",
@@ -109,6 +112,8 @@ export interface InventoryModalState {
   saveStatus: string;
   /** One line per quest, already worded for the player. */
   quests: string[];
+  /** One line per trophy. */
+  trophies: string[];
   birdJournal: BirdJournal;
   gear: GearView;
 }
@@ -1078,9 +1083,9 @@ export function updateInventoryModal(state: InventoryModalState) {
     drawNotesPage(modalContent, state.birdJournal);
     return;
   }
-  if (state.page === "help" || state.page === "quests") {
+  if (state.page === "help" || state.page === "quests" || state.page === "trophies") {
     modalContent.dataset.page = state.page;
-    modalContent.textContent = state.page === "help" ? HOW_TO_USE : state.quests.join("\n\n");
+    modalContent.textContent = state.page === "help" ? HOW_TO_USE : state.page === "trophies" ? state.trophies.join("\n") : state.quests.join("\n\n");
     modalContent.style.textAlign = "left";
     modalSaveButton.style.display = "none";
     modalSaveStatus.textContent = "";
