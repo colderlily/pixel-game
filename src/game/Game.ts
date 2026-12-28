@@ -1,3 +1,4 @@
+import { ISLAND_SPECIES, type Species } from "../render/models";
 import { playWhistle, playPop } from "../sound";
 import { POTIONS } from "../inventory";
 import { settings } from "../settings";
@@ -223,6 +224,11 @@ const SHOP_BUYS: Array<{ id: InventoryItemId; price: number }> = [
 /** Places on the map: the home islands (all joined by bridges), and the islands you can only warp to. */
 /** Somewhere the warp menu can send you: a warp stone, or the middle village. */
 type WarpSpot = (typeof WARP_STONES)[number] & { village?: boolean };
+/** The warp menu marks islands where fantasy folk live instead of people. */
+const FOLK_BADGE: Record<Exclude<Species, "human">, string> = {
+  elf: "🧝 Elves", dwarf: "🧔 Dwarves", mushroom: "🍄 Mushroom folk", ember: "🔥 Ember folk", crystal: "💎 Crystal folk",
+  stone: "🪨 Stone folk", sky: "☁️ Sky folk", moon: "🌙 Moon folk", sea: "🧜 Sea folk", gnome: "🍓 Gnomes",
+};
 
 interface MapRegion {
   key: string;
@@ -5490,12 +5496,13 @@ export class Game {
       const n = questsLeft(w.village ? "main" : w.island);
       return n ? `📜 ${n} QUEST${n === 1 ? "" : "S"} LEFT · ` : "✅ All quests done · ";
     };
+    const folkOf = (w: WarpSpot) => (w.village ? undefined : (ISLAND_SPECIES[w.island] as Exclude<Species, "human"> | undefined));
     const slot = (w: WarpSpot, i: number): ShopSlot => ({
       key: i < 9 ? String(i + 1) : "",
-      label: (questsLeft(w.village ? "main" : w.island) ? "📜 " : "") + (w.village ? "Middle Village" : w.island === "starter" ? "Starter Village" : w.island === "sunset" ? "Sunset Village" : w.island === "starfall" ? "Starfall Village" : w.island === "dragon" ? "Dragon Village" : ISLANDS.find((isl) => isl.id === w.island)!.name),
+      label: (folkOf(w) ? "✨ " : "") + (questsLeft(w.village ? "main" : w.island) ? "📜 " : "") + (w.village ? "Middle Village" : w.island === "starter" ? "Starter Village" : w.island === "sunset" ? "Sunset Village" : w.island === "starfall" ? "Starfall Village" : w.island === "dragon" ? "Dragon Village" : ISLANDS.find((isl) => isl.id === w.island)!.name),
       emoji: w.emoji,
       price: "Warp! 🌀",
-      note: (!w.village && w.island === hereId ? "📍 You're here · " : "") + todoNote(w) + (w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island)),
+      note: (!w.village && w.island === hereId ? "📍 You're here · " : "") + (folkOf(w) ? `✨ ${FOLK_BADGE[folkOf(w)!].toUpperCase()} LIVE HERE · ` : "") + todoNote(w) + (w.village ? "The village in the middle of Greenmeadow" : islandNote(w.island)),
       disabled: false,
       onPick: () => this.warpTo(w),
     });
@@ -5519,9 +5526,8 @@ export class Game {
     showShop({
       title: "🌀 WARP STONE",
       coins: getCoins(this.registry.get("coins")),
-      message: `${here ? `You're on ${here}.` : "You're out by the water."} ${todo.length ? `📜 You have ${totalLeft} quest${totalLeft === 1 ? "" : "s"} left on ${todo.length} island${todo.length === 1 ? "" : "s"}: they're at the top!` : "⭐ You've done every quest in the world!"}`,
+      message: `${here ? `You're on ${here}.` : "You're out by the water."} ${todo.length ? `📜 You have ${totalLeft} quest${totalLeft === 1 ? "" : "s"} left on ${todo.length} island${todo.length === 1 ? "" : "s"}: look for 📜.` : "⭐ You've done every quest in the world!"}`,
       sections: [
-        ...(todo.length ? [{ title: "📜 GO HERE NEXT: ISLANDS WITH QUESTS LEFT", slots: todo.map((w) => ({ ...slot(w, all.indexOf(w)), key: "" })), color: "#ffe08a" }] : []),
         { title: "🏡 MIDDLE VILLAGE", slots: middle.map((w) => slot(w, all.indexOf(w))), color: "#9fe8a0" },
         ...(starter.length ? [{ title: "🏘 VILLAGES", slots: starter.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" }] : []),
         { title: "🌿 MEADOWLANDS", slots: near.map((w) => slot(w, all.indexOf(w))), color: "#c8a0ff" },
@@ -5529,7 +5535,8 @@ export class Game {
         { title: "🌅 SUNSET ISLES", slots: west.map((w) => slot(w, all.indexOf(w))), color: "#ffb0e0" },
         { title: "⭐ STARFALL ISLES", slots: north.map((w) => slot(w, all.indexOf(w))), color: "#b0c8ff" },
       ],
-      footer: "Tap an island (or press its number) to warp there · B or Esc to cancel",
+      compact: true,
+      footer: "✨ = fantasy folk live there (not people) · 📜 = quests left · Tap an island (or press its number) to warp there · B or Esc to cancel",
     });
     setHudLineVisible("prompt", false);
     return true;

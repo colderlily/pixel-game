@@ -39,6 +39,8 @@ export interface ShopView {
   tabs?: { titles: string[]; current: number; onPick: (index: number) => void };
   /** A small box on top of the shop (e.g. "how many do you want to sell?"). */
   popup?: ShopPopup;
+  /** Small tiles that all fit on one screen (no scrolling); a tile's note shows at the bottom when you point at it. */
+  compact?: boolean;
   /** Trying something on: the shop slides to the right and the screen stays clear, so you can see yourself. */
   peek?: boolean;
 }
@@ -147,6 +149,60 @@ function ensurePanel(): HTMLDivElement {
   });
   document.body.appendChild(panel);
   return panel;
+}
+
+/** In compact mode: where a tile's note shows when you point at it. */
+let hoverLine: HTMLDivElement | undefined;
+
+function compactSectionBox(section: ShopSection): HTMLDivElement {
+  const column = document.createElement("div");
+  Object.assign(column.style, { flex: "1 1 100%" });
+  const heading = document.createElement("div");
+  heading.textContent = section.title;
+  Object.assign(heading.style, { color: section.color ?? "#ffe08a", fontWeight: "bold", fontSize: "13px", margin: "0 0 4px" });
+  column.appendChild(heading);
+  const grid = document.createElement("div");
+  Object.assign(grid.style, { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "4px" });
+  for (const slot of section.slots) {
+    const index = liveSlots.push(slot) - 1;
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.disabled = slot.disabled;
+    cell.title = slot.note;
+    Object.assign(cell.style, {
+      display: "flex",
+      alignItems: "center",
+      gap: "5px",
+      padding: "3px 6px",
+      border: `2px solid ${slot.active ? "#9fe6a0" : "#d7c994"}`,
+      borderRadius: "4px",
+      background: slot.active ? "#2f4a34" : "#2c3b34",
+      color: "#fff2b3",
+      fontFamily: "monospace",
+      fontSize: "12px",
+      fontWeight: "bold",
+      textAlign: "left",
+      cursor: "pointer",
+      overflow: "hidden",
+      whiteSpace: "nowrap",
+    });
+    const text = document.createElement("span");
+    text.textContent = `${slot.key ? slot.key + " " : ""}${slot.emoji ?? ""} ${slot.label}`;
+    Object.assign(text.style, { overflow: "hidden", textOverflow: "ellipsis" });
+    cell.appendChild(text);
+    const showNote = () => {
+      if (hoverLine) hoverLine.textContent = `${slot.emoji ?? ""} ${slot.label}: ${slot.note}`;
+    };
+    cell.addEventListener("mouseenter", showNote);
+    cell.addEventListener("focus", showNote);
+    cell.addEventListener("click", () => {
+      const live = liveSlots[index];
+      if (live && !live.disabled) live.onPick();
+    });
+    grid.appendChild(cell);
+  }
+  column.appendChild(grid);
+  return column;
 }
 
 function sectionBox(section: ShopSection): HTMLDivElement {
@@ -263,7 +319,8 @@ export function showShop(view: ShopView) {
   Object.assign(greeting.style, { color: "#d8ccaa", margin: "0 0 14px", minHeight: "1.3em" });
   const columns = document.createElement("div");
   Object.assign(columns.style, { display: "flex", gap: "20px 24px", flexWrap: "wrap", alignItems: "flex-start" });
-  for (const section of view.sections) columns.appendChild(sectionBox(section));
+  if (view.compact) columns.style.gap = "10px";
+  for (const section of view.sections) columns.appendChild(view.compact ? compactSectionBox(section) : sectionBox(section));
   if (view.tabs) {
     // One box at a time; tabs (or ← →) switch between them.
     const tabs = view.tabs;
@@ -310,8 +367,24 @@ export function showShop(view: ShopView) {
   const footer = document.createElement("div");
   footer.textContent = view.footer;
   Object.assign(footer.style, { marginTop: "14px", color: "#b8aa87", fontSize: "12px", textAlign: "center" });
+  if (view.compact) {
+    hoverLine = document.createElement("div");
+    hoverLine.textContent = "Point at an island to see what's there.";
+    Object.assign(hoverLine.style, { marginTop: "10px", color: "#ffe08a", fontSize: "12px", minHeight: "1.3em", textAlign: "center" });
+    box.appendChild(hoverLine);
+    footer.style.marginTop = "6px";
+  }
   box.appendChild(footer);
   el.appendChild(box);
+  if (view.compact) {
+    // Shrink the whole box until it fits on the screen, so there's nothing to scroll.
+    box.style.maxHeight = "none";
+    box.style.overflow = "visible";
+    box.style.padding = "12px 16px";
+    const room = window.innerHeight * 0.96;
+    const tall = box.offsetHeight;
+    if (tall > room) (box.style as CSSStyleDeclaration & { zoom: string }).zoom = String(Math.max(0.5, room / tall));
+  }
   if (view.popup) el.appendChild(popupBox(view.popup));
 }
 
