@@ -2522,7 +2522,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29f";
+    const VERSION = "2026-12-29g";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2536,7 +2536,7 @@ export class Game {
       🐠 <b>Aquarium</b> in houses you build: press F by the tank to put your fish in<br>
       🏆 <b>Daily challenges</b>: three new goals every day (top left), with prizes, and a big bonus for all three<br>
       🗺 <b>TREASURE HUNTS!</b> A red ✖ on your map marks buried treasure. Follow the golden beam of light and walk onto the ✖ to dig it up<br>
-      🌠 <b>Shooting stars</b> at night (make a wish for lucky coins!), 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
+      🌠 <b>Shooting stars</b> at night: tap the MAKE A WISH button fast for lucky coins!, 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
       🏊 <b>Swimming!</b> Walk into the sea and swim. Press <b>B</b> in the water and your boat comes to you<br>
       💰 <b>Treasure at sea</b>: sail into floating barrels, messages in bottles and rare sunken chests<br>
       🍄 <b>The fantasy folk are real creatures now</b>: walking mushrooms, living fire, crystal beings, rock golems, cloud folk, moon spirits and fish folk<br>
@@ -2699,11 +2699,7 @@ export class Game {
     this.skyShow ??= new SkyShow(this.worldScene);
     const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing);
     if (show === "rainbow") this.toast("🌈 The rain stopped... look, a RAINBOW!", 3500, "#ffe8f8");
-    else if (show === "star") {
-      const luck = randomBetween(3, 9) * this.coinBoost();
-      this.registry.set("coins", changeCoins(this.registry.get("coins"), luck));
-      this.toast(`🌠 A shooting star! Make a wish... (+${luck} lucky coins)`, 3200, "#fff6d0");
-    }
+    else if (show === "star") this.showWishButton();
     if (this.ambient.rainAmount > 0.8) addStat("rainWalks", dt);
     this.farm.update(dt, this.ambient.rainAmount > 0.5);
     this.updateStory(getNightAmount());
@@ -6683,6 +6679,41 @@ export class Game {
     }
   }
 
+  // --- Shooting stars: a button pops up, and tapping it in time makes a wish ---
+
+  private wishBtn?: HTMLButtonElement;
+  private wishUntil = 0;
+
+  private showWishButton() {
+    if (!this.wishBtn) {
+      const b = document.createElement("button");
+      b.textContent = "🌠 MAKE A WISH!";
+      Object.assign(b.style, {
+        position: "fixed", left: "50%", top: "22%", transform: "translateX(-50%)", zIndex: "40",
+        padding: "12px 26px", fontSize: "22px", fontWeight: "900", cursor: "pointer",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#2a2040",
+        background: "linear-gradient(#fff8d8, #ffd84a)", border: "3px solid #fff", borderRadius: "14px",
+        boxShadow: "0 0 18px #ffe08a, 0 0 40px rgba(255,224,138,.6)", display: "none",
+      });
+      // Don't let the tap also walk you somewhere or swing your item.
+      for (const ev of ["pointerdown", "mousedown", "touchstart", "click"]) b.addEventListener(ev, (e) => e.stopPropagation());
+      b.addEventListener("pointerup", (e) => {
+        e.stopPropagation();
+        if (b.style.display === "none") return;
+        b.style.display = "none";
+        const luck = randomBetween(5, 15) * this.coinBoost();
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), luck));
+        playQuestComplete();
+        this.juice.twinkle(this.scene, this.player.pos.x, 1.2, this.player.pos.z, 0xfff6d0, 14);
+        this.toast(`🌠 Your wish came true! +${luck} lucky coins`, 3000, "#fff6d0");
+      });
+      document.body.appendChild(b);
+      this.wishBtn = b;
+    }
+    this.wishBtn.style.display = "block";
+    this.wishUntil = this.now + 3000;
+  }
+
   // --- Daily challenges: three goals a day, shown in a little box on the left ---
 
   private dailyEl?: HTMLDivElement;
@@ -6905,6 +6936,7 @@ export class Game {
   private updateOverlays() {
     this.updateBossBar();
     this.updateDailyBox();
+    if (this.wishBtn && this.wishBtn.style.display !== "none" && (this.now > this.wishUntil || this.area !== "world")) this.wishBtn.style.display = "none";
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.floats = this.floats.filter((f) => {
       const age = this.now - f.born;
