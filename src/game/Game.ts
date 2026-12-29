@@ -7448,6 +7448,12 @@ export class Game {
   };
   private skyCastle?: { x: number; z: number; door: Door; group: THREE.Group; clouds: THREE.Mesh[] };
 
+  /** A mesh moved to (x, y, z): three.js doesn't let you swap out .position itself. */
+  private static placed(mesh: THREE.Mesh, x: number, y: number, z: number): THREE.Mesh {
+    mesh.position.set(x, y, z);
+    return mesh;
+  }
+
   private placeSkyCastle() {
     // Out over open sea, not too far from the Starter Village.
     for (let r = 26; r <= 90; r += 3) {
@@ -7488,8 +7494,8 @@ export class Game {
     keep.position.y = 1.9;
     g.add(keep);
     for (let i = -1; i <= 1; i++) for (const s of [-1, 1]) {
-      g.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), stone), { position: new THREE.Vector3(i * 1.4, 3.7, s * 1.7) }));
-      g.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), stone), { position: new THREE.Vector3(s * 1.7, 3.7, i * 1.4) }));
+      g.add(Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), stone), i * 1.4, 3.7, s * 1.7));
+      g.add(Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), stone), s * 1.7, 3.7, i * 1.4));
     }
     for (const [tx, tz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1, 4, 14), stone);
@@ -7502,7 +7508,7 @@ export class Game {
       flag.position.set(tx + 0.4, 7.2, tz);
       flag.name = "flag";
       g.add(flag);
-      g.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2), mat(0x5a3a22)), { position: new THREE.Vector3(tx, 7.0, tz) }));
+      g.add(Game.placed(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2), mat(0x5a3a22)), tx, 7.0, tz));
     }
     // A big glowing gate so you can see where to fly.
     const gate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 0.1), new THREE.MeshBasicMaterial({ color: 0x8ad8ff }));
