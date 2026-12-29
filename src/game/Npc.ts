@@ -59,6 +59,71 @@ export class Npc {
   /** Fun little moves: a wave, a hop or a twirl. */
   private emote?: { kind: "wave" | "hop" | "spin"; start: number; until: number };
   private speed = WALK_SPEED * randomFloat(0.85, 1.3);
+  /** Swung at: flinch (arms up, hop back), then maybe run off scared. */
+  private reaction?: { start: number; until: number; awayX: number; awayZ: number; flee: boolean };
+  private spooks = 0;
+  private lastSpook = 0;
+  /** You swung your sword at them! Returns how many times in a row (so they get crosser). */
+  react(fromX: number, fromZ: number, now: number): number {
+    if (this.reaction && now < this.reaction.start + 500) return this.spooks;
+    this.spooks = now - this.lastSpook < 6000 ? this.spooks + 1 : 1;
+    this.lastSpook = now;
+    const dx = this.pos.x - fromX;
+    const dz = this.pos.z - fromZ;
+    const len = Math.hypot(dx, dz) || 1;
+    const flee = this.spooks >= 3 && this.activity === "wander";
+    this.reaction = { start: now, until: now + (flee ? 3200 : 900), awayX: dx / len, awayZ: dz / len, flee };
+    this.emote = undefined;
+    return this.spooks;
+  }
+  get reacting() {
+    return !!this.reaction;
+  }
+
+  /** The flinch: returns true while it's happening (so normal walking waits). */
+  private updateReaction(dt: number, now: number, collision: Collision): boolean {
+    const r = this.reaction;
+    if (!r) return false;
+    const t = now - r.start;
+    if (now >= r.until) {
+      this.reaction = undefined;
+      this.rig.armL.rotation.set(0, 0, 0);
+      this.rig.armR.rotation.set(0, 0, 0);
+      this.rig.body.rotation.x = 0;
+      this.hopY = 0;
+      this.nextMove = now + 300;
+      return false;
+    }
+    const mobile = this.activity === "wander";
+    if (t < 450) {
+      // Startled! A little jump back, leaning away, arms up over the head.
+      const k = t / 450;
+      this.hopY = Math.sin(k * Math.PI) * 0.28;
+      if (mobile) collision.move(this.pos, r.awayX * 3.2 * dt, r.awayZ * 3.2 * dt, 0.25);
+      this.rig.root.rotation.y = Math.atan2(-r.awayX, -r.awayZ); // still looking at you
+      this.rig.body.rotation.x = -0.25;
+      this.rig.armL.rotation.set(-2.5, 0, 0.5);
+      this.rig.armR.rotation.set(-2.5, 0, -0.5);
+    } else if (r.flee && mobile) {
+      // "AAAH!" Running away with arms waving.
+      this.hopY = 0;
+      this.rig.body.rotation.x = 0.2;
+      collision.move(this.pos, r.awayX * 4.2 * dt, r.awayZ * 4.2 * dt, 0.25);
+      this.rig.root.rotation.y = Math.atan2(r.awayX, r.awayZ);
+      this.walkPhase += dt * 16;
+      animateWalk(this.rig, this.walkPhase, 1);
+      this.rig.armL.rotation.set(-2.6 + Math.sin(now / 70) * 0.5, 0, 0.4);
+      this.rig.armR.rotation.set(-2.6 - Math.sin(now / 70) * 0.5, 0, -0.4);
+    } else {
+      // Arms come down, a cross little shake of the fists.
+      this.hopY = 0;
+      this.rig.body.rotation.x = 0;
+      this.rig.armL.rotation.set(-1.2 + Math.sin(now / 60) * 0.3, 0, 0.2);
+      this.rig.armR.rotation.set(-1.2 - Math.sin(now / 60) * 0.3, 0, -0.2);
+    }
+    return true;
+  }
+
   /** At the festival: cheers and dances more. */
   festive = false;
   get canVisit() {
@@ -168,6 +233,11 @@ export class Npc {
   }
 
   update(dt: number, now: number, collision: Collision) {
+    if (this.updateReaction(dt, now, collision)) {
+      this.updateFlyingFish(now);
+      this.sync();
+      return;
+    }
     if (this.activity === "wander") this.wander(dt, now, collision);
     else if (this.activity === "fishing") this.updateFishing(now);
     else if (this.activity === "chopping") {

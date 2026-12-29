@@ -2434,6 +2434,7 @@ export class Game {
     this.applyUnderwater();
     this.camera.position.add(this.juice.shakeOffset(this.shakeVec));
     this.updateCompass();
+    this.updateChat();
     updateOcclusion(this.camera, this.player.pos.x, this.player.pos.z, true, this.player.elevation + this.player.jumpY);
     this.updateOverlays();
     this.renderer.render(this.scene, this.camera);
@@ -2920,7 +2921,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29v";
+    const VERSION = "2026-12-29w";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2931,6 +2932,9 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
+      😲 <b>People react!</b> Swing your sword near someone and they flinch... keep doing it and they run away screaming<br>
+      🦅 <b>Griffin:</b> a message now shows when you're close enough to press E and fly<br>
       🙂 <b>More real-looking people</b> (you too!): faces with real eyes, eyebrows, noses and smiles, rounded bodies, hands and shoes, and villagers with all different skin and hair colors<br>
       🎡 <b>CARNIVAL ISLE!</b> A whole new island (warp with J!): 32 tents with free prizes, a Ferris wheel, a big crowd, and the 🐎 HORSE RACE: 2 laps, dodge the hay bales, beat the clock<br>
       🧑‍🤝‍🧑 <b>Livelier people!</b> More villagers who wave, hop and twirl. Starfall folk are now regular people<br>
@@ -3111,6 +3115,7 @@ export class Game {
     this.updateTreasure();
     this.updateFestival(attacking);
     this.updateSkyCastle();
+    this.griffinHint();
     this.updateVolcano(dt);
     // Rainbows after the rain, shooting stars at night, dolphins by the boat.
     this.skyShow ??= new SkyShow(this.worldScene);
@@ -3350,6 +3355,29 @@ export class Game {
       this.strike(enemy, this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z);
     }
     this.hitDummies(false, this.swordBoost());
+    this.spookPeople(false);
+  }
+
+  private static readonly SPOOK_LINES = [
+    ["Hey! Watch it!", "Whoa! Careful with that thing!", "Yikes!", "Eek!", "Hey, what was that for?!", "Oof! Not cool!"],
+    ["Stop that!", "I said WATCH IT!", "Are you crazy?!", "Put that sword away!", "Hey! Quit it!"],
+    ["AAAAH! HELP!", "Run for it!", "MOMMY!", "Somebody stop them!", "I'm outta here!"],
+  ];
+
+  /** Swinging your sword near people: they flinch, get cross, and run away if you keep at it. */
+  private spookPeople(spin: boolean) {
+    if (this.area !== "world") return;
+    const p = this.player;
+    for (const npc of this.npcs) {
+      const dx = npc.pos.x - p.pos.x;
+      const dz = npc.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > SLASH_RADIUS + 0.7) continue;
+      if (!spin && d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < 0.2) continue;
+      const times = npc.react(p.pos.x, p.pos.z, this.now);
+      const lines = Game.SPOOK_LINES[Math.min(2, times - 1)];
+      this.floatText(lines[Math.floor(Math.random() * lines.length)], npc.pos.x, 2.3, npc.pos.z, times >= 3 ? "#ff8a8a" : "#ffffff", 1100);
+    }
   }
 
   // --- Fire that follows your sword ------------------------------------------------
@@ -3944,6 +3972,7 @@ export class Game {
       this.strike(enemy, SPIN_DAMAGE * this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z, "heavy");
     }
     this.hitDummies(true, SPIN_DAMAGE * this.swordBoost());
+    this.spookPeople(true);
   }
 
   /** Roll for some materials: [what, chance, least, most]. Adds them and shows "+1 coal". Returns what you got, in words. */
@@ -4732,7 +4761,82 @@ export class Game {
           ? this.elderLine()
           : nearest.lines[Math.floor(Math.random() * nearest.lines.length)];
       this.say(`${nearest.name}: ${line}`);
+      this.startChat(nearest, line);
     }
+  }
+
+  // --- Chatting: talking to someone pops up 3 or 4 speech bubbles, one after another ---
+
+  private chat?: { npc: Npc; lines: string[]; start: number; shown: number; el: HTMLDivElement };
+  private static readonly CHAT_HELLO = ["Oh, hi there!", "Hello, traveler!", "Hey! Good to see you!", "Well hello!", "Hi hi hi!", "Oh! You startled me. Hello!"];
+  private static readonly CHAT_BYE = ["See you around!", "Take care out there!", "Bye for now!", "Come back and chat again soon!", "Have a great adventure!", "Off you go, hero!"];
+  private static readonly CHAT_TIPS = [
+    "Did you know there's a griffin near the Starter Village? Press E by its perch to FLY!",
+    "They say a castle floats over the sea... only a griffin can get you there.",
+    "Have you been to Carnival Isle? Press J and warp there. The horse race is SO fun!",
+    "The volcano on Volcano Isle erupts sometimes. Run out of the red circles!",
+    "You can dive under the sea with Y, and catch treasure with your net (Z)!",
+    "If you play the ocarina (I), you can turn night into morning!",
+    "Out on the boat at night, watch out for the Kraken. Fire your cannon with Space!",
+    "When a monster's eyes start glowing, it's about to LUNGE. Roll away with Q!",
+    "Make a wish when you see a shooting star!",
+    "The Endless Cave goes down, and down, and down... how deep can you go?",
+    "Every tent at the carnival gives a free prize once a day. Press F!",
+    "Chests have a TAKE EVERYTHING button now. So handy!",
+  ];
+
+  private startChat(npc: Npc, first: string) {
+    const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
+    const night = getNightAmount() > 0.5;
+    const hello = `${pick(Game.CHAT_HELLO)} ${night ? "It's dark out... be careful, monsters are about." : "What a lovely day, isn't it?"}`;
+    const more = npc.lines.filter((l) => l !== first);
+    const lines = [hello, first];
+    if (more.length && !npc.questId && Math.random() < 0.6) lines.push(pick(more));
+    lines.push(pick(Game.CHAT_TIPS));
+    if (lines.length < 4) lines.push(pick(Game.CHAT_BYE));
+    let el = this.chat?.el;
+    if (!el) {
+      el = document.createElement("div");
+      Object.assign(el.style, {
+        position: "fixed", left: "50%", bottom: "150px", transform: "translateX(-50%)", zIndex: "40", pointerEvents: "none",
+        display: "flex", flexDirection: "column", gap: "6px", width: "min(92vw, 560px)", fontFamily: "'Trebuchet MS', system-ui, sans-serif",
+      });
+      document.body.appendChild(el);
+    }
+    el.replaceChildren();
+    el.style.display = "flex";
+    this.chat = { npc, lines, start: this.now, shown: 0, el };
+  }
+
+  /** Bubbles appear one by one; the chat closes when you walk away or after a while. */
+  private updateChat() {
+    const c = this.chat;
+    if (!c) return;
+    const p = this.player;
+    const want = Math.min(c.lines.length, 1 + Math.floor((this.now - c.start) / 1300));
+    while (c.shown < want) {
+      const i = c.shown++;
+      const bubble = document.createElement("div");
+      const name = i === 0 ? `<b style="color:#ffd27a">${c.npc.name}</b><br>` : "";
+      bubble.innerHTML = `${name}💬 ${c.lines[i].replace(/</g, "&lt;")}`;
+      Object.assign(bubble.style, {
+        background: "rgba(255,250,235,.96)", color: "#2a1a0a", border: "3px solid #6b4a2a", borderRadius: "14px",
+        padding: "8px 14px", fontSize: "15px", boxShadow: "0 3px 10px rgba(0,0,0,.35)", alignSelf: i % 2 ? "flex-end" : "flex-start",
+        maxWidth: "88%", opacity: "0", transform: "translateY(8px)", transition: "opacity .25s, transform .25s",
+      });
+      c.el.appendChild(bubble);
+      requestAnimationFrame(() => {
+        bubble.style.opacity = "1";
+        bubble.style.transform = "none";
+      });
+      if (i > 0) playPop();
+    }
+    const away = distance(p.pos.x, p.pos.z, c.npc.pos.x, c.npc.pos.z) > 3.2 || this.area !== "world";
+    if (away || this.now - c.start > 1300 * c.lines.length + 5000) {
+      c.el.style.display = "none";
+      c.el.replaceChildren();
+      this.chat = undefined;
+    } else c.npc.faceTowards(p.pos.x, p.pos.z);
   }
 
   // --- The market shop ------------------------------------------------------------
@@ -7966,15 +8070,28 @@ export class Game {
       this.setMessage("Gliding down...", 1500);
       return true;
     }
-    if (!home || p.isSailing || p.isRiding || p.swimming || distance(p.pos.x, p.pos.z, home.x, home.z) > 2.6) return false;
+    if (!home || p.isSailing || p.swimming || distance(p.pos.x, p.pos.z, home.x, home.z) > 3.4) return false;
+    if (p.isRiding) {
+      // Hop off your horse and onto the griffin.
+      p.setRiding(false);
+      this.applyUpgrades();
+    }
     p.setFlying(true);
     this.flyHeight = p.elevation;
     this.griffinLanding = false;
     home.model.children[1].visible = false;
     playWhistle();
     this.juice.burst(this.worldScene, p.pos.x, 1, p.pos.z, [0xf4eee0, 0xc8964a, 0xffe08a], 22, 3, 0.26, 2);
-    this.toast("🦅 Up, up and away! Fly with WASD (or click where to go). Press E over dry land to land.", 5000, "#ffe8b0");
+    this.toast("🦅 Up, up and away! Fly with WASD or the ARROW KEYS (or click where to go). Press E over dry land to land.", 5000, "#ffe8b0");
     return true;
+  }
+
+  /** Near the perch: tell you how to fly. */
+  private griffinHint() {
+    const home = this.griffinHome;
+    const p = this.player;
+    if (!home || p.isFlying || p.isDead || this.area !== "world") return;
+    if (distance(p.pos.x, p.pos.z, home.x, home.z) < 3.4) this.setMessage("🦅 Press E to climb on the griffin and FLY!", 300);
   }
 
   /** Finished gliding down: hop off, and the griffin flies home to its perch. */
