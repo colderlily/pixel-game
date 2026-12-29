@@ -1,7 +1,9 @@
 import { ISLAND_SPECIES, type Species } from "../render/models";
-import { playWhistle, playPop } from "../sound";
+import { playWhistle, playPop, playThunder } from "../sound";
+import { setMusicMood, startMusic, toggleMusic } from "../music";
+import { Juice } from "./juice";
 import { POTIONS } from "../inventory";
-import { settings } from "../settings";
+import { CAMERA_VIEW_NAMES, nextCameraView, settings } from "../settings";
 import { Ambient } from "../world/ambient";
 import { windTime } from "../render/wind";
 import { Farm, GROW_SECONDS, MAX_CROPS } from "../world/farm";
@@ -443,6 +445,7 @@ const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
 const DAY = { sky: new THREE.Color(0xa8917a), sun: 3.0, hemi: 0.7, exposure: 0.98 };
 const RAIN_SKY = new THREE.Color(0x7d8794);
 const SUNSET_SKY = new THREE.Color(0xff9466);
+const LIGHTNING_SKY = new THREE.Color(0xdde6ff);
 const SUNSET_LIGHT = new THREE.Color(0xff9d5c);
 const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure: 1.2 };
 
@@ -892,6 +895,8 @@ interface FloatText {
   world: THREE.Vector3;
   born: number;
   life: number;
+  /** The place it was made in (it only shows while you're there). */
+  scene: THREE.Object3D;
 }
 
 interface InteriorState {
@@ -1084,8 +1089,18 @@ export class Game {
   private compass?: { wrap: HTMLDivElement; dial: HTMLDivElement; letters: HTMLDivElement[] };
   private mapMode: "small" | "big" | "hidden" = "small";
 
+  // Fight feel: sparks, camera shake, hit-stop, critical hits and combos.
+  private juice = new Juice();
+  private shakeVec = new THREE.Vector3();
+  private combo = 0;
+  private comboUntil = 0;
+  private bestCombo = 0;
+  private comboFloat?: FloatText;
+  private nextMoodCheck = 0;
+
   constructor(host: HTMLElement) {
     installOcclusionFade();
+    startMusic();
     // Smooth edges cost a lot on a weak computer, and can only be chosen here, at the start.
     this.renderer = new THREE.WebGLRenderer({ antialias: !WEAK_DEVICE, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(1);
@@ -2032,12 +2047,14 @@ export class Game {
     this.toastUntil = this.now + ms;
   }
 
-  private floatText(text: string, x: number, y: number, z: number, color: string, delay = 0) {
+  private floatText(text: string, x: number, y: number, z: number, color: string, delay = 0, size = 14): FloatText {
     const el = document.createElement("div");
     el.textContent = text;
-    Object.assign(el.style, { position: "absolute", transform: "translate(-50%,-50%)", color, fontSize: "14px", fontWeight: "bold", textShadow: "0 0 3px #202018, 1px 1px 0 #202018", whiteSpace: "nowrap", opacity: "0" });
+    Object.assign(el.style, { position: "absolute", transform: "translate(-50%,-50%)", color, fontSize: `${size}px`, fontWeight: "bold", textShadow: "0 0 3px #202018, 1px 1px 0 #202018", whiteSpace: "nowrap", opacity: "0" });
     this.floatLayer.appendChild(el);
-    this.floats.push({ el, world: new THREE.Vector3(x, y, z), born: this.now + delay, life: 1500 });
+    const f: FloatText = { el, world: new THREE.Vector3(x, y, z), born: this.now + delay, life: 1500, scene: this.scene };
+    this.floats.push(f);
+    return f;
   }
 
   private resize() {
@@ -2116,12 +2133,21 @@ export class Game {
     input.mouseLook = settings.camera === "mouse" && this.area === "world";
     // The phone controls step aside while the screen fades between places.
     this.touch?.show(!this.busy);
-    if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
+    if (this.now >= this.nextMoodCheck) {
+      this.nextMoodCheck = this.now + 800;
+      setMusicMood(this.musicMood());
+    }
+    // A big hit freezes the action for a split second (the sparks and camera keep going).
+    const frozen = this.juice.frozen(dt * 1000);
+    if (frozen) this.player.clearAttackRequest();
+    else if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
+    this.juice.update(dt);
     this.updateFlames(dt);
     this.updateLighting();
     this.updateCamera(dt);
+    this.camera.position.add(this.juice.shakeOffset(this.shakeVec));
     this.updateCompass();
     updateOcclusion(this.camera, this.player.pos.x, this.player.pos.z, true, this.player.elevation + this.player.jumpY);
     this.updateOverlays();
@@ -2129,9 +2155,23 @@ export class Game {
     input.endFrame();
   }
 
+  /** Which tune to play: the fight tune when a monster is after you, else day or night. */
+  private musicMood(): "day" | "night" | "fight" {
+    const p = this.player;
+    const fighting = !p.isDead && this.fightEnemies.some((e) => !e.dead && !e.asleep && distance(e.pos.x, e.pos.z, p.pos.x, p.pos.z) < (e.boss || e.worldBoss ? 12 : 6));
+    if (fighting) return "fight";
+    return this.area === "world" && getNightAmount() > 0.5 ? "night" : "day";
+  }
+
   private update(dt: number) {
     const now = this.now;
     const input = this.input;
+    // N turns the music on and off; V switches the camera view.
+    if (input.justPressed("KeyN")) this.toast(toggleMusic() ? "🎵 Music on (N to turn off)" : "🔇 Music off (N to turn on)", 1800);
+    if (input.justPressed("KeyV")) {
+      const view = nextCameraView();
+      this.toast(`${CAMERA_VIEW_NAMES[view]}${this.area === "interior" ? " (for outside)" : ""}  ·  V to switch`, 1800);
+    }
     advanceClock(dt * 1000);
     // Feather Armor: a feather floats off every 30 to 60 seconds.
     if (wornSuit()?.id === "featherSuit" && !this.player.isDead) {
@@ -2161,7 +2201,13 @@ export class Game {
     // Hold Shift to sprint (outside).
     this.player.sprint = this.area === "world" && input.isDown("ShiftLeft", "ShiftRight") ? 1.6 : 1;
     this.player.elevation = this.heightAt(before.x, before.z, this.player.elevation);
-    const { attacking, spin } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
+    const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
+    if (rolled) {
+      // A puff of dust where you dive.
+      const pp = this.player.pos;
+      this.juice.burst(this.scene, pp.x, 0.25, pp.z, [0xe8dcc0, 0xc8b898, 0xffffff], 10, 2.2, 0.26, 1);
+      playSwing();
+    }
     if (attacking && this.selectedItem === "bow" && !this.player.isDead) this.shootBow();
     this.updateShots(dt);
     this.updatePets(dt);
@@ -2218,7 +2264,7 @@ export class Game {
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · P inventory · K save · M map · O world map · wheel zoom",
+        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
     if (now > this.dialogueUntil) setHudLineVisible("dialogue", false);
@@ -2310,28 +2356,25 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-28d";
+    const VERSION = "2026-12-28f";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
-      position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", zIndex: "99998",
+      position: "fixed", left: "50%", top: "46%", transform: "translate(-50%,-50%)", zIndex: "99998",
       background: "linear-gradient(160deg,#2c4a3a,#1d2924)", color: "#fff6d8", border: "4px solid #ffe08a", borderRadius: "16px",
-      padding: "18px 26px", fontFamily: "'Trebuchet MS',system-ui,sans-serif", fontSize: "17px", lineHeight: "1.6",
-      boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "85vh", overflow: "auto", textAlign: "left",
+      padding: "18px 26px", fontFamily: "'Trebuchet MS',system-ui,sans-serif", fontSize: "15px", lineHeight: "1.45",
+      boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
-    card.innerHTML = `<div style="font-size:30px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
-      🧝 <b>Fantasy folk</b>: elves, dwarves, mushroom folk, ember folk, crystal folk and more live on the other islands!<br>
-      🔵 <b>Smooth, rounded</b> people, monsters and trees (no more blocky)<br>
-      🐾 Your <b>pets follow you into dungeons</b> now<br>
-      🌄 <b>A whole new look</b>: dark and warm, golden light and deep shadows<br>
-      🌳 Trees <b>sway in the wind</b> and 🌊 <b>waves roll</b> across the sea<br>
-      🦋 <b>Butterflies</b> in the day, ✨ <b>fireflies</b> at night<br>
-      🌧 <b>Rain</b> with splashes (the first shower comes in a few seconds!)<br>
-      🌅 <b>Golden sunsets</b> and ⭐ stars in the sea at night<br>
-      🏆 <b>26 Trophies</b> that pay coins: press <b>P</b> → TROPHIES<br>
-      🥕 <b>Farming</b>: buy seeds at the market, press <b>F</b> on grass to plant, <b>F</b> to pick<br>
-      👹 <b>Giant monsters</b> every night (big loot!)<br>
-      🌑 <b>The Shadow King</b>: beat the 4 Guardian bosses and he rises! (See QUESTS)<br>
+    card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      💥 <b>Fights hit HARD</b>: damage numbers, sparks, camera shake<br>
+      ⭐ <b>Critical hits</b>: sometimes your sword does DOUBLE damage<br>
+      ⚡ <b>Combos</b>: keep hitting fast, and every 5 hits in a row pays coins<br>
+      🎵 <b>Music!</b> A sunny day tune, a dreamy night tune and a fight tune (<b>N</b> turns it on/off)<br>
+      🎥 <b>Camera views</b>: press <b>V</b> for Classic, Close-up, Bird's-eye and Wide<br>
+      🌀 <b>Dodge roll</b>: press <b>Q</b> to dive past attacks (monsters can't hit you mid-roll!)<br>
+      👑 <b>Boss health bars</b> at the top of the screen<br>
+      ⛈ <b>Thunderstorms</b>: lightning flashes and thunder rumbles<br>
+      ✨ <b>Sparkles</b> on coins, hearts and level ups<br>
       <div style="text-align:center;margin-top:12px"><button style="font-size:20px;font-weight:900;padding:10px 26px;border-radius:10px;border:3px solid #fff;background:#4b8b3c;color:#fff;cursor:pointer">OK, LET'S PLAY!</button></div>`;
     const close = () => {
       localStorage.setItem(KEY, VERSION);
@@ -2464,8 +2507,9 @@ export class Game {
     // Butterflies, fireflies and rain showers (no rain where snow or embers already fall).
     const fallsHere = !!Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] || isSeason("christmas");
     this.ambient.update(dt, now, p.pos.x, p.pos.z, getNightAmount(), !fallsHere, (raining) =>
-      this.toast(raining ? "🌧 It's starting to rain..." : "🌤 The rain stopped. The sun is back!", 2600, "#bcd8ff"),
+      this.toast(raining ? (this.ambient.stormy ? "⛈ A thunderstorm is coming! Watch the sky..." : "🌧 It's starting to rain...") : "🌤 The rain stopped. The sun is back!", 2600, "#bcd8ff"),
     );
+    this.updateStorm(dt);
     if (this.ambient.rainAmount > 0.8) addStat("rainWalks", dt);
     this.farm.update(dt, this.ambient.rainAmount > 0.5);
     this.updateStory(getNightAmount());
@@ -2627,6 +2671,61 @@ export class Game {
     return enemy.boss && upgradeActive("bossBane") ? 2 : 1;
   }
 
+  /**
+   * The player (or a pet) hits a monster. Every hit shows its number and throws sparks;
+   * sword hits can be CRITICAL (double damage), and quick hits in a row build a COMBO.
+   */
+  private strike(enemy: Enemy, damage: number, fromX: number, fromZ: number, how: "sword" | "heavy" | "shot" | "pet" = "sword"): boolean {
+    const crit = (how === "sword" || how === "heavy") && Math.random() < (upgradeActive("bossBane") ? 0.18 : 0.12);
+    const dmg = crit ? damage * 2 : damage;
+    // Remember a big monster's full health before the first hit, for its health bar.
+    if (enemy.boss || enemy.giant || enemy.worldBoss) this.bossMaxHp.set(enemy, Math.max(this.bossMaxHp.get(enemy) ?? 0, enemy.hp));
+    if (!enemy.takeDamage(dmg, fromX, fromZ, this.now)) return false;
+    const { x, z } = enemy.pos;
+    const y = enemy.boss || enemy.giant || enemy.worldBoss ? 1.6 : 1;
+    const shown = Math.round(dmg * 10) / 10;
+    const big = enemy.boss || !!enemy.giant || !!enemy.worldBoss;
+    if (crit) {
+      this.floatText(`💥 CRIT ${shown}!`, x, y + 0.9, z, "#ffd23a", 0, 22);
+      this.juice.burst(this.scene, x, y, z, [0xfff2a0, 0xffc030, 0xff7a20], 16, 4.2, 0.28);
+      this.juice.shake(0.42);
+      this.juice.hitStop(75);
+    } else {
+      this.floatText(`${shown}`, x + (Math.random() - 0.5) * 0.4, y + 0.7, z, how === "pet" ? "#ffcf8a" : "#ffffff", 0, 16);
+      this.juice.burst(this.scene, x, y, z, how === "shot" ? [0xa0e0ff, 0xffffff] : [0xffffff, 0xffe08a], 7, 2.8, 0.2);
+      this.juice.shake(big ? 0.25 : 0.14);
+      if (how === "heavy") this.juice.hitStop(45);
+    }
+    if (how !== "pet") this.addCombo(x, z);
+    if (enemy.dead) {
+      // A pop of light when a monster goes down.
+      this.juice.burst(this.scene, x, y, z, [0xffffff, 0xd8b0ff, 0x9fd8ff, 0xffe08a], big ? 40 : 20, big ? 5.5 : 3.6, big ? 0.36 : 0.26);
+      this.juice.shake(big ? 0.8 : 0.22);
+      this.juice.hitStop(big ? 160 : 55);
+      this.onEnemyKilled(enemy);
+    }
+    return true;
+  }
+
+  /** Hits within 2 seconds of each other build a combo. Every 5 in a row pays coins. */
+  private addCombo(x: number, z: number) {
+    this.combo = this.now < this.comboUntil ? this.combo + 1 : 1;
+    this.comboUntil = this.now + 2000;
+    if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+    if (this.combo < 3) return;
+    const hot = this.combo >= 10;
+    // Only the newest combo count shows (the old one disappears).
+    if (this.comboFloat) this.comboFloat.life = 0;
+    this.comboFloat = this.floatText(`${hot ? "🔥" : "⚡"} ${this.combo} COMBO`, x, 2.6, z, hot ? "#ff8a3a" : "#8fe0ff", 0, hot ? 20 : 17);
+    if (this.combo % 5 === 0) {
+      const bonus = this.combo * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), bonus));
+      this.toast(`${hot ? "🔥" : "⚡"} ${this.combo}-hit combo! +${bonus} coins`, 2000, "#8fe0ff");
+      this.juice.twinkle(this.scene, this.player.pos.x, 1.2, this.player.pos.z, 0xffe08a, 14);
+      playPop(true);
+    }
+  }
+
   private swingSword() {
     const p = this.player;
     if (!p.canSlash(this.now)) return;
@@ -2640,8 +2739,7 @@ export class Game {
       const d = Math.hypot(dx, dz);
       if (d >= SLASH_RADIUS) continue;
       if (d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < SLASH_ARC_COS) continue;
-      enemy.takeDamage(this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z, this.now);
-      if (enemy.dead) this.onEnemyKilled(enemy);
+      this.strike(enemy, this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z);
     }
     this.hitDummies(false, this.swordBoost());
   }
@@ -2922,8 +3020,7 @@ export class Game {
       const d = Math.hypot(dx, dz);
       if (d >= SLASH_RADIUS) continue;
       if (d > 0.3 && (dx * p.facing.x + dz * p.facing.z) / d < SLASH_ARC_COS) continue;
-      enemy.takeDamage(1, p.pos.x, p.pos.z, this.now);
-      if (enemy.dead) this.onEnemyKilled(enemy);
+      this.strike(enemy, 1, p.pos.x, p.pos.z);
       hit = true;
     }
     if (this.hitDummies(false, 1)) hit = true;
@@ -3159,6 +3256,10 @@ export class Game {
     this.player.heal(this.player.maxHp);
     // The monsters out there come back stronger too.
     this.spawnEnemies();
+    // A fountain of golden light.
+    const pp = this.player.pos;
+    this.juice.burst(this.scene, pp.x, 0.6, pp.z, [0xffe08a, 0xffffff, 0x9fe8ff], 36, 3.4, 0.3, 2);
+    this.juice.twinkle(this.scene, pp.x, 1, pp.z, 0xffe08a, 20);
     this.toast(`⭐ LEVEL UP! You're level ${level}: +${gained} heart${gained > 1 ? "s" : ""}! But beware, the monsters are stronger now.`, 5000);
   }
 
@@ -3217,8 +3318,7 @@ export class Game {
     this.floatText("SLAM!", p.pos.x, 2.2, p.pos.z, "#ffb347", 700);
     for (const enemy of this.fightEnemies) {
       if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
-      enemy.takeDamage(damage * this.bossBoost(enemy), p.pos.x, p.pos.z, this.now);
-      if (enemy.dead) this.onEnemyKilled(enemy);
+      this.strike(enemy, damage * this.bossBoost(enemy), p.pos.x, p.pos.z, "heavy");
     }
     this.hitDummies(true, damage);
   }
@@ -3230,8 +3330,7 @@ export class Game {
     playSpin();
     for (const enemy of this.fightEnemies) {
       if (enemy.dead || distance(p.pos.x, p.pos.z, enemy.pos.x, enemy.pos.z) >= SPIN_RADIUS) continue;
-      enemy.takeDamage(SPIN_DAMAGE * this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z, this.now);
-      if (enemy.dead) this.onEnemyKilled(enemy);
+      this.strike(enemy, SPIN_DAMAGE * this.swordBoost() * this.bossBoost(enemy), p.pos.x, p.pos.z, "heavy");
     }
     this.hitDummies(true, SPIN_DAMAGE * this.swordBoost());
   }
@@ -3568,8 +3667,7 @@ export class Game {
       rock.mesh.rotation.x += dt * 12;
       for (const enemy of this.enemies) {
         if (!enemy.dead && distance(rock.pos.x, rock.pos.z, enemy.pos.x, enemy.pos.z) < 0.6) {
-          enemy.takeDamage(1, rock.pos.x - rock.vx, rock.pos.z - rock.vz, this.now);
-          if (enemy.dead) this.onEnemyKilled(enemy);
+          this.strike(enemy, 1, rock.pos.x - rock.vx, rock.pos.z - rock.vz, "shot");
           rock.until = 0;
         }
       }
@@ -3618,10 +3716,13 @@ export class Game {
         p.heal(1);
         playHeal();
         this.floatText("+1 heart", pickup.x, 1.2, pickup.z, "#ff8a8f");
+        this.juice.twinkle(this.scene, pickup.x, 0.5, pickup.z, 0xff8a9a, 10);
       } else if (pickup.kind === "coin") {
         this.registry.set("coins", changeCoins(this.registry.get("coins"), pickup.amount));
         this.toast(`+${pickup.amount} coins`, 1400, "#ffe08a");
         this.floatText(`+${pickup.amount}`, pickup.x, 1.2, pickup.z, "#ffe08a");
+        this.juice.twinkle(this.scene, pickup.x, 0.5, pickup.z, 0xffd23a, 10);
+        playPop();
       } else {
         this.inventory = addInventoryItem(this.inventory, "wood");
         const wood = this.inventory.wood;
@@ -4512,7 +4613,14 @@ export class Game {
     // How much less a hit hurts: from your armor, the Dragon Scale Charm, and a full matching set.
     const less = this.armorProtection();
     const hurt = Math.max(0.05, Math.round(damage * (1 - less) * 20) / 20);
-    if (p.takeDamage(hurt, fromX, fromZ, this.now) && less > 0) {
+    const hpBefore = p.hp;
+    const took = p.takeDamage(hurt, fromX, fromZ, this.now);
+    if (took && p.hp < hpBefore) {
+      this.juice.shake(Math.min(0.7, 0.3 + hurt * 0.15));
+      this.juice.burst(this.scene, p.pos.x, 1, p.pos.z, [0xff5050, 0xff9090], 8, 2.6, 0.2);
+      this.combo = 0;
+    }
+    if (took && less > 0) {
       // Feather Armor loses a feather when it takes a hit.
       if (suit?.id === "featherSuit" && Math.random() < 0.5) this.dropFeather();
       this.floatText(`🛡 -${Math.round(less * 100)}%`, p.pos.x, 2.4, p.pos.z, "#cfe8ff", 700);
@@ -5633,6 +5741,12 @@ export class Game {
     this.sun.color.set(0xffc98a).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden);
     this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
     r.toneMappingExposure = DAY.exposure + (NIGHT.exposure - DAY.exposure) * night;
+    // A lightning flash lights up the whole world for a moment.
+    if (this.lightning > 0.01) {
+      this.hemi.intensity += this.lightning * 2.5;
+      r.toneMappingExposure += this.lightning * 0.9;
+      (this.worldScene.background as THREE.Color).lerp(LIGHTNING_SKY, this.lightning * 0.8);
+    }
     this.world.windowMaterial.emissiveIntensity = 0.4 + night * 2.2;
     for (const cloud of this.clouds) cloud.visible = night < 0.6;
     for (const beam of this.world.beams) beam.visible = night > 0.25;
@@ -5685,14 +5799,24 @@ export class Game {
     // Indoors the camera stays high (rooms are built to be seen from the front).
     // Outdoors it sits lower and behind you, so you can see far across the island.
     if (inside) return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
-    return new THREE.Vector3(Math.sin(yaw) * 10.5 * z, 7.5 * z, Math.cos(yaw) * 10.5 * z);
+    const [back, up] = Game.VIEW_SPOTS[settings.view].offset;
+    return new THREE.Vector3(Math.sin(yaw) * back * z, up * z, Math.cos(yaw) * back * z);
   }
+
+  /** The camera views (V): how far back and how high the camera sits, and how far ahead it looks. */
+  private static readonly VIEW_SPOTS = {
+    classic: { offset: [10.5, 7.5], ahead: 3, lift: 1.2 },
+    close: { offset: [6, 3.8], ahead: 2.6, lift: 1.3 },
+    high: { offset: [3.2, 15], ahead: 0.6, lift: 0.4 },
+    wide: { offset: [17, 12.5], ahead: 4, lift: 1 },
+  } as const;
 
   /** Where the camera looks: a little ahead of you outdoors, so more of the world is in view. */
   private lookPoint(): THREE.Vector3 {
     if (this.area === "interior") return this.camTarget;
     const yaw = this.activeYaw;
-    return this.camTarget.clone().add(new THREE.Vector3(-Math.sin(yaw) * 3, 1.2, -Math.cos(yaw) * 3));
+    const { ahead, lift } = Game.VIEW_SPOTS[settings.view];
+    return this.camTarget.clone().add(new THREE.Vector3(-Math.sin(yaw) * ahead, lift, -Math.cos(yaw) * ahead));
   }
 
   /**
@@ -5818,8 +5942,7 @@ export class Game {
       let hit = false;
       for (const enemy of this.fightEnemies) {
         if (enemy.dead || enemy.asleep || distance(s.pos.x, s.pos.z, enemy.pos.x, enemy.pos.z) > 0.75) continue;
-        enemy.takeDamage(s.dmg * this.bossBoost(enemy), s.pos.x - s.vx, s.pos.z - s.vz, this.now);
-        if (enemy.dead) this.onEnemyKilled(enemy);
+        this.strike(enemy, s.dmg * this.bossBoost(enemy), s.pos.x - s.vx, s.pos.z - s.vz, "shot");
         hit = true;
         break;
       }
@@ -5949,9 +6072,9 @@ export class Game {
       if (pet.target && d <= reach + 0.3 && now >= pet.nextBite) {
         pet.nextBite = now + (pet.id === "petFox" ? 800 : 1100);
         const dmg = pet.id === "petDragon" ? 2 : pet.id === "petFox" ? 1.5 : 1;
-        pet.target.takeDamage(dmg, pet.x, pet.z, now);
         this.floatText(flyer ? "🔥" : pet.id === "petKitten" ? "💢" : "💥", pet.target.pos.x, 1.6, pet.target.pos.z, "#ffb03a", 500);
-        if (pet.target.dead) { this.onEnemyKilled(pet.target); pet.target = undefined; }
+        this.strike(pet.target, dmg, pet.x, pet.z, "pet");
+        if (pet.target.dead) pet.target = undefined;
       }
       const ground = dungeonRoom ? dungeonRoom.heightAt(pet.x, pet.z, 0) : groundHeightAt(pet.x, pet.z, 0);
       pet.y = flyer ? ground + 1.4 + Math.sin(now / 300 + i) * 0.15 : ground + Math.abs(Math.sin(pet.hop)) * 0.12;
@@ -6017,7 +6140,92 @@ export class Game {
     this.camera.lookAt(this.lookPoint());
   }
 
+  // --- Boss health bar: across the top of the screen when a big monster is near ---
+
+  private bossBar?: { wrap: HTMLDivElement; name: HTMLDivElement; fill: HTMLDivElement; lag: HTMLDivElement };
+  private bossMaxHp = new WeakMap<Enemy, number>();
+  private bossShown = 0;
+
+  // --- Thunderstorms: lightning flashes, then the thunder rolls in ---
+
+  private lightning = 0;
+  private nextBoltAt = 0;
+  private flicker: number[] = [];
+  private flashEl?: HTMLDivElement;
+
+  private updateStorm(dt: number) {
+    const storm = this.ambient.stormy && this.ambient.rainAmount > 0.6 && this.area === "world";
+    if (!this.flashEl) {
+      this.flashEl = document.createElement("div");
+      Object.assign(this.flashEl.style, { position: "fixed", inset: "0", background: "#eef4ff", opacity: "0", pointerEvents: "none", zIndex: "40", mixBlendMode: "screen" });
+      document.body.appendChild(this.flashEl);
+    }
+    if (storm && this.now >= this.nextBoltAt) {
+      this.nextBoltAt = this.now + 5000 + Math.random() * 11000;
+      // A bolt flickers two or three times.
+      this.flicker = [0, 90 + Math.random() * 60, 230 + Math.random() * 120].slice(0, 2 + Math.floor(Math.random() * 2)).map((t) => this.now + t);
+      const far = Math.random();
+      window.setTimeout(() => playThunder(far), 250 + far * 1600);
+      if (far < 0.3) this.juice.shake(0.35);
+    }
+    if (this.flicker.length && this.now >= this.flicker[0]) {
+      this.flicker.shift();
+      this.lightning = 0.7 + Math.random() * 0.3;
+    }
+    this.lightning = Math.max(0, this.lightning - dt * 4.5);
+    this.flashEl.style.opacity = String(this.area === "world" ? this.lightning * 0.5 : 0);
+  }
+
+  private updateBossBar() {
+    const p = this.player.pos;
+    let boss: Enemy | undefined;
+    let best = Infinity;
+    for (const e of this.fightEnemies) {
+      if (e.dead || e.asleep || !(e.boss || e.giant || e.worldBoss)) continue;
+      const d = distance(e.pos.x, e.pos.z, p.x, p.z);
+      if (d < 14 && d < best) {
+        best = d;
+        boss = e;
+      }
+    }
+    if (!this.bossBar) {
+      const wrap = document.createElement("div");
+      Object.assign(wrap.style, {
+        position: "fixed", left: "50%", top: "64px", transform: "translateX(-50%)", width: "min(460px,60vw)", zIndex: "50",
+        fontFamily: "'Trebuchet MS',system-ui,sans-serif", textAlign: "center", pointerEvents: "none", transition: "opacity .4s", opacity: "0",
+      });
+      const name = document.createElement("div");
+      Object.assign(name.style, { color: "#ffe0d0", fontWeight: "900", fontSize: "17px", textShadow: "0 0 4px #000, 2px 2px 0 #000", marginBottom: "3px", letterSpacing: "1px" });
+      const bar = document.createElement("div");
+      Object.assign(bar.style, { position: "relative", height: "16px", background: "rgba(20,10,10,.75)", border: "2px solid #fff3d0", borderRadius: "9px", overflow: "hidden", boxShadow: "0 2px 8px rgba(0,0,0,.5)" });
+      const lag = document.createElement("div");
+      Object.assign(lag.style, { position: "absolute", left: "0", top: "0", bottom: "0", width: "100%", background: "#ffe08a" });
+      const fill = document.createElement("div");
+      Object.assign(fill.style, { position: "absolute", left: "0", top: "0", bottom: "0", width: "100%", background: "linear-gradient(180deg,#ff6a5a,#c8202a)" });
+      bar.append(lag, fill);
+      wrap.append(name, bar);
+      document.body.appendChild(wrap);
+      this.bossBar = { wrap, name, fill, lag };
+    }
+    const ui = this.bossBar;
+    if (!boss) {
+      ui.wrap.style.opacity = "0";
+      return;
+    }
+    const max = Math.max(this.bossMaxHp.get(boss) ?? 0, boss.hp);
+    this.bossMaxHp.set(boss, max);
+    const part = Math.max(0, boss.hp / max);
+    // The yellow part slides down after the red, so you can see how big each hit was.
+    this.bossShown = this.bossShown > part ? Math.max(part, this.bossShown - 0.012) : part;
+    const kind = boss.kind.charAt(0).toUpperCase() + boss.kind.slice(1);
+    ui.name.textContent = boss.bossName ? `👑 ${boss.bossName}` : boss.giant ? `👹 Giant ${kind}` : `💀 ${kind} Boss`;
+    ui.fill.style.width = `${part * 100}%`;
+    ui.lag.style.width = `${this.bossShown * 100}%`;
+    ui.wrap.style.opacity = "1";
+  }
+
   private updateOverlays() {
+    this.updateBossBar();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.floats = this.floats.filter((f) => {
       const age = this.now - f.born;
@@ -6025,7 +6233,7 @@ export class Game {
         f.el.remove();
         return false;
       }
-      if (age < 0 || this.area !== "world") {
+      if (age < 0 || f.scene !== this.scene) {
         f.el.style.opacity = "0";
         return true;
       }

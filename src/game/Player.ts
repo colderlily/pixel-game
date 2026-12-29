@@ -20,7 +20,15 @@ export interface PlayerActions {
   attacking: boolean;
   /** Released a full charge with the sword: spin attack. */
   spin: boolean;
+  /** Started a dodge roll this frame (Q). */
+  rolled?: boolean;
 }
+
+/** Dodge roll (Q): a quick forward roll that monsters can't hit. */
+const ROLL_MS = 340;
+const ROLL_COOLDOWN = 650;
+const ROLL_SPEED = 14;
+const ROLL_SAFE_MS = 400;
 
 /** Jump: launch speed and how hard it falls back (about 0.9 tiles high, 0.6 s in the air). */
 const JUMP_SPEED = 6;
@@ -77,6 +85,10 @@ export class Player {
   private walkPhase = 0;
   private walkAmount = 0;
   private attackRequested = false;
+  private rollStart = -Infinity;
+  private rollDir = { x: 0, z: 1 };
+  /** How far round the current roll is (0 when not rolling). */
+  private rollAngle = 0;
 
   constructor(maxHp: number, hp?: number) {
     this.maxHp = maxHp;
@@ -106,6 +118,13 @@ export class Player {
     this.slashTrail.visible = false;
     this.rig.root.add(this.slashTrail);
     this.setHeldItem("sword");
+    // Turn first, then tip forward, so a roll goes the way you face.
+    this.rig.root.rotation.order = "YXZ";
+  }
+
+  /** True while in the middle of a dodge roll. */
+  isRolling(now: number) {
+    return now - this.rollStart < ROLL_MS;
   }
 
   get isDead() {
@@ -397,6 +416,7 @@ export class Player {
       this.moveTarget = undefined;
       this.rig.root.visible = true;
       this.rig.body.rotation.z = Math.min(Math.PI / 2, this.rig.body.rotation.z + dt * 6);
+      this.rollAngle = 0;
       this.syncModel();
       return { attacking: false, spin: false };
     }
@@ -476,6 +496,24 @@ export class Player {
         playChargeReady();
       }
     }
+    // Dodge roll with Q: the way you're walking, or straight ahead.
+    let rolled = false;
+    if (input.justPressed("KeyQ") && !this.horse && this.jumpY === 0 && now - this.rollStart >= ROLL_COOLDOWN) {
+      const l = Math.hypot(mx, mz);
+      this.rollDir = l > 0 ? { x: mx / l, z: mz / l } : { x: this.facing.x, z: this.facing.z };
+      this.rollStart = now;
+      this.invulnerableUntil = Math.max(this.invulnerableUntil, now + ROLL_SAFE_MS);
+      this.moveTarget = undefined;
+      this.cancelCharge();
+      rolled = true;
+    }
+    const rollT = (now - this.rollStart) / ROLL_MS;
+    const rolling = rollT >= 0 && rollT < 1;
+    if (rolling) {
+      mx = this.rollDir.x;
+      mz = this.rollDir.z;
+    }
+    this.rollAngle = rolling ? (1 - Math.pow(1 - rollT, 2)) * Math.PI * 2 : 0;
     const charging = this.chargeAmount(now) > 0;
 
     const len = Math.hypot(mx, mz);
@@ -486,10 +524,11 @@ export class Player {
       this.facing.x = mx;
       this.facing.z = mz;
     }
+    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1);
     const blocked = collision.move(
       this.pos,
-      (mx * this.speed * this.sprint * (charging ? 0.55 : 1) + this.knock.x) * dt,
-      (mz * this.speed * this.sprint * (charging ? 0.55 : 1) + this.knock.z) * dt,
+      (mx * pace + this.knock.x) * dt,
+      (mz * pace + this.knock.z) * dt,
       PLAYER_RADIUS,
       true,
     );
@@ -606,13 +645,19 @@ export class Player {
     this.rig.root.visible = now >= this.hurtUntil || Math.floor(now / 80) % 2 === 0;
     this.syncModel(spinOffset);
 
-    const attacking = input.justPressed("Space") || this.attackRequested;
+    const attacking = !rolling && (input.justPressed("Space") || this.attackRequested);
     this.attackRequested = false;
-    return { attacking, spin };
+    return { attacking, spin, rolled };
   }
 
   syncModel(spinOffset = 0) {
-    this.rig.root.position.set(this.pos.x, this.elevation + this.jumpY, this.pos.z);
+    // Rolling: tip head over heels around the middle of the body (not the feet).
+    const a = this.rollAngle;
+    const mid = 0.5;
+    const up = a ? mid * (1 - Math.cos(a)) : 0;
+    const fwd = a ? -mid * Math.sin(a) : 0;
+    this.rig.root.position.set(this.pos.x + this.facing.x * fwd, this.elevation + this.jumpY + up, this.pos.z + this.facing.z * fwd);
     this.rig.root.rotation.y = Math.atan2(this.facing.x, this.facing.z) + spinOffset;
+    this.rig.root.rotation.x = a;
   }
 }

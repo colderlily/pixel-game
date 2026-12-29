@@ -4,7 +4,7 @@
 
 let ctx: AudioContext | null = null;
 
-function getCtx(): AudioContext {
+export function getCtx(): AudioContext {
   if (!ctx) ctx = new AudioContext();
   if (ctx.state === "suspended") ctx.resume();
   return ctx;
@@ -130,4 +130,38 @@ export function playChargeReady() {
 export function playSpin() {
   beep(260, 0.3, "sawtooth", 0.07, 900);
   setTimeout(() => beep(700, 0.18, "square", 0.04, 300), 120);
+}
+
+/** Thunder: a crack, then a long low rumble. Farther away (bigger distance, 0 to 1) is quieter and softer. */
+export function playThunder(distance = 0.5) {
+  try {
+    const audio = getCtx();
+    const len = 3.2;
+    const buf = audio.createBuffer(1, Math.floor(audio.sampleRate * len), audio.sampleRate);
+    const d = buf.getChannelData(0);
+    // Brown-ish noise: deep and rumbly.
+    let last = 0;
+    for (let i = 0; i < d.length; i++) {
+      last = (last + 0.04 * (Math.random() * 2 - 1)) / 1.04;
+      d[i] = last * 3.5;
+    }
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    const filter = audio.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 900 - distance * 600;
+    const gain = audio.createGain();
+    const t = audio.currentTime;
+    const vol = 0.5 * (1 - distance * 0.6);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(vol, t + 0.04);
+    gain.gain.exponentialRampToValueAtTime(vol * 0.35, t + 0.6);
+    gain.gain.linearRampToValueAtTime(vol * 0.5, t + 1.1);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    src.connect(filter).connect(gain).connect(audio.destination);
+    src.start(t);
+    src.stop(t + len);
+  } catch {
+    // No sound here: the storm still flashes.
+  }
 }

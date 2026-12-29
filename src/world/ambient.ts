@@ -83,6 +83,8 @@ export class Ambient {
   /** 0 = clear sky, 1 = full rain. Fades in and out. */
   rainAmount = 0;
   private raining = false;
+  /** Some showers are thunderstorms, with lightning. */
+  stormy = false;
   private nextWeatherAt = 0;
   private firstShower = true;
 
@@ -210,6 +212,7 @@ export class Ambient {
       this.raining = this.firstShower ? true : this.raining ? Math.random() < 0.25 : Math.random() < 0.45;
       this.nextWeatherAt = now + (this.raining ? 60_000 + Math.random() * 60_000 : 120_000 + Math.random() * 180_000);
       this.firstShower = false;
+      if (this.raining && !was) this.stormy = Math.random() < 0.4;
       if (was !== this.raining) onWeather?.(this.raining);
     }
     const target = this.raining && rainAllowed ? 1 : 0;
