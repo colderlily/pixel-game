@@ -354,8 +354,22 @@ export function islandAt(x: number, y: number): Island | undefined {
   return ISLANDS.find((island) => islandShapeDistance(island, x, y) <= 1.05);
 }
 
-export function isBridgeTile(tileX: number, tileY: number): boolean {
+function bridgeListHas(tileX: number, tileY: number): boolean {
   return BRIDGES.some((b) => tileX >= b.x && tileX < b.x + b.width && tileY >= b.y && tileY < b.y + b.height);
+}
+
+/** Which tiles are bridges, worked out once (checking the whole list for every tile made loading slow). */
+let bridgeMask: Uint8Array | null = null;
+
+export function isBridgeTile(tileX: number, tileY: number): boolean {
+  if (!inBounds(tileX, tileY)) return bridgeListHas(tileX, tileY);
+  if (!bridgeMask) {
+    bridgeMask = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+    for (const b of BRIDGES) {
+      for (let y = b.y; y < b.y + b.height; y++) for (let x = b.x; x < b.x + b.width; x++) if (inBounds(x, y)) bridgeMask[cell(x, y)] = 1;
+    }
+  }
+  return bridgeMask[cell(tileX, tileY)] === 1;
 }
 
 export function isWaterTile(tileX: number, tileY: number): boolean {

@@ -150,6 +150,7 @@ const ICE_SHORE = [0xcfe4f0, 0xbfd9ea];
 const SNOW_ISLAND_IDS = ["glacier"];
 
 const Tile = { Land: 0, Ocean: 1, Pond: 2 } as const;
+const QUAD_ORDER = [0, 1, 2, 0, 2, 3];
 
 function buildGround(group: THREE.Group, rng: Rng) {
   const kinds = new Uint8Array(WORLD_COLS * WORLD_ROWS);
@@ -191,10 +192,29 @@ function buildGround(group: THREE.Group, rng: Rng) {
 
   const isLand = (x: number, y: number) =>
     x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS && kinds[y * WORLD_COLS + x] === Tile.Land;
+  // Worked out once per tile up front (asking again for every corner made loading slow).
+  const plain = new Uint8Array(WORLD_COLS * WORLD_ROWS);
+  for (let y = 0; y < WORLD_ROWS; y++) {
+    for (let x = 0; x < WORLD_COLS; x++) {
+      const i = y * WORLD_COLS + x;
+      if (kinds[i] === Tile.Land && !isOverWaterBridge(x, y) && !fieldTile(x, y)) plain[i] = 1;
+    }
+  }
   /** Plain ground (not a bridge or a crop field): its corners can be rounded and its color blended. */
-  const roundable = (x: number, y: number) => isLand(x, y) && !isOverWaterBridge(x, y) && !fieldTile(x, y);
-  /** The color at a tile corner: the tiles around it blended together, so the ground has no checkerboard. */
+  const roundable = (x: number, y: number) => x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS && plain[y * WORLD_COLS + x] === 1;
+  /** The blended corner colors, remembered so each corner is only worked out once. */
+  const cornerCache = new Map<number, THREE.Color>();
   const vertexColor = (vx: number, vz: number): THREE.Color => {
+    const key = vz * (WORLD_COLS + 1) + vx;
+    let col = cornerCache.get(key);
+    if (!col) {
+      col = blendCorner(vx, vz);
+      cornerCache.set(key, col);
+    }
+    return col;
+  };
+  /** The color at a tile corner: the tiles around it blended together, so the ground has no checkerboard. */
+  const blendCorner = (vx: number, vz: number): THREE.Color => {
     const out = new THREE.Color(0, 0, 0);
     const one = new THREE.Color();
     let n = 0;
@@ -222,14 +242,15 @@ function buildGround(group: THREE.Group, rng: Rng) {
       const cols: number[] = [];
       const quad = (pts: number[][], n: number[], color: number, shade = 1) => {
         c.setHex(color).multiplyScalar(shade);
-        for (const idx of [0, 1, 2, 0, 2, 3]) {
-          positions.push(...pts[idx]);
-          normals.push(...n);
+        for (const idx of QUAD_ORDER) {
+          const q = pts[idx];
+          positions.push(q[0], q[1], q[2]);
+          normals.push(n[0], n[1], n[2]);
           cols.push(c.r, c.g, c.b);
         }
       };
       const tri = (a: number[], b: number[], cc: number[], ca: THREE.Color, cb: THREE.Color, ccol: THREE.Color) => {
-        positions.push(...a, ...b, ...cc);
+        positions.push(a[0], a[1], a[2], b[0], b[1], b[2], cc[0], cc[1], cc[2]);
         normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
         cols.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, ccol.r, ccol.g, ccol.b);
       };
@@ -242,10 +263,6 @@ function buildGround(group: THREE.Group, rng: Rng) {
       };
       for (let y = cy; y < Math.min(cy + CHUNK, WORLD_ROWS); y++) {
         for (let x = cx; x < Math.min(cx + CHUNK, WORLD_COLS); x++) {
-          const bridge = isOverWaterBridge(x, y);
-          const side = bridge ? 0x6e4528 : 0x7f5434;
-          const nearPond = isPondWater(x, y + 1) || isPondWater(x, y - 1) || isPondWater(x + 1, y) || isPondWater(x - 1, y);
-          const depth = nearPond ? -0.7 : -1.6;
           if (!isLand(x, y)) {
             // Water: fill in the inside corners of the coast with a slanted piece, so the shore curves.
             if (kinds[y * WORLD_COLS + x] === Tile.Pond) continue;
@@ -267,6 +284,10 @@ function buildGround(group: THREE.Group, rng: Rng) {
             }
             continue;
           }
+          const bridge = isOverWaterBridge(x, y);
+          const side = bridge ? 0x6e4528 : 0x7f5434;
+          const nearPond = isPondWater(x, y + 1) || isPondWater(x, y - 1) || isPondWater(x + 1, y) || isPondWater(x - 1, y);
+          const depth = nearPond ? -0.7 : -1.6;
           const own = colors[y * WORLD_COLS + x];
           const flat = bridge || fieldTile(x, y);
           const center = new THREE.Color().setHex(own);
