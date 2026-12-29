@@ -55,7 +55,9 @@ export const OCEAN: TileRect = { x: 0, y: 0, width: WORLD_COLS, height: WORLD_RO
 
 export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher" | "forest" | "lighthouseSouth" | "crown" | "training" | "whale" | "frost" | "sunstone" | "marsh" | "dragon" | "reef" | "lantern" | "pebble" | "starter" | "rainbow"
   // The far, far, FAR away islands out west
-  | "sunset" | "starfall" | "meteor" | "mithril" | "aurora" | "skyreach" | "comet" | "glacier" | "starpeak" | "frostfire" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon";
+  | "sunset" | "starfall" | "meteor" | "mithril" | "aurora" | "skyreach" | "comet" | "glacier" | "starpeak" | "frostfire" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon"
+  // Carnival Isle: 32 festival tents and the horse race track
+  | "carnival";
 
 export interface Island {
   id: IslandId;
@@ -115,6 +117,8 @@ const BASE_ISLANDS: Island[] = [
   { id: "crystal", name: "Crystal Isle", x: -150, y: 300, radiusX: 44, radiusY: 33, power: 2 },
   { id: "pirate", name: "Pirate Cove", x: -300, y: 420, radiusX: 44, radiusY: 33, power: 2 },
   { id: "moon", name: "Moonlight Isle", x: -150, y: 420, radiusX: 44, radiusY: 33, power: 2 },
+  // Carnival Isle: out in the sea south of Greenmeadow. Tents, games, and a horse race track!
+  { id: "carnival", name: "Carnival Isle", x: 130, y: 500, radiusX: 56, radiusY: 38, power: 2.4 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -715,6 +719,7 @@ export function getOpenGroundExclusions(): TileRect[] {
     { x: Math.floor(TREEHOUSE.x) - 4, y: Math.floor(TREEHOUSE.y) - 4, width: 9, height: 9 },
     { x: DOCK.x - 2, y: DOCK.y - 2, width: 5, height: 5 },
     { x: 143, y: 230, width: 22, height: 17 }, // Training Isle's practice yard
+    { x: 130 - 57, y: 500 - 39, width: 114, height: 78 }, // all of Carnival Isle (kept clear for the tents and the race track)
     ...DUNGEONS.map((d) => ({ x: d.x - 5, y: d.y - 6, width: 11, height: 10 })),
     ...WARP_STONES.map((w) => ({ x: Math.floor(w.x) - 2, y: Math.floor(w.y) - 2, width: 5, height: 5 })),
     ...SHOP_STALLS.map((st) => ({ x: Math.floor(st.x) - 4, y: Math.floor(st.y) - 3, width: 9, height: 6 })),
@@ -836,6 +841,7 @@ export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y:
   { island: "crystal", emoji: "💎", x: -147.5, y: 300.5 },
   { island: "pirate", emoji: "🏴‍☠️", x: -297.5, y: 420.5 },
   { island: "moon", emoji: "🌙", x: -147.5, y: 420.5 },
+  { island: "carnival", emoji: "🎡", x: 108.5, y: 523.5 },
 ] as Array<{ island: IslandId; emoji: string; x: number; y: number }>).map(farMoved);
 
 /** Training Isle's practice dummies: hit them all you like, they never fight back. */
