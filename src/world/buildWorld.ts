@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { tagStaticScenery } from "../render/occlusion";
-import { addWaterWaves } from "../render/wind";
+import { addSeasonGround, addWaterWaves } from "../render/wind";
 import { Rng } from "../core/rng";
 import type { Collision, Solid } from "../game/collision";
 import { buildChicken, buildSheep, TreeField, type TreeKind } from "../render/models";
@@ -235,6 +235,9 @@ function buildGround(group: THREE.Group, rng: Rng) {
 
   const CHUNK = 25;
   const c = new THREE.Color();
+  // One ground material for every chunk, so the seasons can recolor the grass all at once.
+  const groundMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  addSeasonGround(groundMaterial);
   for (let cy = 0; cy < WORLD_ROWS; cy += CHUNK) {
     for (let cx = 0; cx < WORLD_COLS; cx += CHUNK) {
       const positions: number[] = [];
@@ -333,7 +336,7 @@ function buildGround(group: THREE.Group, rng: Rng) {
       geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
       geometry.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+      const mesh = new THREE.Mesh(geometry, groundMaterial);
       mesh.receiveShadow = true;
       group.add(mesh);
     }

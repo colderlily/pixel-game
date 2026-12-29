@@ -68,3 +68,26 @@ export function addWaterWaves(material: THREE.Material) {
     );
   }, "waterWaves");
 }
+
+/** The season's grass color, and how much of it to blend in (0 in summer). Set by the game. */
+export const seasonGround = { color: { value: new THREE.Color(0x5a8f3c) }, mix: { value: 0 } };
+
+/** Grass takes on the season's color: blossom green in spring, golden in fall, snowy white in winter. */
+export function addSeasonGround(material: THREE.Material) {
+  chain(material, (shader) => {
+    shader.uniforms.seasonColor = seasonGround.color;
+    shader.uniforms.seasonMix = seasonGround.mix;
+    shader.fragmentShader = "uniform vec3 seasonColor;\nuniform float seasonMix;\n" + shader.fragmentShader.replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+      #ifdef USE_COLOR
+      {
+        // Only green ground changes (not paths, sand, fields or cliffs).
+        float green = clamp((vColor.g - max(vColor.r, vColor.b)) * 9.0, 0.0, 1.0);
+        float shade = clamp(vColor.g / 0.26, 0.75, 1.25);
+        diffuseColor.rgb = mix(diffuseColor.rgb, seasonColor * shade, green * seasonMix);
+      }
+      #endif`,
+    );
+  }, "seasonGround");
+}

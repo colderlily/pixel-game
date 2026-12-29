@@ -1147,6 +1147,29 @@ const TREE_COLORS: Record<TreeKind, number[]> = {
   bush: [0x4fae4f, 0xd9534f, 0x4fae4f],
 };
 
+const FALL_LEAVES = [
+  [0xd9772b, 0xc8601f, 0xe8902f],
+  [0xc8442a, 0xb03a24, 0xd85a32],
+  [0xe0b23a, 0xd09a2a, 0xf0c84a],
+];
+const BLOSSOMS = [0xf4b6cf, 0xf09ac0, 0xfad0e0];
+const SPRING_GREEN = [0x45a045, 0x3d9440, 0x58b050];
+
+/** A tree's colors (trunk, then 3 leaf parts) in a season. Each tree keeps the same look every year. */
+function seasonTreeColors(kind: TreeKind, season: "spring" | "summer" | "fall" | "winter", index: number): number[] {
+  const pick = (index * 7919) % 3;
+  if (season === "summer") return [0x6b4226, ...TREE_COLORS[kind]];
+  if (kind === "bush") {
+    if (season === "spring") return [0x6b4226, 0x58b050, 0xf6a8d0, 0x58b050]; // little flowers
+    if (season === "fall") return [0x6b4226, 0x8a9a3a, 0xd9534f, 0xa08a30];
+    return [0x6b4226, 0xe6eef4, 0xd9534f, 0xf4f8fc]; // snow-covered, red berries peeking out
+  }
+  if (season === "spring") return [0x6b4226, ...(pick === 0 || kind === "autumn" ? BLOSSOMS : SPRING_GREEN)];
+  if (season === "fall") return [0x6b4226, ...(kind === "autumn" ? TREE_COLORS.autumn : FALL_LEAVES[pick])];
+  // Winter: evergreens keep dark needles under the snow; the leafy trees are frosty.
+  return kind === "green" ? [0x6b4226, 0x2a5a3a, 0xdfe9ef, 0xf4f8fc] : [0x6b4226, 0xb8b0a8, 0xe6eef4, 0xf4f8fc];
+}
+
 const tmp = new THREE.Object3D();
 const zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -1155,6 +1178,18 @@ export class TreeField {
   private meshes: THREE.InstancedMesh[];
   private shapes: Array<Array<{ w: number; h: number; d: number; y: number; dx: number; dz: number }>> = [];
   private positions: Array<{ x: number; z: number }> = [];
+  private kinds: TreeKind[] = [];
+
+  /** Recolor every tree for the season: pink blossoms in spring, orange and red in fall, snow in winter. */
+  setSeason(season: "spring" | "summer" | "fall" | "winter") {
+    const c = new THREE.Color();
+    this.kinds.forEach((kind, index) => {
+      const colors = seasonTreeColors(kind, season, index);
+      if (kind !== "bush" && isSeason("christmas")) colors[3] = 0xf4f8fc;
+      for (let i = 1; i < 4; i++) this.meshes[i].setColorAt(index, c.setHex(colors[i]));
+    });
+    for (const mesh of this.meshes) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
 
   constructor(count: number) {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
@@ -1197,6 +1232,7 @@ export class TreeField {
     if (kind !== "bush" && isSeason("christmas")) colors[3] = 0xf4f8fc;
     this.shapes.push(shape);
     this.positions.push({ x, z });
+    this.kinds.push(kind);
     shape.forEach((_p, i) => {
       const mesh = this.meshes[i];
       mesh.count = index + 1;

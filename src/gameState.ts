@@ -380,11 +380,22 @@ export function restoreClock(day: number, minutes: number): void {
   clockMinutes = minutes;
 }
 
+export type SeasonName = "spring" | "summer" | "fall" | "winter";
+/** How many game days each season lasts (a game day is 8 minutes). */
+export const SEASON_DAYS = 2;
+const SEASON_ORDER: SeasonName[] = ["spring", "summer", "fall", "winter"];
+export const SEASON_EMOJI: Record<SeasonName, string> = { spring: "🌸", summer: "☀️", fall: "🍂", winter: "❄️" };
+
+/** The season right now: it goes round spring, summer, fall, winter, every few game days. */
+export function getSeason(): SeasonName {
+  return SEASON_ORDER[Math.floor((clockDay - 1) / SEASON_DAYS) % 4];
+}
+
 export function formatClock(): string {
   const hours = Math.floor(clockMinutes / 60);
   const minutes = Math.floor(clockMinutes % 60 / 10) * 10;
   const label = getNightAmount() >= 0.5 ? "Night" : "Day";
-  return `${label} ${clockDay} · ${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  return `${SEASON_EMOJI[getSeason()]} ${label} ${clockDay} · ${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
 export function getGameProgressSnapshot(): GameProgressSnapshot {

@@ -7,12 +7,12 @@ import { Underwater, type CatchKind } from "../world/underwater";
 import { Kraken } from "../world/kraken";
 import { buildGriffin } from "../render/griffin";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
-import { restoreClock, setTimeOfDay } from "../gameState";
+import { getSeason, restoreClock, setTimeOfDay, type SeasonName } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
 import { POTIONS } from "../inventory";
 import { CAMERA_VIEW_NAMES, nextCameraView, settings } from "../settings";
 import { Ambient } from "../world/ambient";
-import { windTime } from "../render/wind";
+import { seasonGround, windTime } from "../render/wind";
 import { Farm, GROW_SECONDS, MAX_CROPS } from "../world/farm";
 import { getSavedCrops, isShadowKingBeaten, markShadowKingBeaten, setSavedCrops } from "../gameState";
 import { addStat, checkTrophies, trophyLines, type TrophyFacts } from "../achievements";
@@ -2148,10 +2148,51 @@ export class Game {
     moon: { what: "moon dust", colors: [0xe8eeff, 0xc8d0ff], size: 0.14, speed: 0.8, drift: 0.4 },
   };
 
+  // --- Seasons: spring, summer, fall and winter go round every few game days ---
+
+  private seasonNow?: SeasonName;
+  /** What falls from the sky in each season (where the island has nothing of its own). */
+  private static readonly SEASON_FALL: Record<SeasonName, { what: string; colors: number[]; size: number; speed: number; drift: number } | undefined> = {
+    spring: { what: "blossom petals", colors: [0xf8c8dc, 0xf4a6c8, 0xffffff], size: 0.15, speed: 0.55, drift: 1.3 },
+    summer: undefined,
+    fall: { what: "falling leaves", colors: [0xd9772b, 0xc8442a, 0xe0b23a, 0xa0522d], size: 0.2, speed: 0.75, drift: 1.5 },
+    winter: { what: "snow", colors: [0xffffff, 0xeef6ff], size: 0.15, speed: 1.0, drift: 0.5 },
+  };
+  /** The grass color of each season, and how strongly it shows. */
+  private static readonly SEASON_GRASS: Record<SeasonName, [number, number]> = {
+    spring: [0x74c44e, 0.55],
+    summer: [0x5a8f3c, 0],
+    fall: [0xa8883a, 0.6],
+    winter: [0xe8eef4, 0.85],
+  };
+  private static readonly SEASON_HELLO: Record<SeasonName, string> = {
+    spring: "🌸 SPRING is here! Flowers are blooming and the trees are pink with blossoms!",
+    summer: "☀️ SUMMER is here! Sunny days and green trees everywhere!",
+    fall: "🍂 FALL is here! The leaves are turning orange, red and gold!",
+    winter: "❄️ WINTER is here! Snow is falling and covering the islands!",
+  };
+
+  /** When the season changes, the grass and trees change color and a message pops up. */
+  private updateSeason() {
+    const season = getSeason();
+    if (season === this.seasonNow) return;
+    const first = this.seasonNow === undefined;
+    this.seasonNow = season;
+    this.world.treeField.setSeason(season);
+    const [color, mix] = Game.SEASON_GRASS[season];
+    seasonGround.color.value.setHex(color);
+    seasonGround.mix.value = mix;
+    if (!first) {
+      this.toast(Game.SEASON_HELLO[season], 4000, "#fff2c8");
+      playPop();
+    }
+  }
+
   private updateSnow(dt: number) {
     const p = this.player;
     const kind = islandAt(p.pos.x, p.pos.z)?.id ?? "";
-    const fall = Game.FALLING[kind] ?? (isSeason("christmas") ? Game.CHRISTMAS_SNOW : undefined);
+    const fall = Game.FALLING[kind] ?? (isSeason("christmas") ? Game.CHRISTMAS_SNOW : Game.SEASON_FALL[getSeason()]);
+    const fallKey = `${kind}|${Game.FALLING[kind] ? "" : getSeason()}`;
     if (!fall) {
       if (this.snow) this.snow.visible = false;
       return;
@@ -2186,8 +2227,8 @@ export class Game {
       this.worldScene.add(this.snow);
     }
     // A different island: color the pieces for what falls here.
-    if (this.snowKind !== kind) {
-      this.snowKind = kind;
+    if (this.snowKind !== fallKey) {
+      this.snowKind = fallKey;
       const colors = this.snow.geometry.getAttribute("color") as THREE.BufferAttribute;
       const c = new THREE.Color();
       for (let i = 0; i < count; i++) {
@@ -3105,9 +3146,10 @@ export class Game {
   private updateWorld(dt: number, attacking: boolean) {
     const now = this.now;
     const p = this.player;
+    this.updateSeason();
     this.updateSnow(dt);
     // Butterflies, fireflies and rain showers (no rain where snow or embers already fall).
-    const fallsHere = !!Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] || isSeason("christmas");
+    const fallsHere = !!Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] || isSeason("christmas") || getSeason() === "winter";
     this.ambient.update(dt, now, p.pos.x, p.pos.z, getNightAmount(), !fallsHere, (raining) =>
       this.toast(raining ? (this.ambient.stormy ? "⛈ A thunderstorm is coming! Watch the sky..." : "🌧 It's starting to rain...") : "🌤 The rain stopped. The sun is back!", 2600, "#bcd8ff"),
     );
