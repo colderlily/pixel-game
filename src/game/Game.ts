@@ -3,7 +3,7 @@ import { playWhistle, playPop, playThunder } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
 import { SkyShow } from "../world/skyshow";
-import { Underwater } from "../world/underwater";
+import { Underwater, type CatchKind } from "../world/underwater";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
 import { setTimeOfDay } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
@@ -1173,7 +1173,8 @@ export class Game {
       return isWaterTile(tx, tz) || isPondWater(tx, tz);
     });
     // Out at sea in the boat, it's the other way round: land and bridges are what you bump into.
-    this.seaCollision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => !isWaterTile(Math.floor(x), Math.floor(z)));
+    // The boat needs open water all around it (not just under its middle), so it never sits on the land.
+    this.seaCollision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => !Game.waterAround(x, z, 0.6));
     // Your level (from quests you've finished) decides how tough the monsters are.
     this.shownLevel = playerLevel();
     this.shownSwordLevel = swordLevel();
@@ -2471,15 +2472,13 @@ export class Game {
   /** Splashes and ripples while you swim. */
   // --- Diving: press Y while swimming to dive down and search the sea floor for treasure ---
 
-  private dive?: { start: number; nextFindAt: number };
+  private dive?: { start: number };
   private nextDiveAt = 0;
   private diveEl?: HTMLDivElement;
   private airEl?: HTMLDivElement;
   private diveSink = 0;
   /** How long your breath lasts under water. */
   private static readonly AIR_MS = 12_000;
-  /** Every few seconds you spend searching under water, you find something. */
-  private static readonly FIND_EVERY_MS = 3000;
 
   private updateDive() {
     const p = this.player;
@@ -2499,14 +2498,16 @@ export class Game {
     if (!this.dive && p.swimming && y) {
       if (this.now < this.nextDiveAt) this.setMessage("Catch your breath first!", 900);
       else {
-        this.dive = { start: this.now, nextFindAt: this.now + Game.FIND_EVERY_MS };
+        this.dive = { start: this.now };
         this.underwater ??= new Underwater(this.worldScene);
         this.underwater.build(p.pos.x, p.pos.z);
         this.juice.burst(this.worldScene, p.pos.x, -0.2, p.pos.z, [0xffffff, 0xcfeeff], 10, 2, 0.22, 4);
         playPop();
-        this.setMessage("🤿 You dive under! Swim around to search for treasure. Press Y to come back up.", 2500);
+        this.setMessage("🤿 You dive under! Swim up to the glowing things and press Y to catch them with your net. Space swims back up.", 3500);
       }
     } else if (this.dive && y) {
+      this.swingNet();
+    } else if (this.dive && this.input.justPressed("Space")) {
       this.surface(false);
       return;
     }
@@ -2531,11 +2532,10 @@ export class Game {
     air.innerHTML = `AIR<br><span style="font-size:20px;letter-spacing:2px">${"🫧".repeat(bubbles)}<span style="opacity:.25">${"🫧".repeat(10 - bubbles)}</span></span>`;
     air.style.color = left < 0.3 ? "#ff8a8a" : "#e8f6ff";
     if (Math.random() < 0.12) this.juice.burst(this.worldScene, p.pos.x, -0.15, p.pos.z, [0xe8f6ff], 1, 0.6, 0.12, -2);
-    // Searching the sea floor as you swim.
-    if (this.now >= d.nextFindAt) {
-      d.nextFindAt = this.now + Game.FIND_EVERY_MS;
-      this.diveFind();
-    }
+    this.updateNet();
+    // Show what's in reach of the net.
+    const near = this.underwater?.nearest(p.pos.x, p.pos.z, Game.NET_REACH);
+    if (near && this.now >= this.netUntil + 1800) this.setMessage(`Press Y to catch it with your net! (${Game.CATCH_NAMES[near.kind]})`, 300);
     if (left <= 0) this.surface(true);
   }
 
@@ -2572,50 +2572,105 @@ export class Game {
     this.camera.lookAt(p.x, -2.35, p.z);
   }
 
+  private static readonly NET_REACH = 1.9;
+  private static readonly CATCH_NAMES: Record<CatchKind, string> = { chest: "a treasure chest!", coins: "a pile of coins", shell: "a seashell", fish: "a fish", junk: "something metal", boot: "something brown..." };
+  private net?: THREE.Group;
+  private netUntil = 0;
+  private netStart = 0;
+
+  /** A long-handled net with a hoop and a mesh bag. */
+  private buildNet(): THREE.Group {
+    const g = new THREE.Group();
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.4, 6), mat(0x8a5a32));
+    handle.rotation.x = Math.PI / 2;
+    handle.position.z = 0.5;
+    g.add(handle);
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.03, 6, 20), mat(0xc8c8d0, { metalness: 0.5 }));
+    hoop.position.z = 1.3;
+    g.add(hoop);
+    const bag = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 0.5, 14, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xf0f0e8, wireframe: true, transparent: true, opacity: 0.8 }),
+    );
+    bag.rotation.x = Math.PI / 2;
+    bag.position.z = 1.05;
+    g.add(bag);
+    return g;
+  }
+
+  /** Y under water: swoop the net in front of you and catch whatever's closest. */
+  private swingNet() {
+    if (this.now < this.netUntil) return;
+    const p = this.player;
+    this.net ??= this.buildNet();
+    if (!this.net.parent) this.worldScene.add(this.net);
+    this.netStart = this.now;
+    this.netUntil = this.now + 450;
+    playSwing();
+    // Reach a little in front of you.
+    const fx = p.pos.x + p.facing.x * 0.6;
+    const fz = p.pos.z + p.facing.z * 0.6;
+    const it = this.underwater?.nearest(fx, fz, Game.NET_REACH);
+    if (!it) {
+      this.setMessage("Swoosh! The net caught only water. Get closer to something glowing.", 1500);
+      return;
+    }
+    this.underwater!.take(it);
+    this.juice.burst(this.worldScene, it.x, -2.6, it.z, [0xffffff, 0xcfeeff], 12, 1.5, 0.18, -1);
+    this.diveFind(it.kind, it.x, it.z);
+  }
+
+  private updateNet() {
+    const net = this.net;
+    if (!net) return;
+    const p = this.player;
+    const k = (this.now - this.netStart) / 450;
+    net.visible = this.dive !== undefined && k < 1;
+    if (!net.visible) return;
+    // Swing from your side across the front.
+    const yaw = Math.atan2(p.facing.x, p.facing.z) + (0.9 - k * 1.8);
+    net.position.set(p.pos.x, -2.0, p.pos.z);
+    net.rotation.set(0.25, yaw, 0);
+  }
+
   /** Back up to the surface for air. */
   private surface(outOfAir: boolean) {
     const p = this.player;
     this.dive = undefined;
     this.nextDiveAt = this.now + (outOfAir ? 3000 : 1200);
     if (this.airEl) this.airEl.style.display = "none";
+    if (this.net) this.net.visible = false;
     this.juice.burst(this.worldScene, p.pos.x, 0, p.pos.z, [0xffffff, 0xcfeeff], 14, 2.5, 0.24, 5);
     if (outOfAir) this.setMessage("😮‍💨 Out of air! You swim up, gasping. Wait a moment before diving again.", 3000);
   }
 
-  /** What you bring up from the bottom: usually something small, sometimes real treasure! */
-  private diveFind() {
-    const p = this.player;
-    const x = p.pos.x;
-    const z = p.pos.z;
-    const roll = Math.random();
-    if (roll < 0.04) {
-      // A sunken treasure chest!
+  /** What you caught in your net. */
+  private diveFind(kind: CatchKind, x: number, z: number) {
+    if (kind === "chest") {
       const coins = randomBetween(60, 150) * this.coinBoost();
       this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
       const got = this.gainMaterials([["gold", 0.9, 1, 4], ["emerald", 0.6, 1, 2], ["crystal", 0.4, 1, 2], ["diamond", 0.12, 1, 1], ["starShard", 0.08, 1, 1]], x, z);
-      this.floatText(`+${coins} coins`, x, 2, z, "#ffe08a", 0, 22);
-      this.juice.burst(this.worldScene, x, 0.6, z, [0xffe08a, 0xffffff, 0xffc030], 36, 4.5, 0.3);
       this.juice.shake(0.35);
       playQuestComplete();
-      this.toast(`💰 SUNKEN TREASURE CHEST! +${coins} coins${got.length ? `, ${got.join(", ")}` : ""}!`, 5000, "#ffe08a");
-    } else if (roll < 0.14) {
+      this.toast(`💰 You netted a SUNKEN TREASURE CHEST! +${coins} coins${got.length ? `, ${got.join(", ")}` : ""}!`, 5000, "#ffe08a");
+    } else if (kind === "coins") {
       const coins = randomBetween(8, 30) * this.coinBoost();
       this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
-      this.floatText(`+${coins} coins`, x, 1.6, z, "#ffe08a");
       playPop(true);
-      this.setMessage(`🪙 You found old coins in the sand! +${coins}`, 2500);
-    } else if (roll < 0.62) {
-      const got = this.gainMaterials([["shell", 1, 1, 3]], x, z);
-      this.setMessage(`🐚 You found ${got.join(", ") || "a seashell"} on the sea floor!`, 2500);
-    } else if (roll < 0.78) {
+      this.setMessage(`🪙 You netted old coins! +${coins}`, 2500);
+    } else if (kind === "shell") {
+      const got = this.gainMaterials([["shell", 1, 1, 2]], x, z);
+      this.setMessage(`🐚 You netted ${got.join(", ") || "a seashell"}!`, 2500);
+    } else if (kind === "fish") {
       this.inventory = addInventoryItem(this.inventory, "fish");
-      this.floatText("+1 fish", x, 1.6, z, "#b9f1f1");
-      this.setMessage("🐟 You grabbed a fish with your hands!", 2500);
-    } else if (roll < 0.9) {
-      const got = this.gainMaterials([["iron", 0.6, 1, 2], ["copper", 0.6, 1, 3], ["gold", 0.2, 1, 1]], x, z);
-      this.setMessage(got.length ? `⚓ Shipwreck junk: ${got.join(", ")}!` : "⚓ Just an old anchor. Too heavy to carry!", 2500);
+      addStat("fish", 1);
+      this.daily("fish");
+      this.setMessage("🐟 You caught a fish in your net!", 2500);
+    } else if (kind === "junk") {
+      const got = this.gainMaterials([["iron", 0.7, 1, 2], ["copper", 0.6, 1, 3]], x, z);
+      this.setMessage(got.length ? `⚓ Shipwreck metal: ${got.join(", ")}!` : "⚓ Just a rusty old anchor. Too heavy!", 2500);
     } else {
-      this.setMessage(["👢 An old boot... you throw it back.", "🌿 Just seaweed. Try again!", "🦀 A crab pinched you and ran off!"][Math.floor(Math.random() * 3)], 2500);
+      this.setMessage("👢 An old boot... you let it sink back down.", 2500);
     }
   }
 
@@ -2623,7 +2678,7 @@ export class Game {
     const p = this.player;
     if (!this.swimTip) {
       this.swimTip = true;
-      this.toast("🏊 Splash! You're swimming. Press Y to DIVE for treasure! Swim back to shore any time, or press B to get in your boat.", 5500, "#bfe6ff");
+      this.toast("🏊 Splash! You're swimming. Press Y to DIVE and catch treasure with your net! Swim back to shore any time, or press B to get in your boat.", 5500, "#bfe6ff");
     }
     if (this.now < this.nextSplashAt || !p.isMovingInWater) return;
     this.nextSplashAt = this.now + 180;
@@ -2701,7 +2756,7 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
-      🤿 <b>DIVING!</b> While swimming, press Y to dive and swim around under water for sunken treasure, coins and shells. Watch your air!<br>
+      🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Y to catch them with your net. Space swims back up. Watch your air!<br>
       ⚡ <b>Lightning</b> strikes trees and buildings in thunderstorms (houses and lighthouses have lightning rods, and nothing gets destroyed), and the rain is faster and more real<br>
       🎵 <b>OCARINA!</b> Press I to play music. The Song of Dawn makes it morning and the Song of Dusk makes it night<br>
       🏡 <b>Cozier houses</b>: shutters, flower boxes, doorsteps and plants outside; paintings, clocks, books and plants inside<br>
@@ -2869,7 +2924,7 @@ export class Game {
     this.updateTreasure();
     // Rainbows after the rain, shooting stars at night, dolphins by the boat.
     this.skyShow ??= new SkyShow(this.worldScene);
-    const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing);
+    const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing, (x, z) => Game.waterAround(x, z, 1.5));
     if (show === "rainbow") this.toast("🌈 The rain stopped... look, a RAINBOW!", 3500, "#ffe8f8");
     else if (show === "star") this.showWishButton();
     if (this.ambient.rainAmount > 0.8) addStat("rainWalks", dt);
@@ -6619,6 +6674,13 @@ export class Game {
     this.camera.position.copy(this.camTarget).add(this.camOffset);
     this.camera.lookAt(this.lookPoint());
   }
+
+  /** Is there sea under this spot and all around it? */
+  private static waterAround(x: number, z: number, r: number): boolean {
+    for (const [dx, dz] of Game.AROUND) if (!isWaterTile(Math.floor(x + dx * r), Math.floor(z + dz * r))) return false;
+    return true;
+  }
+  private static readonly AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
 
   // --- Boss health bar: across the top of the screen when a big monster is near ---
 

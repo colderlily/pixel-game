@@ -6,6 +6,18 @@ import * as THREE from "three";
 const FLOOR_Y = -3.05;
 const RADIUS = 34;
 
+export type CatchKind = "chest" | "coins" | "shell" | "fish" | "junk" | "boot";
+
+/** Something lying on the sea floor (or swimming) that you can catch with your net. */
+export interface Catchable {
+  kind: CatchKind;
+  mesh: THREE.Group;
+  /** Where it is in the world. */
+  x: number;
+  z: number;
+  phase: number;
+}
+
 interface Fish {
   mesh: THREE.Group;
   cx: number;
@@ -27,6 +39,10 @@ export class Underwater {
   private rays: THREE.Mesh[] = [];
   private surface: THREE.Mesh;
   private built = false;
+  /** Things to catch with the net (Y). */
+  items: Catchable[] = [];
+  private originX = 0;
+  private originZ = 0;
 
   constructor(scene: THREE.Scene) {
     this.group.visible = false;
@@ -45,6 +61,8 @@ export class Underwater {
     this.clear();
     const g = this.group;
     g.position.set(x, 0, z);
+    this.originX = x;
+    this.originZ = z;
     g.add(this.surface);
     const rnd = Math.random;
     // Sand, with little dunes of a darker color.
@@ -181,10 +199,54 @@ export class Underwater {
         this.fish.push({ mesh: fish, cx: fx, cz: fz, r: r + (rnd() - 0.5) * 0.6, y: y + (rnd() - 0.5) * 0.4, speed, phase: (i / count) * 1.2 + rnd() * 0.2 });
       }
     }
+    // Things to catch with your net: each has a little glow so you can spot it.
+    const pick = (): CatchKind => {
+      const r = rnd();
+      return r < 0.05 ? "chest" : r < 0.15 ? "coins" : r < 0.45 ? "shell" : r < 0.72 ? "fish" : r < 0.9 ? "junk" : "boot";
+    };
+    for (let i = 0; i < 14; i++) {
+      const [ix, iz] = spot(2.5);
+      const kind = pick();
+      const mesh = buildCatch(kind);
+      mesh.position.set(ix, FLOOR_Y + (kind === "fish" ? 0.55 : 0.12), iz);
+      g.add(mesh);
+      this.items.push({ kind, mesh, x: x + ix, z: z + iz, phase: rnd() * 6 });
+    }
     this.built = true;
   }
 
+  /** The closest thing to catch within reach of (x, z), if there is one. */
+  nearest(x: number, z: number, reach: number): Catchable | undefined {
+    let best: Catchable | undefined;
+    let bestD = reach;
+    for (const it of this.items) {
+      const d = Math.hypot(it.x - x, it.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = it;
+      }
+    }
+    return best;
+  }
+
+  /** Caught! Take it out of the water. */
+  take(it: Catchable) {
+    this.items = this.items.filter((o) => o !== it);
+    this.group.remove(it.mesh);
+  }
+
   update(t: number) {
+    for (const it of this.items) {
+      // A gentle bob and spin; fish swim in a little circle.
+      if (it.kind === "fish") {
+        const a = t * 0.6 + it.phase;
+        it.mesh.position.x = it.x - this.originX + Math.cos(a) * 0.6;
+        it.mesh.position.z = it.z - this.originZ + Math.sin(a) * 0.6;
+        it.mesh.rotation.y = -a;
+      } else it.mesh.rotation.y = t * 0.6 + it.phase;
+      const glow = it.mesh.getObjectByName("glow") as THREE.Mesh | undefined;
+      if (glow) (glow.material as THREE.MeshBasicMaterial).opacity = 0.25 + Math.sin(t * 3 + it.phase) * 0.15;
+    }
     if (!this.built || !this.group.visible) return;
     for (const w of this.weeds) w.rotation.z = Math.sin(t * 1.3 + w.userData.phase) * 0.18;
     for (const f of this.fish) {
@@ -207,8 +269,66 @@ export class Underwater {
     });
     this.group.clear();
     this.fish = [];
+    this.items = [];
     this.weeds = [];
     this.rays = [];
     this.built = false;
   }
+}
+
+function buildCatch(kind: CatchKind): THREE.Group {
+  const g = new THREE.Group();
+  if (kind === "chest") {
+    const wood = mat(0x7a4a26);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.45, 0.55), wood);
+    box.position.y = 0.22;
+    g.add(box);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.18, 0.59), mat(0xd6a832, { metalness: 0.5 }));
+    lid.position.y = 0.52;
+    g.add(lid);
+  } else if (kind === "coins") {
+    for (let i = 0; i < 5; i++) {
+      const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.04, 12), mat(0xffd23a, { metalness: 0.7, roughness: 0.3, emissive: 0x806010, emissiveIntensity: 0.4 }));
+      coin.position.set((Math.random() - 0.5) * 0.4, 0.03 + i * 0.045, (Math.random() - 0.5) * 0.4);
+      g.add(coin);
+    }
+  } else if (kind === "shell") {
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xffd8e0, { roughness: 0.4 }));
+    shell.scale.set(1, 0.6, 1.2);
+    g.add(shell);
+  } else if (kind === "fish") {
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mat(0x5ab0ff, { roughness: 0.4 }));
+    body.scale.set(0.55, 0.8, 1.5);
+    g.add(body);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.2, 5), mat(0x5ab0ff));
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.z = -0.26;
+    tail.scale.x = 0.3;
+    g.add(tail);
+  } else if (kind === "junk") {
+    const anchor = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 12, Math.PI), mat(0x5a5e66, { metalness: 0.6 }));
+    anchor.rotation.x = Math.PI;
+    anchor.position.y = 0.25;
+    g.add(anchor);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.5, 6), mat(0x5a5e66, { metalness: 0.6 }));
+    shaft.position.y = 0.3;
+    g.add(shaft);
+  } else {
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.35, 0.22), mat(0x5a3a22));
+    boot.position.y = 0.17;
+    g.add(boot);
+    const toe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.2), mat(0x5a3a22));
+    toe.position.set(0, 0.07, 0.18);
+    g.add(toe);
+  }
+  // A soft glow ring so you can find it.
+  const glow = new THREE.Mesh(
+    new THREE.RingGeometry(0.35, 0.55, 20),
+    new THREE.MeshBasicMaterial({ color: kind === "chest" || kind === "coins" ? 0xffe08a : 0xcff4ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  glow.name = "glow";
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.y = 0.02;
+  g.add(glow);
+  return g;
 }

@@ -46,7 +46,7 @@ export class SkyShow {
    * Runs every frame out in the world. Returns "star" on the frame a shooting star appears
    * (so the game can tell you to make a wish), and "rainbow" when a rainbow comes out.
    */
-  update(now: number, px: number, pz: number, night: number, rain: number, sailing: boolean, boatSpeed: number, facing: { x: number; z: number }): "star" | "rainbow" | undefined {
+  update(now: number, px: number, pz: number, night: number, rain: number, sailing: boolean, boatSpeed: number, facing: { x: number; z: number }, isOpenSea: (x: number, z: number) => boolean = () => true): "star" | "rainbow" | undefined {
     let event: "star" | "rainbow" | undefined;
 
     // --- Rainbow: when a daytime shower ends, for about a minute and a half.
@@ -101,6 +101,10 @@ export class SkyShow {
         const dir = new THREE.Vector3(facing.x, 0, facing.z).normalize();
         const across = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(side * (3.5 + i * 0.9));
         const start = new THREE.Vector3(px, -0.4, pz).add(across).addScaledVector(dir, 2 + i * 1.4);
+        // Dolphins only jump in open sea: their whole leap has to be over water, never land.
+        const end = start.clone().addScaledVector(dir, 9);
+        const mid = start.clone().lerp(end, 0.5);
+        if (![start, mid, end].every((v) => isOpenSea(v.x, v.z))) continue;
         const root = buildDolphin();
         this.scene.add(root);
         this.dolphins.push({ root, start, dir, born: now + i * 260 });
