@@ -2292,6 +2292,11 @@ export class Game {
   private update(dt: number) {
     const now = this.now;
     const input = this.input;
+    // Under water, Z swings your net (and doesn't drink a healing potion).
+    if (this.dive && input.justPressed("KeyZ")) {
+      input.consume("KeyZ");
+      this.swingNet();
+    }
     // With the ocarina out, its letter keys play notes (and don't do their usual thing).
     if (this.ocarinaEl && this.ocarinaEl.style.display !== "none") {
       OCARINA_NOTES.forEach((note, i) => {
@@ -2505,8 +2510,6 @@ export class Game {
         playPop();
         this.setMessage("🤿 You dive under! Swim up to the glowing things and press Z to catch them with your net. Y or Space swims back up.", 3500);
       }
-    } else if (this.dive && this.input.justPressed("KeyZ")) {
-      this.swingNet();
     } else if (this.dive && (y || this.input.justPressed("Space"))) {
       this.surface(false);
       return;
