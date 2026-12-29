@@ -1702,6 +1702,7 @@ export class Game {
     this.world = buildWorld(this.worldGroup, this.collision);
     this.placeEndlessCave();
     this.placeGriffinPerch();
+    this.placeFestival();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2910,7 +2911,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29p";
+    const VERSION = "2026-12-29q";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2921,6 +2922,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🎪 <b>THE FESTIVAL!</b> Near the Starter Village: Balloon Pop (pop balloons with your sword!) and Ring Race. Press F at a booth to play<br>
       📥 <b>TAKE EVERYTHING</b> button in chests<br>
       🧭 <b>Compass arrow:</b> shows the way you're facing (blue) and going (green)<br>
       👹 <b>MONSTERS ARE WAY BETTER!</b> All-new detailed looks, a red ❗ when they spot you, and new moves: they wind up and LUNGE (roll away with Q!), spiders POUNCE, wraiths TELEPORT behind you<br>
@@ -3093,6 +3095,7 @@ export class Game {
     );
     this.updateStorm(dt);
     this.updateTreasure();
+    this.updateFestival(attacking);
     // Rainbows after the rain, shooting stars at night, dolphins by the boat.
     this.skyShow ??= new SkyShow(this.worldScene);
     const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing, (x, z) => Game.waterAround(x, z, 1.5));
@@ -7013,6 +7016,221 @@ export class Game {
     this.juice.burst(this.worldScene, sea.x, -0.2, sea.z, [0xffffff, 0xbfe6ff], 18, 3, 0.3, 6);
     this.toast(this.sailTip ? "⛵ Off you go!" : "⛵ Ahoy! Steer with WASD (or the arrow keys). Sail up to a beach and press B to get out. M shows the map.", this.sailTip ? 1500 : 6000);
     this.sailTip = true;
+  }
+
+  // --- The Festival: two game booths near the Starter Village. Balloon Pop and Ring Race ---
+
+  private festival?: { x: number; z: number; balloonBooth: { x: number; z: number }; raceBooth: { x: number; z: number } };
+  private festGame?:
+    | { kind: "balloons"; until: number; score: number; balloons: Array<{ mesh: THREE.Group; x: number; z: number; gold: boolean; born: number }>; nextAt: number }
+    | { kind: "race"; until: number; start: number; rings: Array<{ mesh: THREE.Mesh; x: number; z: number }>; next: number };
+  private festHud?: HTMLDivElement;
+
+  private placeFestival() {
+    const exclusions = getOpenGroundExclusions();
+    const clear = (cx: number, cz: number) => {
+      for (let tz = Math.floor(cz) - 4; tz <= Math.floor(cz) + 4; tz++) for (let tx = Math.floor(cx) - 6; tx <= Math.floor(cx) + 6; tx++) if (!isOpenGround(tx, tz, exclusions)) return false;
+      for (let dz = -4; dz <= 4; dz++) for (let dx = -6; dx <= 6; dx++) if (this.collision.hits(cx + dx, cz + dz, 0.4)) return false;
+      return true;
+    };
+    for (let r = 12; r <= 70; r += 2) {
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2 + Math.PI / 2;
+        const x = Math.floor(DEFAULT_SPAWN.x + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(DEFAULT_SPAWN.y + Math.sin(a) * r) + 0.5;
+        if (!clear(x, z)) continue;
+        const left = { x: x - 3, z };
+        const right = { x: x + 3, z };
+        this.buildBooth(left.x, left.z, "🎈 BALLOON POP", 0xe8403a);
+        this.buildBooth(right.x, right.z, "🏁 RING RACE", 0x3a7ae8);
+        // Bunting strung between the booths.
+        const flags = [0xff4a4a, 0xffd23a, 0x4ab8ff, 0x5ad85a, 0xff8ae8];
+        for (let i = 0; i < 9; i++) {
+          const f = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 3), mat(flags[i % flags.length]));
+          f.rotation.x = Math.PI;
+          f.position.set(x - 2 + i * 0.5, 2.55 - Math.sin((i / 8) * Math.PI) * 0.35, z + 0.6);
+          this.worldGroup.add(f);
+        }
+        const sign = textSign("🎪 FESTIVAL 🎪", 3.4, 0.6, "#7a2a8a", "#ffe08a");
+        sign.position.set(x, 3.3, z + 0.6);
+        this.worldGroup.add(sign);
+        this.festival = { x, z, balloonBooth: { x: left.x, z: left.z + 1.6 }, raceBooth: { x: right.x, z: right.z + 1.6 } };
+        return;
+      }
+    }
+  }
+
+  /** A little striped tent with a counter. */
+  private buildBooth(x: number, z: number, label: string, color: number) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.add(boxMesh(2.2, 0.9, 0.7, 0x8a5a32, 0, 0, 0.4)); // counter
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(boxMesh(0.1, 2.2, 0.1, 0x6b4226, sx * 1.05, 0, sz * 0.8));
+    for (let i = 0; i < 6; i++) {
+      const stripe = boxMesh(0.4, 0.08, 2.0, i % 2 ? 0xffffff : color, -1.0 + i * 0.4, 2.2, 0);
+      stripe.rotation.x = 0;
+      g.add(stripe);
+    }
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.8, 4), mat(color));
+    peak.rotation.y = Math.PI / 4;
+    peak.position.y = 2.65;
+    g.add(peak);
+    const sign = textSign(label, 2.0, 0.36, "#2a1a0a", "#ffffff");
+    sign.position.set(0, 1.25, 0.8);
+    g.add(sign);
+    this.worldGroup.add(g);
+    this.collision.add(x, z + 0.1, 2.3, 1.7);
+  }
+
+  private festHudText(html: string | undefined) {
+    if (!this.festHud) {
+      this.festHud = document.createElement("div");
+      Object.assign(this.festHud.style, {
+        position: "fixed", left: "50%", top: "100px", transform: "translateX(-50%)", zIndex: "30", pointerEvents: "none",
+        background: "rgba(60,20,70,.8)", border: "2px solid #ffe08a", borderRadius: "10px", padding: "6px 16px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff6d8", fontWeight: "900", fontSize: "17px", textAlign: "center",
+      });
+      document.body.appendChild(this.festHud);
+    }
+    this.festHud.style.display = html ? "block" : "none";
+    if (html && this.festHud.innerHTML !== html) this.festHud.innerHTML = html;
+  }
+
+  private updateFestival(attacking: boolean) {
+    const f = this.festival;
+    const p = this.player;
+    const now = this.now;
+    if (!f) return;
+    const g = this.festGame;
+    if (!g) {
+      this.festHudText(undefined);
+      if (p.isDead || p.isSailing || p.isFlying || p.isRiding) return;
+      const atBalloons = distance(p.pos.x, p.pos.z, f.balloonBooth.x, f.balloonBooth.z) < 1.6;
+      const atRace = distance(p.pos.x, p.pos.z, f.raceBooth.x, f.raceBooth.z) < 1.6;
+      if (!atBalloons && !atRace) return;
+      const best = Number(localStorage.getItem(atBalloons ? "greenmeadowBalloonBest" : "greenmeadowRaceBest") ?? "0");
+      this.setMessage(atBalloons
+        ? `🎈 BALLOON POP: pop balloons with your sword for 40 seconds! Press F to play.${best ? ` (Best: ${best})` : ""}`
+        : `🏁 RING RACE: run through all 8 glowing rings in order! Press F to play.${best ? ` (Best: ${(best / 1000).toFixed(1)}s)` : ""}`, 300);
+      if (!this.input.justPressed("KeyF")) return;
+      this.input.consume("KeyF");
+      if (atBalloons) this.festGame = { kind: "balloons", until: now + 40_000, score: 0, balloons: [], nextAt: now };
+      else this.startRace();
+      playQuestComplete();
+      return;
+    }
+    if (g.kind === "balloons") {
+      // Balloons float up around the booth; swing your sword near one to pop it.
+      if (now >= g.nextAt && g.balloons.length < 7) {
+        g.nextAt = now + 650;
+        for (let tries = 0; tries < 10; tries++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 2.5 + Math.random() * 5.5;
+          const x = f.x + Math.cos(a) * r;
+          const z = f.z + 3 + Math.sin(a) * r;
+          if (this.collision.hits(x, z, 0.4) || isWaterTile(Math.floor(x), Math.floor(z))) continue;
+          const gold = Math.random() < 0.12;
+          const mesh = new THREE.Group();
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), mat(gold ? 0xffd23a : [0xff4a4a, 0x4ab8ff, 0x5ad85a, 0xff8ae8, 0xb05aff][Math.floor(Math.random() * 5)], { roughness: 0.25, emissive: gold ? 0x806010 : 0x000000 }));
+          ball.scale.y = 1.15;
+          ball.position.y = 1.5;
+          mesh.add(ball);
+          const string = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.1, 4), mat(0xffffff));
+          string.position.y = 0.75;
+          mesh.add(string);
+          mesh.position.set(x, 0, z);
+          this.worldGroup.add(mesh);
+          g.balloons.push({ mesh, x, z, gold, born: now });
+          break;
+        }
+      }
+      for (const b of g.balloons) b.mesh.position.y = Math.sin((now - b.born) / 500) * 0.15;
+      if (attacking) {
+        const hitX = p.pos.x + p.facing.x * 0.7;
+        const hitZ = p.pos.z + p.facing.z * 0.7;
+        g.balloons = g.balloons.filter((b) => {
+          if (distance(hitX, hitZ, b.x, b.z) > 1.3) return true;
+          this.worldGroup.remove(b.mesh);
+          g.score += b.gold ? 5 : 1;
+          this.juice.burst(this.worldScene, b.x, 1.5, b.z, b.gold ? [0xffd23a, 0xffffff] : [0xffffff, 0xff8ae8, 0x4ab8ff], 12, 3, 0.2, 2);
+          this.floatText(b.gold ? "+5!" : "+1", b.x, 2.2, b.z, b.gold ? "#ffe08a" : "#ffffff");
+          playPop(b.gold);
+          return false;
+        });
+      }
+      const left = Math.max(0, Math.ceil((g.until - now) / 1000));
+      this.festHudText(`🎈 BALLOON POP · ⏱ ${left}s · Score: ${g.score}`);
+      if (now >= g.until || p.isDead) {
+        for (const b of g.balloons) this.worldGroup.remove(b.mesh);
+        const best = Number(localStorage.getItem("greenmeadowBalloonBest") ?? "0");
+        const record = g.score > best;
+        if (record) localStorage.setItem("greenmeadowBalloonBest", String(g.score));
+        const coins = g.score * 3 * this.coinBoost();
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+        this.festGame = undefined;
+        this.festHudText(undefined);
+        playQuestComplete();
+        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${coins} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+      }
+      return;
+    }
+    // Ring Race: the glowing ring is the next one; the rest wait, dim.
+    g.rings.forEach((r, i) => {
+      const m = r.mesh.material as THREE.MeshBasicMaterial;
+      m.opacity = i === g.next ? 0.9 : i > g.next ? 0.25 : 0;
+      r.mesh.rotation.y = now / 600;
+      r.mesh.scale.setScalar(i === g.next ? 1 + Math.sin(now / 150) * 0.08 : 1);
+    });
+    const ring = g.rings[g.next];
+    if (ring && distance(p.pos.x, p.pos.z, ring.x, ring.z) < 1.3) {
+      g.next++;
+      playPop(g.next === g.rings.length);
+      this.juice.burst(this.worldScene, ring.x, 1.2, ring.z, [0x4ab8ff, 0xffffff, 0xffd23a], 14, 3, 0.22, 2);
+    }
+    const time = (now - g.start) / 1000;
+    this.festHudText(`🏁 RING RACE · Ring ${Math.min(g.next + 1, g.rings.length)}/${g.rings.length} · ⏱ ${time.toFixed(1)}s (limit 45s)`);
+    const done = g.next >= g.rings.length;
+    if (done || now >= g.until || p.isDead) {
+      for (const r of g.rings) this.worldGroup.remove(r.mesh);
+      this.festGame = undefined;
+      this.festHudText(undefined);
+      if (!done) {
+        this.toast("🏁 Out of time! Try again: the rings go around the festival in a big loop.", 4000);
+        return;
+      }
+      const ms = Math.round(now - g.start);
+      const best = Number(localStorage.getItem("greenmeadowRaceBest") ?? "0");
+      const record = !best || ms < best;
+      if (record) localStorage.setItem("greenmeadowRaceBest", String(ms));
+      const coins = Math.max(10, Math.round((45 - ms / 1000) * 4)) * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      playQuestComplete();
+      this.toast(`🏁 FINISHED in ${(ms / 1000).toFixed(1)} seconds! +${coins} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+    }
+  }
+
+  /** Lay out 8 rings in a big loop around the festival, on open ground. */
+  private startRace() {
+    const f = this.festival!;
+    const rings: Array<{ mesh: THREE.Mesh; x: number; z: number }> = [];
+    for (let i = 0; i < 8; i++) {
+      let placed = false;
+      for (const r of [14, 11, 17, 8, 20]) {
+        const a = (i / 8) * Math.PI * 2;
+        const x = f.x + Math.cos(a) * r;
+        const z = f.z + 2 + Math.sin(a) * r * 0.8;
+        if (!isIslandTile(Math.floor(x), Math.floor(z)) || isWaterTile(Math.floor(x), Math.floor(z)) || this.collision.hits(x, z, 0.6)) continue;
+        const mesh = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.09, 8, 28), new THREE.MeshBasicMaterial({ color: 0x4ab8ff, transparent: true, opacity: 0.25, depthWrite: false }));
+        mesh.position.set(x, 1.0, z);
+        this.worldGroup.add(mesh);
+        rings.push({ mesh, x, z });
+        placed = true;
+        break;
+      }
+      if (!placed) continue;
+    }
+    this.festGame = { kind: "race", until: this.now + 45_000, start: this.now, rings, next: 0 };
+    this.toast("🏁 GO! Run through the glowing ring, then the next one lights up!", 2500, "#bfe6ff");
   }
 
   // --- The griffin: a flying friend on a perch near the Starter Village. E to fly, E to land ---
