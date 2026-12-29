@@ -1703,6 +1703,7 @@ export class Game {
     this.placeEndlessCave();
     this.placeGriffinPerch();
     this.placeFestival();
+    this.placeSkyCastle();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2218,7 +2219,7 @@ export class Game {
 
   /** A boss was beaten: big rewards, an extra heart, and it never comes back. */
   private onWorldBossBeaten(enemy: Enemy) {
-    const b = Game.WORLD_BOSSES.find((x) => x.id === enemy.worldBoss);
+    const b = [...Game.WORLD_BOSSES, Game.SKY_BOSS].find((x) => x.id === enemy.worldBoss);
     if (!b) return;
     this.registry.set("claimedChests", [...readClaimedChests(this.registry.get("claimedChests")), b.id]);
     const coins = 300 * this.coinBoost();
@@ -2911,7 +2912,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29q";
+    const VERSION = "2026-12-29r";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2922,6 +2923,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      ☁️🏰 <b>THE SKY CASTLE!</b> Floating high over the sea near the start. Fly there on your griffin, press E to go in, and beat the ⚡ STORM KNIGHT<br>
       🎪 <b>THE FESTIVAL!</b> Near the Starter Village: Balloon Pop (pop balloons with your sword!) and Ring Race. Press F at a booth to play<br>
       📥 <b>TAKE EVERYTHING</b> button in chests<br>
       🧭 <b>Compass arrow:</b> shows the way you're facing (blue) and going (green)<br>
@@ -3096,6 +3098,7 @@ export class Game {
     this.updateStorm(dt);
     this.updateTreasure();
     this.updateFestival(attacking);
+    this.updateSkyCastle();
     // Rainbows after the rain, shooting stars at night, dolphins by the boat.
     this.skyShow ??= new SkyShow(this.worldScene);
     const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing, (x, z) => Game.waterAround(x, z, 1.5));
@@ -3511,7 +3514,7 @@ export class Game {
    * or its boss is already beaten (then it's an ordinary dungeon; the Goblin King's throne keeps just the two goblins).
    */
   private spawnBossRoom(dungeonId: string, room: InteriorRoom): boolean {
-    const b = Game.WORLD_BOSSES.find((x) => x.dungeon === dungeonId);
+    const b = [...Game.WORLD_BOSSES, Game.SKY_BOSS].find((x) => x.dungeon === dungeonId);
     if (!b) return false;
     const beaten = readClaimedChests(this.registry.get("claimedChests")).includes(b.id);
     if (beaten && dungeonId !== "goblin-throne") return false;
@@ -5678,6 +5681,12 @@ export class Game {
       // The cave is lit only by torches; houses get a little daylight.
       hemi.intensity = room.dark ? 0.22 : 0.6;
       sun.intensity = room.dark ? 0.25 : 1.1;
+      if (spot.id === Game.SKY_ID) {
+        // Up in the clouds: bright sky all around.
+        scene.background = new THREE.Color(0x9fd4ff);
+        hemi.intensity = 1.0;
+        sun.intensity = 1.4;
+      }
       const caveRng = new Rng(`cave-${Math.floor(this.now)}`);
       this.caveBoulders = room.boulders.map((b) => this.makeBoulder(caveRng, b.x, b.z, room.group, room.collision));
       sun.position.set(room.cols / 2 - 6, 14, room.rows + 8);
@@ -5698,7 +5707,8 @@ export class Game {
         this.endlessRun = Date.now();
       }
       this.inEndless = endless;
-      const level = endless
+      const sky = spot.id === Game.SKY_ID;
+      const level = sky ? 4 : endless
         ? Math.min(4, 1 + Math.floor((this.endlessFloor - 1) / 2))
         : spot.variant === "dungeon" ? (DUNGEONS.find((d) => `dungeon-${d.id}` === spot.id)?.level ?? 1) : 0;
       // Every chest fills up with new treasure every 3 minutes, so you can come back for more
@@ -5765,6 +5775,7 @@ export class Game {
       if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
       this.aquarium = ownHouse ? this.buildAquarium(room) : undefined;
       this.endlessStairs = endless ? this.buildStairsDown(room) : undefined;
+      if (sky) window.setTimeout(() => this.toast("☁️🏰 THE SKY CASTLE! Beat the Storm Knight's guards... and the STORM KNIGHT himself!", 4500, "#bfe6ff"), 300);
       if (endless) {
         const best = Math.max(this.endlessFloor, Number(localStorage.getItem(Game.ENDLESS_BEST_KEY) ?? "0"));
         localStorage.setItem(Game.ENDLESS_BEST_KEY, String(best));
@@ -5800,6 +5811,14 @@ export class Game {
       this.interior = undefined;
       this.player.setPosition(state.door.returnX, state.door.returnZ);
       this.player.facing = { x: 0, z: 1 };
+      if (state.door.spot.id === Game.SKY_ID) {
+        // Out of the Sky Castle: your griffin is waiting to fly you away.
+        this.player.setFlying(true);
+        this.flyHeight = Game.FLY_HEIGHT;
+        this.player.elevation = Game.FLY_HEIGHT;
+        this.griffinLanding = false;
+        this.toast("🦅 Your griffin was waiting for you! Press E over dry land to land.", 3500, "#ffe8b0");
+      }
       this.player.syncModel();
       resetTransientHudLines();
       this.minimapWrap.style.visibility = "visible";
@@ -7233,6 +7252,117 @@ export class Game {
     this.toast("🏁 GO! Run through the glowing ring, then the next one lights up!", 2500, "#bfe6ff");
   }
 
+  // --- The Sky Castle: floating high above the sea. Only reachable on the griffin! ---
+
+  private static readonly SKY_ID = "dungeon-skycastle";
+  private static readonly SKY_BOSS: { id: string; name: string; dungeon: string; kind: EnemyKind; hp: number; reward: Array<[InventoryItemId, number]> } = {
+    id: "boss-stormKnight", name: "⚡ Storm Knight", dungeon: "skycastle", kind: "orc", hp: 260, reward: [["goldenApple", 3], ["diamond", 3], ["starShard", 4], ["emerald", 4]],
+  };
+  private skyCastle?: { x: number; z: number; door: Door; group: THREE.Group; clouds: THREE.Mesh[] };
+
+  private placeSkyCastle() {
+    // Out over open sea, not too far from the Starter Village.
+    for (let r = 26; r <= 90; r += 3) {
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2;
+        const x = Math.floor(DEFAULT_SPAWN.x + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(DEFAULT_SPAWN.y + Math.sin(a) * r) + 0.5;
+        if (!Game.waterAround(x, z, 3) || !Game.waterAround(x, z, 7)) continue;
+        this.buildSkyCastle(x, z);
+        return;
+      }
+    }
+  }
+
+  private buildSkyCastle(x: number, z: number) {
+    const g = new THREE.Group();
+    g.position.set(x, 2.2, z);
+    g.scale.setScalar(0.75);
+    const rock = mat(0x7a6a5a, { roughness: 1 });
+    const stone = mat(0xd8d4cc, { roughness: 0.8 });
+    const roof = mat(0x3a5ad8, { roughness: 0.6 });
+    // The floating island: grass on top, rock hanging underneath.
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(6, 5.5, 0.8, 20), mat(0x5aa84a));
+    g.add(top);
+    const under = new THREE.Mesh(new THREE.ConeGeometry(5.5, 2.0, 20), rock);
+    under.rotation.x = Math.PI;
+    under.position.y = -1.4;
+    g.add(under);
+    for (let i = 0; i < 6; i++) {
+      const a = i * 1.05;
+      const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.6 + (i % 3) * 0.25, 0), rock);
+      chunk.position.set(Math.cos(a) * 6.8, -0.6 - (i % 2) * 0.6, Math.sin(a) * 6.8);
+      chunk.name = "floaty";
+      g.add(chunk);
+    }
+    // The castle: a keep in the middle and four towers with pointed blue roofs.
+    const keep = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 4), stone);
+    keep.position.y = 1.9;
+    g.add(keep);
+    for (let i = -1; i <= 1; i++) for (const s of [-1, 1]) {
+      g.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), stone), { position: new THREE.Vector3(i * 1.4, 3.7, s * 1.7) }));
+      g.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), stone), { position: new THREE.Vector3(s * 1.7, 3.7, i * 1.4) }));
+    }
+    for (const [tx, tz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1, 4, 14), stone);
+      tower.position.set(tx, 2.4, tz);
+      g.add(tower);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.4, 14), roof);
+      cap.position.set(tx, 5.6, tz);
+      g.add(cap);
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.04), mat(0xffd23a, { emissive: 0x806010, emissiveIntensity: 0.3 }));
+      flag.position.set(tx + 0.4, 7.2, tz);
+      flag.name = "flag";
+      g.add(flag);
+      g.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2), mat(0x5a3a22)), { position: new THREE.Vector3(tx, 7.0, tz) }));
+    }
+    // A big glowing gate so you can see where to fly.
+    const gate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 0.1), new THREE.MeshBasicMaterial({ color: 0x8ad8ff }));
+    gate.position.set(0, 1.5, 2.05);
+    g.add(gate);
+    const sign = textSign("☁ SKY CASTLE ☁ · fly close & press E", 4.2, 0.6, "#1a3a6a", "#ffffff");
+    sign.position.set(0, 4.6, 3.4);
+    g.add(sign);
+    // Puffy clouds drifting around it.
+    const clouds: THREE.Mesh[] = [];
+    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.92 });
+    for (let i = 0; i < 10; i++) {
+      const c = new THREE.Mesh(new THREE.SphereGeometry(1.2 + Math.random(), 10, 8), cloudMat);
+      c.scale.set(1.8, 0.7, 1.2);
+      const a = (i / 10) * Math.PI * 2;
+      c.userData.a = a;
+      c.userData.r = 8 + Math.random() * 3;
+      c.userData.y = -0.5 + Math.random() * 1.5;
+      clouds.push(c);
+      g.add(c);
+    }
+    this.worldGroup.add(g);
+    const door = {
+      spot: { id: Game.SKY_ID, x: Math.floor(x), y: Math.floor(z), variant: "dungeon" },
+      buildingId: ALL_BUILDINGS.length + 95,
+      x, z, open: false,
+      mesh: new THREE.Object3D(),
+      solid: { minX: 0, minZ: 0, maxX: 0, maxZ: 0, enabled: false },
+      zone: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 },
+      returnX: x, returnZ: z,
+    } as unknown as Door;
+    this.skyCastle = { x, z, door, group: g, clouds };
+  }
+
+  private updateSkyCastle() {
+    const c = this.skyCastle;
+    if (!c) return;
+    const t = this.now / 1000;
+    c.group.position.y = 2.2 + Math.sin(t * 0.5) * 0.2;
+    for (const cl of c.clouds) {
+      const a = cl.userData.a + t * 0.05;
+      cl.position.set(Math.cos(a) * cl.userData.r, cl.userData.y, Math.sin(a) * cl.userData.r);
+    }
+    for (const o of c.group.children) if (o.name === "flag") o.rotation.y = Math.sin(t * 3 + o.position.x) * 0.4;
+    const p = this.player;
+    if (p.isFlying && !this.griffinLanding && distance(p.pos.x, p.pos.z, c.x, c.z) < 6) this.setMessage("☁️🏰 Press E to fly into the SKY CASTLE!", 300);
+  }
+
   // --- The griffin: a flying friend on a perch near the Starter Village. E to fly, E to land ---
 
   private static readonly FLY_HEIGHT = 7;
@@ -7284,6 +7414,13 @@ export class Game {
     if (p.isDead) return false;
     if (p.isFlying) {
       if (this.griffinLanding) return true;
+      const castle = this.skyCastle;
+      if (castle && distance(p.pos.x, p.pos.z, castle.x, castle.z) < 6) {
+        p.setFlying(false);
+        playDoorOpen();
+        this.enterBuilding(castle.door);
+        return true;
+      }
       if (!this.landFits(p.pos.x, p.pos.z)) {
         this.setMessage("You can only land over dry, open ground. Fly over an island!", 2200);
         return true;
