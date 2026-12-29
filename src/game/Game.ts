@@ -2525,7 +2525,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29i";
+    const VERSION = "2026-12-29j";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2540,7 +2540,7 @@ export class Game {
       🐠 <b>Aquarium</b> in houses you build: press F by the tank to put your fish in<br>
       🏆 <b>Daily challenges</b>: three new goals every day (top left), with prizes, and a big bonus for all three<br>
       🗺 <b>TREASURE HUNTS!</b> A red ✖ on your map marks buried treasure. Follow the golden beam of light and walk onto the ✖ to dig it up<br>
-      🌠 <b>Shooting stars</b> at night: they're rare now! Tap the MAKE A WISH button fast to get 3 ✨ tokens, 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
+      🌠 <b>Shooting stars</b> at night: they're very rare! Tap the MAKE A WISH button fast to get 4 coins, 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
       🏊 <b>Swimming!</b> Walk into the sea and swim. Press <b>B</b> in the water and your boat comes to you<br>
       💰 <b>Treasure at sea</b>: sail into floating barrels, messages in bottles and rare sunken chests<br>
       🍄 <b>The fantasy folk are real creatures now</b>: walking mushrooms, living fire, crystal beings, rock golems, cloud folk, moon spirits and fish folk<br>
@@ -6780,12 +6780,13 @@ export class Game {
         e.stopPropagation();
         if (b.style.display === "none") return;
         b.style.display = "none";
-        // Wishes give tokens: a special star money, kept apart from your coins.
-        const tokens = Number(localStorage.getItem("greenmeadowTokens") ?? localStorage.getItem("greenmeadowFliars") ?? "0") + 3;
-        localStorage.setItem("greenmeadowTokens", String(tokens));
+        // Your wish comes true: 4 coins, straight into your pocket.
+        const p = this.player;
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), 4));
+        this.floatText("+4 coins", p.pos.x, 2.2, p.pos.z, "#ffe08a", 0, 18);
         playQuestComplete();
-        this.juice.twinkle(this.scene, this.player.pos.x, 1.2, this.player.pos.z, 0xfff6d0, 14);
-        this.toast(`🌠 Your wish came true! +3 tokens ✨ (you have ${tokens} tokens)`, 3500, "#fff6d0");
+        this.juice.twinkle(this.scene, p.pos.x, 1.2, p.pos.z, 0xfff6d0, 14);
+        this.toast("🌠 Your wish came true! +4 coins", 3000, "#fff6d0");
       });
       document.body.appendChild(b);
       this.wishBtn = b;
