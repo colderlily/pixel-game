@@ -312,42 +312,88 @@ function addFolkParts(root: THREE.Group, body: THREE.Group, folk: Exclude<Specie
   }
 }
 
+/** Shapes for people, made once and shared by everyone (so lots of villagers stay fast). */
+const PERSON_GEOS = new Map<string, THREE.BufferGeometry>();
+function personGeo(kind: "cyl" | "sph" | "box" | "tor" | "cap", a: number, b = 0, c = 0): THREE.BufferGeometry {
+  const key = `${kind}:${a}:${b}:${c}`;
+  let g = PERSON_GEOS.get(key);
+  if (!g) {
+    g =
+      kind === "cyl" ? new THREE.CylinderGeometry(a, b, c, 14)
+      : kind === "sph" ? new THREE.SphereGeometry(a, b || 14, c || 10)
+      : kind === "box" ? new THREE.BoxGeometry(a, b, c)
+      : kind === "tor" ? new THREE.TorusGeometry(a, 0.014, 6, 12, Math.PI)
+      : new THREE.SphereGeometry(a, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    PERSON_GEOS.set(key, g);
+  }
+  return g;
+}
+
 export function buildPerson(look: Look | "hero", species: Species = "human", seed = 0): PersonRig {
   const folk = species !== "human" ? species : undefined;
   const skins = folk ? SKIN[folk] : undefined;
   const skin = skins ? skins[Math.abs(seed) % skins.length] : 0;
   // Fantasy folk: their own skin color, and their own hair (or caps, flames, crystals...).
   const base = LOOKS[look];
-  const p: Palette = folk ? { ...base, skin, hair: undefined, beard: undefined, longHair: false, hat: undefined } : base;
+  const p: Palette = folk ? { ...base, skin, hair: undefined, beard: undefined, longHair: false, hat: undefined } : { ...base };
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
+  // Villagers each look a bit different: skin tone and hair color (you, the hero, stay as you are).
+  if (!folk && look !== "hero" && seed) {
+    const tones = [0xf6d6b8, 0xf0c8a0, 0xe2b08a, 0xc88e64, 0xa06a44, 0x7a4c2e];
+    p.skin = tones[Math.abs(seed * 7 + 3) % tones.length];
+    if (p.hair !== undefined && look !== "elder") {
+      const hairs = [0x2a1a12, 0x3a2a1e, 0x6a4024, 0xa8642a, 0xe2b04a, 0x1a1a1a, 0x8a3a1a];
+      p.hair = hairs[Math.abs(seed * 13 + 5) % hairs.length];
+    }
+  }
+  const skinMat = mat(p.skin, { roughness: 0.65 });
+  const cloth = mat(p.shirt, { roughness: 0.85 });
+  const pants = mat(p.legs, { roughness: 0.9 });
+  const shoe = mat(0x3a2a1e, { roughness: 0.6 });
+  const roundPart = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, sy, sz);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
   const leg = (x: number) => {
     const g = new THREE.Group();
     g.position.set(x, 0.5, 0);
-    part(g, 0.22, 0.5, 0.25, p.legs, 0, -0.5, 0);
-    part(g, 0.24, 0.12, 0.3, 0x3a2a1e, 0, -0.5, 0.03);
+    roundPart(g, personGeo("cyl", 0.1, 0.085, 0.5), pants, 0, -0.25, 0);
+    roundPart(g, personGeo("sph", 0.1), shoe, 0, -0.47, 0.05, 1.05, 0.55, 1.5); // shoe
     body.add(g);
     return g;
   };
-  const legL = leg(-0.14);
-  const legR = leg(0.14);
+  const legL = leg(-0.13);
+  const legR = leg(0.13);
 
-  part(body, 0.65, 0.72, 0.42, p.shirt, 0, 0.48, 0);
-  if (p.robe) part(body, 0.72, 0.36, 0.48, p.shirt, 0, 0.3, 0);
-  if (p.belt) part(body, 0.68, 0.1, 0.45, p.belt, 0, 0.6, 0);
+  // Hips, then a body that's wider at the shoulders.
+  roundPart(body, personGeo("cyl", 0.25, 0.25, 0.16), pants, 0, 0.55, 0, 1, 1, 0.7);
+  roundPart(body, personGeo("cyl", 0.31, 0.25, 0.6), cloth, 0, 0.9, 0, 1, 1, 0.66);
+  for (const s of [-1, 1]) roundPart(body, personGeo("sph", 0.13), cloth, s * 0.3, 1.12, 0, 1, 0.8, 0.9); // shoulders
+  if (p.robe) roundPart(body, personGeo("cyl", 0.3, 0.42, 0.5), cloth, 0, 0.47, 0, 1, 1, 0.75); // robe or dress
+  if (p.belt) {
+    roundPart(body, personGeo("cyl", 0.265, 0.265, 0.07), mat(p.belt), 0, 0.64, 0, 1, 1, 0.7);
+    roundPart(body, personGeo("box", 0.09, 0.07, 0.03), mat(0xe8c84a, { metalness: 0.6, roughness: 0.3 }), 0, 0.64, 0.19);
+  }
+  roundPart(body, personGeo("cyl", 0.085, 0.095, 0.16), skinMat, 0, 1.2, 0); // neck
 
   const arm = (x: number) => {
     const g = new THREE.Group();
     g.position.set(x, 1.14, 0);
-    part(g, 0.18, 0.56, 0.22, p.shirt, 0, -0.56, 0);
-    part(g, 0.16, 0.12, 0.18, p.skin, 0, -0.68, 0);
+    roundPart(g, personGeo("cyl", 0.085, 0.07, 0.52), cloth, 0, -0.27, 0);
+    roundPart(g, personGeo("sph", 0.075), skinMat, 0, -0.6, 0.01, 0.9, 1.1, 0.9); // hand
     body.add(g);
     return g;
   };
-  const armL = arm(-0.42);
-  const armR = arm(0.42);
+  const armL = arm(-0.4);
+  const armR = arm(0.4);
   const hand = new THREE.Group();
   hand.position.set(0, -0.62, 0.04);
   armR.add(hand);
@@ -355,37 +401,43 @@ export function buildPerson(look: Look | "hero", species: Species = "human", see
   shieldMount.position.set(-0.14, -0.4, 0.05);
   armL.add(shieldMount);
 
-  // A round head, with the eyes on the front of it.
+  // The head: a face with real eyes, eyebrows, a nose, a smile and ears.
   const headY = 1.47;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 18, 14), mat(p.skin));
-  head.position.set(0, headY, 0);
-  head.castShadow = true;
+  const head = roundPart(body, personGeo("sph", 0.31, 22, 16), skinMat, 0, headY, 0, 0.96, 1.04, 0.98);
   head.receiveShadow = true;
-  body.add(head);
-  for (const ex of [-0.11, 0.11]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), mat(0x1d1d1d));
-    eye.position.set(ex, headY + 0.04, 0.28);
-    eye.scale.set(1, 1.25, 0.5);
-    // Stone and moon folk have glowing eyes instead.
-    if (folk !== "stone" && folk !== "moon") body.add(eye);
+  const humanEyes = folk !== "stone" && folk !== "moon";
+  const irisColor = [0x5a3a1e, 0x3a6ab0, 0x4a8a4a, 0x2a1a10][Math.abs(seed * 5 + 1) % 4];
+  for (const s of [-1, 1]) {
+    if (humanEyes) {
+      roundPart(body, personGeo("sph", 0.058), mat(0xfafafa, { roughness: 0.3 }), s * 0.11, headY + 0.04, 0.26, 1, 1.05, 0.5); // white of the eye
+      roundPart(body, personGeo("sph", 0.036), mat(irisColor, { roughness: 0.3 }), s * 0.11, headY + 0.035, 0.29, 1, 1.1, 0.5);
+      roundPart(body, personGeo("sph", 0.018), mat(0x0a0a0a, { roughness: 0.2 }), s * 0.11, headY + 0.035, 0.305, 1, 1, 0.5); // pupil
+      const brow = roundPart(body, personGeo("box", 0.1, 0.022, 0.03), mat(p.hair ?? p.beard ?? 0x3a2a1e), s * 0.11, headY + 0.12, 0.275);
+      brow.rotation.z = s * -0.12;
+    }
+    roundPart(body, personGeo("sph", 0.07), skinMat, s * 0.3, headY, -0.01, 0.5, 0.9, 0.7); // ears
   }
+  roundPart(body, personGeo("sph", 0.05), skinMat, 0, headY - 0.03, 0.3, 0.8, 1, 0.9); // nose
+  const smile = roundPart(body, personGeo("tor", 0.06), mat(0x8a3a3a, { roughness: 0.5 }), 0, headY - 0.1, 0.275);
+  smile.rotation.z = Math.PI;
   if (p.hair !== undefined) {
-    // A rounded cap of hair over the top and back of the head.
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.335, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(p.hair));
-    cap.position.set(0, headY + 0.02, -0.02);
+    // Hair over the top and back of the head, with a fringe at the front.
+    const hairMat = mat(p.hair, { roughness: 0.75 });
+    const cap = roundPart(body, personGeo("cap", 0.335), hairMat, 0, headY + 0.02, -0.02);
     cap.rotation.x = -0.35;
-    cap.castShadow = true;
-    body.add(cap);
-    if (p.longHair) part(body, 0.56, 0.75, 0.14, p.hair, 0, 0.95, -0.24);
+    for (const s of [-1, 0, 1]) roundPart(body, personGeo("sph", 0.1), hairMat, s * 0.13, headY + 0.21, 0.19, 1.2, 0.6, 0.7);
+    if (p.longHair) {
+      roundPart(body, personGeo("sph", 0.3), hairMat, 0, headY - 0.25, -0.18, 0.95, 1.4, 0.5);
+    }
   }
-  if (p.beard !== undefined) part(body, 0.4, 0.28, 0.1, p.beard, 0, 1.2, 0.24);
+  if (p.beard !== undefined) roundPart(body, personGeo("sph", 0.2), mat(p.beard, { roughness: 0.9 }), 0, headY - 0.2, 0.18, 1, 1.15, 0.6);
   if (p.hat !== undefined) {
-    part(body, 0.95, 0.1, 0.95, p.hat, 0, 1.72, 0);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.9, 4), mat(p.hat));
-    cone.position.set(0, 2.25, 0);
-    cone.rotation.y = Math.PI / 4;
-    cone.castShadow = true;
-    body.add(cone);
+    roundPart(body, personGeo("cyl", 0.48, 0.48, 0.06), mat(p.hat), 0, 1.75, 0);
+    const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.9, 16), mat(p.hat));
+    hatCone.position.set(0, 2.2, -0.04);
+    hatCone.rotation.x = -0.12;
+    hatCone.castShadow = true;
+    body.add(hatCone);
   }
 
   const armor = new THREE.Group();

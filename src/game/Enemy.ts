@@ -117,7 +117,11 @@ export class Enemy {
     this.legs = model.legs;
     this.arms = model.arms;
     this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh && o.name === "eye") this.eyes.push(o);
+      if (o instanceof THREE.Mesh && o.name === "eye") {
+        // Its own eye material, so only this monster's eyes blaze when it winds up.
+        o.material = (o.material as THREE.Material).clone();
+        this.eyes.push(o);
+      }
     });
     this.root.position.set(x, 0, z);
   }

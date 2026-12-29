@@ -2920,7 +2920,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29u";
+    const VERSION = "2026-12-29v";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2931,6 +2931,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🙂 <b>More real-looking people</b> (you too!): faces with real eyes, eyebrows, noses and smiles, rounded bodies, hands and shoes, and villagers with all different skin and hair colors<br>
       🎡 <b>CARNIVAL ISLE!</b> A whole new island (warp with J!): 32 tents with free prizes, a Ferris wheel, a big crowd, and the 🐎 HORSE RACE: 2 laps, dodge the hay bales, beat the clock<br>
       🧑‍🤝‍🧑 <b>Livelier people!</b> More villagers who wave, hop and twirl. Starfall folk are now regular people<br>
       🌋 <b>A REAL VOLCANO on Volcano Isle!</b> It smokes and glows... and ERUPTS: dodge the lava bombs, grab the glowing lava gems, beat the fire imps<br>
