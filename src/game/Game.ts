@@ -1,9 +1,10 @@
 import { ISLAND_SPECIES, type Species } from "../render/models";
-import { playWhistle, playPop, playThunder } from "../sound";
+import { playWhistle, playPop, playThunder, playHit } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
 import { SkyShow } from "../world/skyshow";
 import { Underwater, type CatchKind } from "../world/underwater";
+import { Kraken } from "../world/kraken";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
 import { setTimeOfDay } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
@@ -2293,6 +2294,11 @@ export class Game {
   private update(dt: number) {
     const now = this.now;
     const input = this.input;
+    // Fighting the Kraken from your boat: Space fires the cannon.
+    if (this.kraken && this.player.isSailing && input.justPressed("Space")) {
+      input.consume("Space");
+      this.fireCannon();
+    }
     // Under water, Z swings your net (and doesn't drink a healing potion).
     if (this.dive && input.justPressed("KeyZ")) {
       input.consume("KeyZ");
@@ -2750,7 +2756,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29l";
+    const VERSION = "2026-12-29m";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2761,6 +2767,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🐙 <b>THE KRAKEN!</b> A giant sea monster rises at night while you sail. Press SPACE to fire your cannon, and dodge the red rings!<br>
       🕳 <b>THE ENDLESS CAVE!</b> Near the Starter Village. Beat every monster on a floor, then take the stairs down. It gets harder every floor. How deep can you go?<br>
       ⚡ <b>Lightning</b> strikes trees and buildings in thunderstorms (houses and lighthouses have lightning rods, and nothing gets destroyed), and the rain is faster and more real<br>
       🎵 <b>OCARINA!</b> Press I to play music. The Song of Dawn makes it morning and the Song of Dusk makes it night<br>
@@ -6753,6 +6760,7 @@ export class Game {
   private updateBoat() {
     const p = this.player;
     if (p.isSailing && p.isDead) return;
+    this.updateKraken();
     if (p.isSailing) {
       // White foam behind the boat when it's moving.
       const pace = p.sailPace;
@@ -6815,6 +6823,145 @@ export class Game {
     this.juice.burst(this.worldScene, sea.x, -0.2, sea.z, [0xffffff, 0xbfe6ff], 18, 3, 0.3, 6);
     this.toast(this.sailTip ? "⛵ Off you go!" : "⛵ Ahoy! Steer with WASD (or the arrow keys). Sail up to a beach and press B to get out. M shows the map.", this.sailTip ? 1500 : 6000);
     this.sailTip = true;
+  }
+
+  // --- The Kraken: a giant sea monster that rises at night while you sail. Space fires the cannon! ---
+
+  private kraken?: Kraken;
+  private nextKrakenCheck = 30_000;
+  private nextSlamAt = 0;
+  private nextShotAt = 0;
+  private krakenBeatenDay = -1;
+  private krakenTip = false;
+  private cannonballs: Array<{ mesh: THREE.Mesh; fx: number; fz: number; born: number }> = [];
+  private krakenBar?: { wrap: HTMLDivElement; fill: HTMLDivElement };
+
+  private updateKraken() {
+    const p = this.player;
+    const now = this.now;
+    const night = getNightAmount();
+    const k = this.kraken;
+    if (!k) {
+      if (this.krakenBar) this.krakenBar.wrap.style.display = "none";
+      // It only comes at night, out in the open sea, and once a night at most after you beat it.
+      if (!p.isSailing || night < 0.6 || now < this.nextKrakenCheck || this.area !== "world" || getClock().day === this.krakenBeatenDay) return;
+      this.nextKrakenCheck = now + 8000;
+      if (Math.random() > 0.2) return;
+      const kx = p.pos.x + p.facing.x * 16;
+      const kz = p.pos.z + p.facing.z * 16;
+      if (!Game.waterAround(kx, kz, 7) || !Game.waterAround(p.pos.x, p.pos.z, 4)) return;
+      const hp = Math.round(30 * (1 + 0.2 * (playerLevel() - 1)));
+      this.kraken = new Kraken(this.worldScene, kx, kz, hp);
+      this.nextSlamAt = now + 4500;
+      this.juice.shake(0.6);
+      playThunder(0.1);
+      this.toast(this.krakenTip
+        ? "🐙 THE KRAKEN RISES AGAIN!"
+        : "🐙 THE KRAKEN RISES FROM THE DEEP! Press SPACE to fire your cannon! Steer away from the RED RINGS, that's where its tentacles will slam down!", this.krakenTip ? 3000 : 7500, "#e8b8ff");
+      this.krakenTip = true;
+      return;
+    }
+    // It sinks away if you leave, get off your boat, or the sun comes up.
+    const far = distance(p.pos.x, p.pos.z, k.x, k.z) > 55;
+    if (!k.sinking && (far || !p.isSailing || night < 0.3 || p.isDead || this.area !== "world")) {
+      k.sinking = true;
+      if (k.hp > 0) this.toast("🐙 The Kraken sinks back into the deep... for now.", 3000, "#e8b8ff");
+    }
+    const landed = k.update(now, this.worldScene);
+    for (const s of landed) {
+      this.juice.burst(this.worldScene, s.x, 0.2, s.z, [0xffffff, 0xcfeeff, 0x9ad8ff], 26, 5, 0.32, 6);
+      this.juice.shake(0.35);
+      playThunder(0.6);
+      if (p.isSailing && distance(p.pos.x, p.pos.z, s.x, s.z) < 2.1) this.hurtPlayer(2, s.x, s.z);
+    }
+    if (k.sinking) {
+      if (k.rise < 0.04) {
+        k.remove(this.worldScene);
+        this.kraken = undefined;
+        for (const b of this.cannonballs) this.worldScene.remove(b.mesh);
+        this.cannonballs = [];
+      }
+    } else if (k.rise > 0.8 && now >= this.nextSlamAt) {
+      // Aim a little ahead of the boat. When it's hurt, it gets angry: two at once!
+      const angry = k.hp < k.maxHp / 2;
+      this.nextSlamAt = now + (angry ? 2300 : 3200) + Math.random() * 800;
+      const lead = p.sailPace * 2.5;
+      k.startSlam(this.worldScene, p.pos.x + p.facing.x * lead, p.pos.z + p.facing.z * lead, now, 1400);
+      if (angry) {
+        const a = Math.random() * Math.PI * 2;
+        k.startSlam(this.worldScene, p.pos.x + Math.cos(a) * 3, p.pos.z + Math.sin(a) * 3, now, 1700);
+      }
+    }
+    // Cannonballs fly in an arc onto the Kraken's head.
+    this.cannonballs = this.cannonballs.filter((b) => {
+      const t = (now - b.born) / 650;
+      if (t >= 1) {
+        this.worldScene.remove(b.mesh);
+        if (this.kraken && !k.sinking) this.cannonHit(k);
+        return false;
+      }
+      b.mesh.position.set(b.fx + (k.x - b.fx) * t, 1 + Math.sin(t * Math.PI) * 5 + t * 3, b.fz + (k.z - b.fz) * t);
+      return true;
+    });
+    this.updateKrakenBar(k);
+  }
+
+  private fireCannon() {
+    const k = this.kraken;
+    const p = this.player;
+    if (!k || k.sinking || k.rise < 0.6 || this.now < this.nextShotAt) return;
+    if (distance(p.pos.x, p.pos.z, k.x, k.z) > 32) {
+      this.setMessage("Too far! Sail closer to the Kraken to hit it with your cannon.", 1500);
+      return;
+    }
+    this.nextShotAt = this.now + 700;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), mat(0x2a2a2e, { metalness: 0.6 }));
+    ball.position.set(p.pos.x, 1, p.pos.z);
+    this.worldScene.add(ball);
+    this.cannonballs.push({ mesh: ball, fx: p.pos.x, fz: p.pos.z, born: this.now });
+    this.juice.burst(this.worldScene, p.pos.x + p.facing.x * 0.8, 0.9, p.pos.z + p.facing.z * 0.8, [0xffc040, 0xff7a2a, 0x8a8a8a], 12, 3, 0.26, 1);
+    this.juice.shake(0.15);
+    playHit();
+  }
+
+  private cannonHit(k: Kraken) {
+    const dmg = 1 + Math.floor(swordLevel() / 3);
+    k.hp = Math.max(0, k.hp - dmg);
+    k.hitFlash(this.now);
+    this.juice.burst(this.worldScene, k.x, 4, k.z + 2, [0xffc040, 0xff5a3a, 0xffffff], 18, 4, 0.3, 4);
+    this.floatText(`-${dmg}`, k.x, 7, k.z, "#ffb0b0", 0, 22);
+    playHit();
+    if (k.hp > 0) return;
+    // Beaten!
+    k.sinking = true;
+    this.krakenBeatenDay = getClock().day;
+    const beaten = Number(localStorage.getItem("greenmeadowKrakens") ?? "0") + 1;
+    localStorage.setItem("greenmeadowKrakens", String(beaten));
+    const coins = 500 * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.inventory = { ...this.inventory, diamond: this.inventory.diamond + 2, starShard: this.inventory.starShard + 2, gold: this.inventory.gold + 5, shell: this.inventory.shell + 5 };
+    this.juice.burst(this.worldScene, k.x, 4, k.z, [0xffe08a, 0xffffff, 0xe8b8ff], 60, 7, 0.36);
+    this.juice.shake(0.8);
+    playQuestComplete();
+    this.toast(`🐙 YOU DEFEATED THE KRAKEN! +${coins} coins, 2 diamonds, 2 star shards, 5 gold and 5 shells! (Krakens beaten: ${beaten})`, 8000, "#ffe08a");
+  }
+
+  private updateKrakenBar(k: Kraken) {
+    if (!this.krakenBar) {
+      const wrap = document.createElement("div");
+      Object.assign(wrap.style, { position: "fixed", left: "50%", top: "64px", transform: "translateX(-50%)", width: "min(460px,60vw)", zIndex: "50", fontFamily: "'Trebuchet MS',system-ui,sans-serif", textAlign: "center", pointerEvents: "none" });
+      wrap.innerHTML = `<div style="color:#f0d0ff;font-weight:900;font-size:17px;text-shadow:0 0 4px #000,2px 2px 0 #000;margin-bottom:3px;letter-spacing:1px">🐙 THE KRAKEN</div>`;
+      const bar = document.createElement("div");
+      Object.assign(bar.style, { height: "16px", background: "rgba(20,10,20,.75)", border: "2px solid #f0d0ff", borderRadius: "9px", overflow: "hidden" });
+      const fill = document.createElement("div");
+      Object.assign(fill.style, { height: "100%", width: "100%", background: "linear-gradient(180deg,#c86aff,#7a2aaa)", transition: "width .2s" });
+      bar.appendChild(fill);
+      wrap.appendChild(bar);
+      document.body.appendChild(wrap);
+      this.krakenBar = { wrap, fill };
+    }
+    this.krakenBar.wrap.style.display = k.sinking ? "none" : "block";
+    this.krakenBar.fill.style.width = `${(k.hp / k.maxHp) * 100}%`;
   }
 
   // --- Treasure at sea: barrels, bottles and rare chests float out on the water ---
