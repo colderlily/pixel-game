@@ -368,6 +368,12 @@ export function sleepUntilMorning(): void {
   clockMinutes = MORNING;
 }
 
+/** The ocarina's songs: jump the clock to a time of day (moving on to the next day if it's earlier). */
+export function setTimeOfDay(minutes: number): void {
+  if (minutes <= clockMinutes) clockDay += 1;
+  clockMinutes = minutes;
+}
+
 export function formatClock(): string {
   const hours = Math.floor(clockMinutes / 60);
   const minutes = Math.floor(clockMinutes % 60 / 10) * 10;

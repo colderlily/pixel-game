@@ -3,6 +3,8 @@ import { playWhistle, playPop, playThunder } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
 import { SkyShow } from "../world/skyshow";
+import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
+import { setTimeOfDay } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
 import { POTIONS } from "../inventory";
 import { CAMERA_VIEW_NAMES, nextCameraView, settings } from "../settings";
@@ -2371,6 +2373,7 @@ export class Game {
       if (input.justPressed(code)) this.selectInventoryItem(index);
     });
     if (input.justPressed("KeyC")) this.toggleShield();
+    if (input.justPressed(Game.OCARINA_KEY)) this.toggleOcarina();
 
     this.updatePotions();
     if (spin && (this.area === "world" || this.interior?.dungeonLevel)) this.spinAttack();
@@ -2522,7 +2525,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29g";
+    const VERSION = "2026-12-29i";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2532,11 +2535,12 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🎵 <b>OCARINA!</b> Press I to play music. The Song of Dawn makes it morning and the Song of Dusk makes it night<br>
       🏡 <b>Cozier houses</b>: shutters, flower boxes, doorsteps and plants outside; paintings, clocks, books and plants inside<br>
       🐠 <b>Aquarium</b> in houses you build: press F by the tank to put your fish in<br>
       🏆 <b>Daily challenges</b>: three new goals every day (top left), with prizes, and a big bonus for all three<br>
       🗺 <b>TREASURE HUNTS!</b> A red ✖ on your map marks buried treasure. Follow the golden beam of light and walk onto the ✖ to dig it up<br>
-      🌠 <b>Shooting stars</b> at night: tap the MAKE A WISH button fast for lucky coins!, 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
+      🌠 <b>Shooting stars</b> at night: they're rare now! Tap the MAKE A WISH button fast to get 3 ✨ tokens, 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
       🏊 <b>Swimming!</b> Walk into the sea and swim. Press <b>B</b> in the water and your boat comes to you<br>
       💰 <b>Treasure at sea</b>: sail into floating barrels, messages in bottles and rare sunken chests<br>
       🍄 <b>The fantasy folk are real creatures now</b>: walking mushrooms, living fire, crystal beings, rock golems, cloud folk, moon spirits and fish folk<br>
@@ -6679,6 +6683,81 @@ export class Game {
     }
   }
 
+  // --- The ocarina: tap notes to play; the right tune turns night into morning, or day into night ---
+
+  private static readonly OCARINA_KEY = "KeyI";
+  private ocarinaEl?: HTMLDivElement;
+  private ocarinaPlayed: number[] = [];
+  private ocarinaBusyUntil = 0;
+
+  private toggleOcarina() {
+    if (!this.ocarinaEl) this.ocarinaEl = this.buildOcarinaPanel();
+    const open = this.ocarinaEl.style.display === "none";
+    this.ocarinaEl.style.display = open ? "block" : "none";
+    this.ocarinaPlayed = [];
+    if (open) this.toast("🎵 You take out your ocarina. Tap the notes to play!", 2200, "#e8d8ff");
+  }
+
+  private buildOcarinaPanel(): HTMLDivElement {
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", left: "50%", bottom: "92px", transform: "translateX(-50%)", zIndex: "45", display: "none",
+      background: "rgba(30,24,48,.86)", border: "2px solid #c8a8ff", borderRadius: "14px", padding: "10px 14px",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#f4ecff", textAlign: "center", boxShadow: "0 0 20px rgba(160,120,255,.5)",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    const name = (n: number[]) => n.map((i) => OCARINA_NOTES[i].name).join(" · ");
+    el.innerHTML = `<div style="font-weight:900;font-size:16px;margin-bottom:6px">🎵 OCARINA</div>
+      <div data-notes style="display:flex;gap:6px;justify-content:center"></div>
+      <div style="font-size:12px;margin-top:8px;line-height:1.6">☀️ <b>Song of Dawn</b> (makes it morning): ${name(MORNING_SONG)}<br>
+      🌙 <b>Song of Dusk</b> (makes it night): ${name(NIGHT_SONG)}</div>
+      <div data-played style="font-size:13px;min-height:18px;margin-top:4px;color:#ffe08a"></div>
+      <div style="font-size:11px;opacity:.7">Press I to put it away</div>`;
+    const row = el.querySelector("[data-notes]") as HTMLDivElement;
+    OCARINA_NOTES.forEach((note, i) => {
+      const b = document.createElement("button");
+      b.textContent = note.name;
+      Object.assign(b.style, {
+        width: "52px", height: "52px", borderRadius: "50%", border: "3px solid #fff", cursor: "pointer",
+        background: note.color, color: "#201830", fontWeight: "900", fontSize: "15px", boxShadow: "0 3px 0 rgba(0,0,0,.35)",
+      });
+      b.addEventListener("pointerup", (e) => {
+        e.stopPropagation();
+        this.playOcarina(i);
+      });
+      row.appendChild(b);
+    });
+    document.body.appendChild(el);
+    return el;
+  }
+
+  private playOcarina(i: number) {
+    if (this.now < this.ocarinaBusyUntil) return;
+    const note = OCARINA_NOTES[i];
+    playOcarinaNote(note.freq);
+    const p = this.player;
+    this.floatText("♪", p.pos.x + (Math.random() - 0.5) * 0.8, 2.1, p.pos.z, note.color, 0, 20);
+    this.ocarinaPlayed = [...this.ocarinaPlayed, i].slice(-6);
+    const shown = this.ocarinaEl?.querySelector("[data-played]");
+    if (shown) shown.textContent = this.ocarinaPlayed.map((n) => OCARINA_NOTES[n].name).join(" · ");
+    const same = (song: number[]) => song.length === this.ocarinaPlayed.length && song.every((n, k) => n === this.ocarinaPlayed[k]);
+    const morning = same(MORNING_SONG);
+    const night = !morning && same(NIGHT_SONG);
+    if (!morning && !night) return;
+    // The magic tune! It plays back by itself, then the sky changes.
+    this.ocarinaPlayed = [];
+    const ms = playOcarinaSong(morning ? MORNING_SONG : NIGHT_SONG) + 400;
+    this.ocarinaBusyUntil = this.now + ms;
+    this.toast(morning ? "☀️ The Song of Dawn! The sky begins to glow..." : "🌙 The Song of Dusk! The stars are waking up...", ms, morning ? "#ffe8a0" : "#c8b8ff");
+    window.setTimeout(() => {
+      setTimeOfDay(morning ? 7 * 60 : 21 * 60);
+      this.juice.burst(this.scene, p.pos.x, 1.2, p.pos.z, morning ? [0xffe08a, 0xffffff, 0xffb040] : [0xb8a8ff, 0xffffff, 0x6a5aff], 36, 4, 0.3, 2);
+      playQuestComplete();
+      this.toast(morning ? "☀️ Good morning, Greenmeadow!" : "🌙 Good night... the stars are out.", 3000, morning ? "#ffe8a0" : "#c8b8ff");
+      if (shown) shown.textContent = "";
+    }, ms);
+  }
+
   // --- Shooting stars: a button pops up, and tapping it in time makes a wish ---
 
   private wishBtn?: HTMLButtonElement;
@@ -6701,11 +6780,12 @@ export class Game {
         e.stopPropagation();
         if (b.style.display === "none") return;
         b.style.display = "none";
-        const luck = randomBetween(5, 15) * this.coinBoost();
-        this.registry.set("coins", changeCoins(this.registry.get("coins"), luck));
+        // Wishes give tokens: a special star money, kept apart from your coins.
+        const tokens = Number(localStorage.getItem("greenmeadowTokens") ?? localStorage.getItem("greenmeadowFliars") ?? "0") + 3;
+        localStorage.setItem("greenmeadowTokens", String(tokens));
         playQuestComplete();
         this.juice.twinkle(this.scene, this.player.pos.x, 1.2, this.player.pos.z, 0xfff6d0, 14);
-        this.toast(`🌠 Your wish came true! +${luck} lucky coins`, 3000, "#fff6d0");
+        this.toast(`🌠 Your wish came true! +3 tokens ✨ (you have ${tokens} tokens)`, 3500, "#fff6d0");
       });
       document.body.appendChild(b);
       this.wishBtn = b;

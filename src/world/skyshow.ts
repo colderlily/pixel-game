@@ -24,7 +24,7 @@ export class SkyShow {
   private rainbowFade = 0;
   private wasRaining = false;
   private star?: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; born: number };
-  private nextStarAt = 0;
+  private nextStarAt = 45_000;
   private dolphins: Dolphin[] = [];
   private nextDolphinAt = 0;
 
@@ -67,7 +67,7 @@ export class SkyShow {
 
     // --- Shooting stars: every so often on a clear night.
     if (night > 0.7 && rain < 0.3 && !this.star && now >= this.nextStarAt) {
-      this.nextStarAt = now + 9000 + Math.random() * 16000;
+      this.nextStarAt = now + 90_000 + Math.random() * 90_000;
       const side = Math.random() < 0.5 ? -1 : 1;
       const from = new THREE.Vector3(px - side * (20 + Math.random() * 20), 38 + Math.random() * 12, pz - 50 - Math.random() * 20);
       const to = from.clone().add(new THREE.Vector3(side * (30 + Math.random() * 15), -14 - Math.random() * 6, 6));
