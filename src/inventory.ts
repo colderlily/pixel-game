@@ -45,7 +45,7 @@ export const INVENTORY_ITEMS = [
 export const POTIONS: Partial<Record<InventoryItemId, { key: string; code: string; what: string }>> = {
   healPotion: { key: "Z", code: "KeyZ", what: "Heals all your hearts" },
   speedPotion: { key: "X", code: "KeyX", what: "Run 50% faster for 45 seconds" },
-  strengthPotion: { key: "V", code: "KeyV", what: "Double damage for 45 seconds" },
+  strengthPotion: { key: "T", code: "KeyT", what: "Double damage for 45 seconds" },
   goldenApple: { key: "N", code: "KeyN", what: "Heals 3 hearts and makes you glow with strength for 20 seconds" },
 };
 
