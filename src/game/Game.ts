@@ -2921,7 +2921,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29w";
+    const VERSION = "2026-12-29x";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2936,7 +2936,7 @@ export class Game {
       😲 <b>People react!</b> Swing your sword near someone and they flinch... keep doing it and they run away screaming<br>
       🦅 <b>Griffin:</b> a message now shows when you're close enough to press E and fly<br>
       🙂 <b>More real-looking people</b> (you too!): faces with real eyes, eyebrows, noses and smiles, rounded bodies, hands and shoes, and villagers with all different skin and hair colors<br>
-      🎡 <b>CARNIVAL ISLE!</b> A whole new island (warp with J!): 32 tents with free prizes, a Ferris wheel, a big crowd, and the 🐎 HORSE RACE: 2 laps, dodge the hay bales, beat the clock<br>
+      🎡 <b>CARNIVAL ISLE!</b> A whole new island (warp with J!): 32 tents selling treats, a Ferris wheel, a big crowd, and the 🐎 HORSE RACE: 2 laps, dodge the hay bales, beat the clock<br>
       🧑‍🤝‍🧑 <b>Livelier people!</b> More villagers who wave, hop and twirl. Starfall folk are now regular people<br>
       🌋 <b>A REAL VOLCANO on Volcano Isle!</b> It smokes and glows... and ERUPTS: dodge the lava bombs, grab the glowing lava gems, beat the fire imps<br>
       ☁️🏰 <b>THE SKY CASTLE!</b> Floating high over the sea near the start. Fly there on your griffin, press E to go in, and beat the ⚡ STORM KNIGHT<br>
@@ -4781,7 +4781,7 @@ export class Game {
     "When a monster's eyes start glowing, it's about to LUNGE. Roll away with Q!",
     "Make a wish when you see a shooting star!",
     "The Endless Cave goes down, and down, and down... how deep can you go?",
-    "Every tent at the carnival gives a free prize once a day. Press F!",
+    "The carnival tents sell yummy treats. Press F to buy one!",
     "Chests have a TAKE EVERYTHING button now. So handy!",
   ];
 
@@ -7427,26 +7427,27 @@ export class Game {
     return true;
   }
 
-  /** The other tents: F for a free treat or prize, once a day each. */
+  /** The other tents sell carnival treats: F to buy one (nothing is free). */
   private updateTents() {
     const p = this.player;
     if (this.festGame || this.horseRace || p.isDead) return;
     const tent = this.carnivalTents.find((t) => distance(p.pos.x, p.pos.z, t.x, t.z) < 1.5);
     if (!tent) return;
-    const key = `greenmeadowTent-${tent.label}`;
-    const today = new Date().toDateString();
-    const got = localStorage.getItem(key) === today;
-    this.setMessage(got ? `${tent.label}: come back tomorrow for another prize!` : `${tent.label}: press F for a free carnival prize!`, 300);
-    if (got || !this.input.justPressed("KeyF")) return;
+    const price = 12;
+    const coins = getCoins(this.registry.get("coins"));
+    this.setMessage(`${tent.label}: press F to buy a carnival treat for ${price} coins (you have ${coins}).`, 300);
+    if (!this.input.justPressed("KeyF")) return;
     this.input.consume("KeyF");
-    localStorage.setItem(key, today);
-    const prizes: Array<[InventoryItemId, string]> = [["food", "a yummy treat"], ["apple", "a candy apple"], ["healPotion", "a heal potion"], ["speedPotion", "a speed potion"], ["feather", "a feather"], ["shell", "a shiny shell"]];
-    const [id, label] = prizes[Math.floor(Math.random() * prizes.length)];
+    if (coins < price) {
+      this.setMessage(`You need ${price} coins for that. Win some at the games!`, 2000);
+      return;
+    }
+    const treats: Array<[InventoryItemId, string]> = [["food", "a yummy treat"], ["apple", "a candy apple"], ["healPotion", "a heal potion"], ["speedPotion", "a speed potion"]];
+    const [id, label] = treats[Math.floor(Math.random() * treats.length)];
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), -price));
     this.inventory = addInventoryItem(this.inventory, id);
-    const coins = (5 + Math.floor(Math.random() * 11)) * this.coinBoost();
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
     playPop(true);
-    this.floatText(`🎁 ${label} + ${coins} coins!`, p.pos.x, 2.4, p.pos.z, "#ffe08a");
+    this.floatText(`🛍 Bought ${label}!`, p.pos.x, 2.4, p.pos.z, "#ffe08a");
   }
 
   private static readonly EXTRA_NAMES = ["Benny", "Clara", "Otto", "Poppy", "Finn", "Hazel", "Milo", "Rosie", "Theo", "Lily", "Jasper", "Nell", "Ozzy", "Bea", "Felix", "Ivy", "Rufus", "Daisy", "Leo", "Mae", "Archie", "Willow", "Gus", "June", "Toby", "Elsie", "Ned", "Fern", "Ollie", "Penny", "Sam", "Tilly", "Hugo", "Wren", "Max", "Isla"];
