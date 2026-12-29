@@ -2208,8 +2208,8 @@ export class Game {
 
     // Height under the player (stairs, balconies, lofts), applied when the model is placed this frame.
     const before = { x: this.player.pos.x, z: this.player.pos.z };
-    // Hold Shift to sprint (outside).
-    this.player.sprint = this.area === "world" && input.isDown("ShiftLeft", "ShiftRight") ? 1.6 : 1;
+    // Hold Shift to run (outside); a quick tap jumps instead.
+    this.player.sprint = this.area === "world" && this.player.isRunHeld(now) ? 1.6 : 1;
     this.player.elevation = this.player.isSailing ? 0 : this.heightAt(before.x, before.z, this.player.elevation);
     const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
     if (rolled) {
@@ -2275,7 +2275,7 @@ export class Game {
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · B boat · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
+        : "WASD/click move · Shift tap jump, hold run · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · B boat · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
     if (now > this.dialogueUntil) setHudLineVisible("dialogue", false);

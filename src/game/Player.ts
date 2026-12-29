@@ -24,6 +24,11 @@ export interface PlayerActions {
   rolled?: boolean;
 }
 
+/** Shift let go sooner than this is a tap (jump); held longer, it's running. */
+export const SHIFT_TAP_MS = 220;
+/** A click closer than this (in tiles) uses your item instead of walking. */
+const CLICK_USE_RANGE = 1.8;
+
 /** Dodge roll (Q): a quick forward roll that monsters can't hit. */
 const ROLL_MS = 340;
 const ROLL_COOLDOWN = 650;
@@ -86,6 +91,8 @@ export class Player {
   private walkAmount = 0;
   private attackRequested = false;
   private rollStart = -Infinity;
+  /** When Shift went down (undefined while it's up). */
+  private shiftSince?: number;
   private rollDir = { x: 0, z: 1 };
   /** How far round the current roll is (0 when not rolling). */
   private rollAngle = 0;
@@ -120,6 +127,11 @@ export class Player {
     this.setHeldItem("sword");
     // Turn first, then tip forward, so a roll goes the way you face.
     this.rig.root.rotation.order = "YXZ";
+  }
+
+  /** True while Shift has been held long enough to count as running (not a jump tap). */
+  isRunHeld(now: number) {
+    return this.shiftSince !== undefined && now - this.shiftSince >= SHIFT_TAP_MS;
   }
 
   /** True while in the middle of a dodge roll. */
@@ -534,8 +546,14 @@ export class Player {
     }
     if (this.boat) return this.sail(dt, now, mx, mz, input, collision);
 
-    // Jump with Shift.
-    const jumpPressed = input.justPressed("ShiftLeft") || input.justPressed("ShiftRight");
+    // Shift: a quick tap jumps, holding it down runs (so running never makes you jump first).
+    const shiftDown = input.isDown("ShiftLeft", "ShiftRight");
+    if (shiftDown && this.shiftSince === undefined) this.shiftSince = now;
+    let jumpPressed = false;
+    if (!shiftDown && this.shiftSince !== undefined) {
+      jumpPressed = now - this.shiftSince < SHIFT_TAP_MS;
+      this.shiftSince = undefined;
+    }
     if (jumpPressed && this.jumpY === 0 && !this.isDead) {
       this.jumpVel = JUMP_SPEED * this.jumpBoost;
       this.jumpY = 0.001;
@@ -557,10 +575,20 @@ export class Player {
       }
     }
 
+    // Clicking: right next to you uses your item (facing that way); farther away walks you there.
+    // It never does both, so walking can't eat your food or throw your rock by mistake.
     if (input.click) {
       const target = pickGround(input.click);
-      if (target) this.moveTarget = target;
-      this.attackRequested = true;
+      if (target) {
+        const dx = target.x - this.pos.x;
+        const dz = target.z - this.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < CLICK_USE_RANGE) {
+          if (d > 0.05) this.facing = { x: dx / d, z: dz / d };
+          this.moveTarget = undefined;
+          this.attackRequested = true;
+        } else this.moveTarget = target;
+      }
     }
 
     if (mx || mz) {
