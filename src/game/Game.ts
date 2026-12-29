@@ -1704,6 +1704,7 @@ export class Game {
     this.placeGriffinPerch();
     this.placeFestival();
     this.placeSkyCastle();
+    this.placeVolcano();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2912,7 +2913,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29r";
+    const VERSION = "2026-12-29s";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2923,6 +2924,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🌋 <b>A REAL VOLCANO on Volcano Isle!</b> It smokes and glows... and ERUPTS: dodge the lava bombs, grab the glowing lava gems, beat the fire imps<br>
       ☁️🏰 <b>THE SKY CASTLE!</b> Floating high over the sea near the start. Fly there on your griffin, press E to go in, and beat the ⚡ STORM KNIGHT<br>
       🎪 <b>THE FESTIVAL!</b> Near the Starter Village: Balloon Pop (pop balloons with your sword!) and Ring Race. Press F at a booth to play<br>
       📥 <b>TAKE EVERYTHING</b> button in chests<br>
@@ -3099,6 +3101,7 @@ export class Game {
     this.updateTreasure();
     this.updateFestival(attacking);
     this.updateSkyCastle();
+    this.updateVolcano(dt);
     // Rainbows after the rain, shooting stars at night, dolphins by the boat.
     this.skyShow ??= new SkyShow(this.worldScene);
     const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing, (x, z) => Game.waterAround(x, z, 1.5));
@@ -3135,7 +3138,7 @@ export class Game {
       const shaded = enemy.burnsInDaylight && !enemy.dead && isShaded(enemy.pos.x, enemy.pos.z, this.world.trees);
       enemy.sunlight(day && !shaded, now);
       // No monsters in the daytime: they hide until night. (Skeletons caught out in the sun burn up first.)
-      const sleeping = day && !enemy.dead && !enemy.worldBoss && !(enemy.burnsInDaylight && !shaded);
+      const sleeping = day && !enemy.dead && !enemy.worldBoss && !enemy.fiery && !(enemy.burnsInDaylight && !shaded);
       if (sleeping !== enemy.asleep) {
         enemy.asleep = sleeping;
         enemy.root.visible = !sleeping;
@@ -7250,6 +7253,191 @@ export class Game {
     }
     this.festGame = { kind: "race", until: this.now + 45_000, start: this.now, rings, next: 0 };
     this.toast("🏁 GO! Run through the glowing ring, then the next one lights up!", 2500, "#bfe6ff");
+  }
+
+  // --- The Volcano on Volcano Isle: it smokes, glows, and ERUPTS: dodge the lava bombs! ---
+
+  private volcano?: { x: number; z: number; topY: number; crater: THREE.Mesh; light: THREE.PointLight; smoke: THREE.Mesh[] };
+  private nextEruptAt = 20_000;
+  private eruptUntil = 0;
+  private nextBombAt = 0;
+  private lavaBombs: Array<{ ring: THREE.Mesh; ball: THREE.Mesh; x: number; z: number; land: number; start: number }> = [];
+  private lavaGems: Array<{ mesh: THREE.Mesh; x: number; z: number }> = [];
+  private fireImps: Enemy[] = [];
+
+  private placeVolcano() {
+    const isl = ISLANDS.find((i) => i.id === "volcano");
+    if (!isl) return;
+    const exclusions = getOpenGroundExclusions();
+    const clear = (cx: number, cz: number) => {
+      for (let tz = Math.floor(cz) - 6; tz <= Math.floor(cz) + 6; tz++) for (let tx = Math.floor(cx) - 6; tx <= Math.floor(cx) + 6; tx++) if (!isOpenGround(tx, tz, exclusions)) return false;
+      for (let dz = -6; dz <= 6; dz += 1.5) for (let dx = -6; dx <= 6; dx += 1.5) if (this.collision.hits(cx + dx, cz + dz, 0.4)) return false;
+      return true;
+    };
+    for (let r = 8; r <= 30; r += 2) {
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const x = Math.floor(isl.x + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(isl.y + Math.sin(a) * r * 0.75) + 0.5;
+        if (!clear(x, z)) continue;
+        this.buildVolcano(x, z);
+        return;
+      }
+    }
+  }
+
+  private buildVolcano(x: number, z: number) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x3a302c, roughness: 1, flatShading: true });
+    const H = 9;
+    const mountain = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 6.2, H, 18, 4), rockMat);
+    // Lumpy sides.
+    const pos = mountain.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (Math.abs(y) > H / 2 - 0.01) continue;
+      const f = 1 + Math.sin(i * 12.9898) * 0.08;
+      pos.setX(i, pos.getX(i) * f);
+      pos.setZ(i, pos.getZ(i) * f);
+    }
+    mountain.geometry.computeVertexNormals();
+    mountain.position.y = H / 2;
+    mountain.castShadow = true;
+    g.add(mountain);
+    // The crater, full of bubbling lava.
+    const lavaMat = new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff4a00, emissiveIntensity: 1.6 });
+    const crater = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.15, 18), lavaMat);
+    crater.position.y = H - 0.15;
+    g.add(crater);
+    // Glowing lava streams running down the sides.
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.3 + 0.4;
+      const stream = new THREE.Mesh(new THREE.BoxGeometry(0.35, H * 1.1, 0.12), lavaMat);
+      const mid = (1.6 + 6.2) / 2 + 0.1;
+      // Lean the top in toward the crater, lying along the slope.
+      stream.rotation.set(0, -a + Math.PI / 2, 0);
+      stream.rotateX(-Math.atan2(6.2 - 1.6, H));
+      stream.position.set(Math.cos(a) * mid, H / 2, Math.sin(a) * mid);
+      g.add(stream);
+    }
+    const light = new THREE.PointLight(0xff6a2a, 3, 22, 1.4);
+    light.position.y = H + 1;
+    g.add(light);
+    // Smoke puffs rising out of the top.
+    const smoke: THREE.Mesh[] = [];
+    const smokeMat = new THREE.MeshStandardMaterial({ color: 0x6a6460, transparent: true, opacity: 0.55, roughness: 1, depthWrite: false });
+    for (let i = 0; i < 8; i++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), smokeMat);
+      puff.userData.t = i / 8;
+      smoke.push(puff);
+      g.add(puff);
+    }
+    const sign = textSign("🌋 THE VOLCANO · watch out when it erupts!", 4.4, 0.55, "#5a1a0a", "#ffd8a0");
+    sign.position.set(0, 2.2, 6.6);
+    g.add(sign);
+    this.worldGroup.add(g);
+    this.collision.add(x, z, 10, 10);
+    this.volcano = { x, z, topY: H, crater, light, smoke };
+  }
+
+  private updateVolcano(dt: number) {
+    const v = this.volcano;
+    if (!v) return;
+    const now = this.now;
+    const t = now / 1000;
+    const erupting = now < this.eruptUntil;
+    // Smoke drifts up (thick and fast during an eruption).
+    for (const puff of v.smoke) {
+      puff.userData.t = (puff.userData.t + dt * (erupting ? 0.5 : 0.12)) % 1;
+      const k = puff.userData.t;
+      puff.position.set(Math.sin(k * 7 + puff.id) * 0.8 * k, v.topY + 0.5 + k * (erupting ? 9 : 6), Math.cos(k * 5 + puff.id) * 0.8 * k);
+      puff.scale.setScalar(0.5 + k * (erupting ? 2.6 : 1.6));
+      (puff.material as THREE.MeshStandardMaterial).color.setHex(erupting ? 0x3a3230 : 0x6a6460);
+    }
+    v.crater.position.y = v.topY - 0.15 + Math.sin(t * 2) * 0.05;
+    v.light.intensity = erupting ? 6 + Math.random() * 3 : 2.5 + Math.sin(t * 3) * 0.5;
+
+    const p = this.player;
+    const onIsle = islandAt(p.pos.x, p.pos.z)?.id === "volcano" && !p.isFlying;
+    const near = distance(p.pos.x, p.pos.z, v.x, v.z) < 34;
+    // Every so often while you're nearby, it erupts!
+    if (onIsle && near && !erupting && now >= this.nextEruptAt && !p.isDead) {
+      this.eruptUntil = now + 8000;
+      this.nextEruptAt = now + 45_000 + Math.random() * 30_000;
+      this.nextBombAt = now + 800;
+      this.juice.shake(0.5);
+      playThunder();
+      this.toast("🌋 THE VOLCANO IS ERUPTING! Dodge the lava bombs (red circles)! Fire imps are coming out!", 4500, "#ffb080");
+      // Fire imps climb out of the lava (at most 4 at once).
+      this.fireImps = this.fireImps.filter((e) => !e.gone && !e.dead);
+      for (let i = this.fireImps.length; i < 4; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const ix = v.x + Math.cos(a) * 6.8;
+        const iz = v.z + Math.sin(a) * 6.8;
+        if (this.collision.hits(ix, iz, 0.4)) continue;
+        const imp = new Enemy(ix, iz, Math.random() < 0.3 ? "wraith" : "goblin");
+        imp.makeFiery();
+        this.fireImps.push(imp);
+        this.enemies.push(imp);
+        this.worldGroup.add(imp.root);
+        this.juice.burst(this.worldScene, ix, 0.5, iz, [0xff6a1a, 0xffd23a, 0x3a3230], 14, 3, 0.25, 4);
+      }
+    }
+    // Lava bombs: a red warning circle, then a glowing rock comes flying down out of the crater.
+    if (erupting && now >= this.nextBombAt && onIsle) {
+      this.nextBombAt = now + 550 + Math.random() * 400;
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 3.5;
+      const tx = p.pos.x + Math.cos(a) * r;
+      const tz = p.pos.z + Math.sin(a) * r;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.15, 24), new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(tx, this.heightAt(tx, tz, 0) + 0.06, tz);
+      this.worldGroup.add(ring);
+      const ball = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), new THREE.MeshStandardMaterial({ color: 0xff5a1a, emissive: 0xff3a00, emissiveIntensity: 2 }));
+      ball.position.set(v.x, v.topY, v.z);
+      this.worldGroup.add(ball);
+      this.lavaBombs.push({ ring, ball, x: tx, z: tz, start: now, land: now + 1400 });
+    }
+    this.lavaBombs = this.lavaBombs.filter((b) => {
+      const k = Math.min(1, (now - b.start) / (b.land - b.start));
+      b.ball.position.set(v.x + (b.x - v.x) * k, v.topY + Math.sin(k * Math.PI) * 8 * (1 - k * 0.3) + (0 - v.topY) * k, v.z + (b.z - v.z) * k);
+      b.ball.rotation.x += dt * 6;
+      (b.ring.material as THREE.MeshBasicMaterial).opacity = 0.4 + 0.5 * Math.abs(Math.sin(now / 90));
+      b.ring.scale.setScalar(1.15 - k * 0.3);
+      if (k < 1) return true;
+      this.worldGroup.remove(b.ring, b.ball);
+      this.juice.burst(this.worldScene, b.x, 0.3, b.z, [0xff6a1a, 0xffd23a, 0x3a3230], 16, 4, 0.24, 7);
+      this.juice.shake(0.12);
+      if (!p.isDead && !p.isInvulnerable(now) && distance(p.pos.x, p.pos.z, b.x, b.z) < 1.25) this.hurtPlayer(1, b.x, b.z);
+      // Sometimes it leaves a glowing lava gem behind: walk over it to grab it.
+      if (Math.random() < 0.35 && !isWaterTile(Math.floor(b.x), Math.floor(b.z))) {
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshStandardMaterial({ color: 0xff8a3a, emissive: 0xff5a00, emissiveIntensity: 1.4 }));
+        gem.position.set(b.x, this.heightAt(b.x, b.z, 0) + 0.35, b.z);
+        this.worldGroup.add(gem);
+        this.lavaGems.push({ mesh: gem, x: b.x, z: b.z });
+      }
+      return false;
+    });
+    this.lavaGems = this.lavaGems.filter((gem) => {
+      gem.mesh.rotation.y += dt * 2;
+      if (p.isDead || distance(p.pos.x, p.pos.z, gem.x, gem.z) > 0.9) return true;
+      this.worldGroup.remove(gem.mesh);
+      const roll = Math.random();
+      const [id, label] = roll < 0.08 ? (["diamond", "a DIAMOND"] as const) : roll < 0.35 ? (["crystal", "a crystal"] as const) : (["coal", "coal"] as const);
+      this.inventory = addInventoryItem(this.inventory, id);
+      const coins = 5 * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      playPop(id !== "coal");
+      this.floatText(`🔥 +${coins} coins, ${label}!`, gem.x, 1.6, gem.z, "#ffb060");
+      return false;
+    });
+    // Leaving the island: the eruption calms down and leftover bombs fizzle out.
+    if (!onIsle && this.lavaBombs.length) {
+      for (const b of this.lavaBombs) this.worldGroup.remove(b.ring, b.ball);
+      this.lavaBombs = [];
+    }
   }
 
   // --- The Sky Castle: floating high above the sea. Only reachable on the griffin! ---

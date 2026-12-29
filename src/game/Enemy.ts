@@ -359,6 +359,25 @@ export class Enemy {
   giant = false;
   /** One of the Shadow King's minions. */
   shadow = false;
+  /** A fire imp from the volcano: glowing red-hot, and awake day and night. */
+  fiery = false;
+  makeFiery() {
+    this.fiery = true;
+    this.speed *= 1.15;
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+      if (!m || !("color" in m) || mesh.name === "eye") return;
+      const hot = m.clone();
+      hot.color = m.color.clone().lerp(new THREE.Color(0xff4a1a), 0.6);
+      if ("emissive" in hot) {
+        hot.emissive = new THREE.Color(0xff3a00);
+        hot.emissiveIntensity = 0.45;
+      }
+      mesh.material = hot;
+    });
+  }
   makeGiant() {
     this.giant = true;
     this.hp *= 3;
