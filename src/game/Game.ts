@@ -3,6 +3,7 @@ import { playWhistle, playPop, playThunder } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
 import { SkyShow } from "../world/skyshow";
+import { Underwater } from "../world/underwater";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
 import { setTimeOfDay } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
@@ -2270,6 +2271,7 @@ export class Game {
     this.updateFlames(dt);
     this.updateLighting();
     this.updateCamera(dt);
+    this.applyUnderwater();
     this.camera.position.add(this.juice.shakeOffset(this.shakeVec));
     this.updateCompass();
     updateOcclusion(this.camera, this.player.pos.x, this.player.pos.z, true, this.player.elevation + this.player.jumpY);
@@ -2498,6 +2500,8 @@ export class Game {
       if (this.now < this.nextDiveAt) this.setMessage("Catch your breath first!", 900);
       else {
         this.dive = { start: this.now, nextFindAt: this.now + Game.FIND_EVERY_MS };
+        this.underwater ??= new Underwater(this.worldScene);
+        this.underwater.build(p.pos.x, p.pos.z);
         this.juice.burst(this.worldScene, p.pos.x, -0.2, p.pos.z, [0xffffff, 0xcfeeff], 10, 2, 0.22, 4);
         playPop();
         this.setMessage("🤿 You dive under! Swim around to search for treasure. Press Y to come back up.", 2500);
@@ -2509,7 +2513,8 @@ export class Game {
     const d = this.dive;
     this.diveSink += ((d ? 1 : 0) - this.diveSink) * Math.min(1, 0.12);
     p.diveDepth = this.diveSink;
-    this.diveEl.style.opacity = String(this.area === "world" ? this.diveSink : 0);
+    // A light blue tint going down; once you're under, you see the sea floor itself.
+    this.diveEl.style.opacity = String(this.area !== "world" ? 0 : this.diveSink > 0.5 ? 0.22 : this.diveSink * 1.4);
     if (!d) {
       air.style.display = "none";
       return;
@@ -2534,6 +2539,39 @@ export class Game {
     if (left <= 0) this.surface(true);
   }
 
+  private underwater?: Underwater;
+  private static readonly UNDER_FOG = new THREE.Color(0x1e6a8a);
+
+  /** Under water: hide the land and show the sea floor, with the camera down beside you. */
+  private applyUnderwater() {
+    const under = this.area === "world" && this.diveSink > 0.5;
+    if (this.worldGroup.visible === under) this.worldGroup.visible = !under;
+    const uw = this.underwater;
+    if (uw) uw.group.visible = under;
+    const fog = this.worldScene.fog as THREE.Fog | null;
+    if (!under) {
+      if (fog && fog.near !== 45) {
+        fog.near = 45;
+        fog.far = 130;
+      }
+      return;
+    }
+    if (fog) {
+      fog.near = 2;
+      fog.far = 24;
+      fog.color.copy(Game.UNDER_FOG);
+    }
+    (this.worldScene.background as THREE.Color).copy(Game.UNDER_FOG);
+    uw?.update(this.now / 1000);
+    // Camera: just behind you and a little above, looking at you swimming along.
+    const p = this.player.pos;
+    const ox = this.camOffset.x;
+    const oz = this.camOffset.z;
+    const l = Math.hypot(ox, oz) || 1;
+    this.camera.position.set(p.x + (ox / l) * 4.2, -1.55, p.z + (oz / l) * 4.2);
+    this.camera.lookAt(p.x, -2.35, p.z);
+  }
+
   /** Back up to the surface for air. */
   private surface(outOfAir: boolean) {
     const p = this.player;
@@ -2550,7 +2588,7 @@ export class Game {
     const x = p.pos.x;
     const z = p.pos.z;
     const roll = Math.random();
-    if (roll < 0.08) {
+    if (roll < 0.04) {
       // A sunken treasure chest!
       const coins = randomBetween(60, 150) * this.coinBoost();
       this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
@@ -2560,7 +2598,7 @@ export class Game {
       this.juice.shake(0.35);
       playQuestComplete();
       this.toast(`💰 SUNKEN TREASURE CHEST! +${coins} coins${got.length ? `, ${got.join(", ")}` : ""}!`, 5000, "#ffe08a");
-    } else if (roll < 0.4) {
+    } else if (roll < 0.14) {
       const coins = randomBetween(8, 30) * this.coinBoost();
       this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
       this.floatText(`+${coins} coins`, x, 1.6, z, "#ffe08a");
@@ -6885,6 +6923,9 @@ export class Game {
       playQuestComplete();
       this.toast(morning ? "☀️ Good morning, Greenmeadow!" : "🌙 Good night... the stars are out.", 3000, morning ? "#ffe8a0" : "#c8b8ff");
       if (shown) shown.textContent = "";
+      // The song is done: put the ocarina away by itself.
+      if (this.ocarinaEl) this.ocarinaEl.style.display = "none";
+      this.ocarinaPlayed = [];
     }, ms);
   }
 
