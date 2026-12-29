@@ -620,6 +620,39 @@ function buildHouse(
     batch.box(0.1, 1, 0.1, style.trim, wx, 1.25, z1 + 0.07);
   }
 
+  // Cozy touches: shutters and flower boxes on the windows, a stone doorstep, a potted plant by the door.
+  let hash = 0;
+  for (const c of spot.id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  const shutter = [0x2f6a9a, 0x3a8a4a, 0xb8453a, 0x6a4a9a, 0x2a8a8a, 0xd08a2a][hash % 6];
+  const flowers = [0xff5a7a, 0xffd23a, 0xffffff, 0xb05aff, 0xff8a3a, 0x5ab0ff];
+  const winRows = twoStory ? [0, UPPER_Y] : [0];
+  for (const up of winRows) {
+    for (const wx of [x0 + 1.6, x1 - 1.6]) {
+      for (const s of [-1, 1]) batch.box(0.34, 1.05, 0.06, shutter, wx + s * 0.78, 1.22 + up, z1 + 0.06);
+      batch.box(1.2, 0.24, 0.3, 0x7a5030, wx, 0.88 + up, z1 + 0.27);
+      batch.box(1.1, 0.04, 0.24, 0x4a3020, wx, 1.12 + up, z1 + 0.27, { cast: false });
+      for (let i = 0; i < 5; i++) {
+        const fx = wx - 0.44 + i * 0.22;
+        batch.box(0.05, 0.14, 0.05, 0x3a8a3a, fx, 1.12 + up, z1 + 0.3, { cast: false });
+        batch.box(0.15, 0.12, 0.15, flowers[(hash + i * 2 + (wx > cx ? 1 : 0)) % flowers.length], fx, 1.24 + up, z1 + 0.3, { cast: false });
+      }
+    }
+  }
+  batch.box(1.9, 0.08, 0.7, 0x9a968c, doorX, 0, z1 + 0.38, { cast: false });
+  batch.box(1.2, 0.02, 0.45, 0xb8453a, doorX, 0.08, z1 + 0.36, { cast: false });
+  if (spot.variant !== "shop") {
+    const potX = doorX - 1.2;
+    batch.box(0.4, 0.38, 0.4, 0xb8643a, potX, 0, z1 + 0.35);
+    batch.box(0.44, 0.08, 0.44, 0xc8744a, potX, 0.34, z1 + 0.35);
+    batch.box(0.28, 0.55, 0.28, 0x3a9a4a, potX, 0.42, z1 + 0.35);
+    batch.box(0.44, 0.3, 0.44, 0x4ab85a, potX, 0.7, z1 + 0.35);
+    batch.box(0.12, 0.12, 0.12, flowers[hash % flowers.length], potX + 0.12, 1.0, z1 + 0.42, { cast: false });
+  }
+  // A cozy wreath of leaves on the door's wall over the doorway, and a little house number.
+  batch.box(0.5, 0.36, 0.05, 0xf0e6c8, doorX, 2.25, z1 + 0.12, { cast: false });
+  batch.box(0.1, 0.2, 0.06, 0x3a3020, doorX - 0.08, 2.33, z1 + 0.13, { cast: false });
+  batch.box(0.1, 0.2, 0.06, 0x3a3020, doorX + 0.08, 2.33, z1 + 0.13, { cast: false });
+
   // Collision: the house minus the doorway in its front row.
   const frontZ = spot.y + BUILDING_DEPTH - 1;
   collision.add(spot.x + BUILDING_WIDTH / 2, (spot.y + 0.4 + frontZ) / 2, BUILDING_WIDTH - 0.1, frontZ - spot.y - 0.4);

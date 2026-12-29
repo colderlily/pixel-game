@@ -90,6 +90,11 @@ export class Player {
   private walkPhase = 0;
   private walkAmount = 0;
   private attackRequested = false;
+  /** In the water (set by the game each frame): slower, low in the water, paddling. */
+  swimming = false;
+  /** How far down in the water you are right now (eases in and out as you wade in). */
+  private swimSink = 0;
+  private swimMoving = false;
   private rollStart = -Infinity;
   /** When Shift went down (undefined while it's up). */
   private shiftSince?: number;
@@ -132,6 +137,11 @@ export class Player {
   /** True while Shift has been held long enough to count as running (not a jump tap). */
   isRunHeld(now: number) {
     return this.shiftSince !== undefined && now - this.shiftSince >= SHIFT_TAP_MS;
+  }
+
+  /** Swimming and paddling along (for the splashes). */
+  get isMovingInWater(): boolean {
+    return this.swimming && this.swimMoving;
   }
 
   /** True while in the middle of a dodge roll. */
@@ -554,6 +564,7 @@ export class Player {
       jumpPressed = now - this.shiftSince < SHIFT_TAP_MS;
       this.shiftSince = undefined;
     }
+    if (this.swimming) jumpPressed = false;
     if (jumpPressed && this.jumpY === 0 && !this.isDead) {
       this.jumpVel = JUMP_SPEED * this.jumpBoost;
       this.jumpY = 0.001;
@@ -625,7 +636,7 @@ export class Player {
     }
     // Dodge roll with Q: the way you're walking, or straight ahead.
     let rolled = false;
-    if (input.justPressed("KeyQ") && !this.horse && this.jumpY === 0 && now - this.rollStart >= ROLL_COOLDOWN) {
+    if (input.justPressed("KeyQ") && !this.horse && !this.swimming && this.jumpY === 0 && now - this.rollStart >= ROLL_COOLDOWN) {
       const l = Math.hypot(mx, mz);
       this.rollDir = l > 0 ? { x: mx / l, z: mz / l } : { x: this.facing.x, z: this.facing.z };
       this.rollStart = now;
@@ -651,7 +662,7 @@ export class Player {
       this.facing.x = mx;
       this.facing.z = mz;
     }
-    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1);
+    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1) * (this.swimming ? 0.55 : 1);
     const blocked = collision.move(
       this.pos,
       (mx * pace + this.knock.x) * dt,
@@ -770,9 +781,22 @@ export class Player {
 
     // Blink while recovering from a hit.
     this.rig.root.visible = now >= this.hurtUntil || Math.floor(now / 80) % 2 === 0;
+
+    // Swimming: arms paddle, the item stays out of the way, and you sink down to your shoulders.
+    this.swimMoving = moving;
+    this.swimSink += ((this.swimming ? 1 : 0) - this.swimSink) * Math.min(1, dt * 6);
+    if (this.swimming) {
+      const stroke = now / 260;
+      this.rig.armR.rotation.set(-1.6 + Math.sin(stroke) * (moving ? 1.1 : 0.3), 0, 0);
+      this.rig.armL.rotation.set(-1.6 - Math.sin(stroke) * (moving ? 1.1 : 0.3), 0, 0);
+      this.rig.legL.rotation.x = Math.sin(stroke * 2) * 0.4;
+      this.rig.legR.rotation.x = -Math.sin(stroke * 2) * 0.4;
+      this.cancelCharge();
+    }
+    if (this.heldMesh) this.heldMesh.visible = !this.swimming;
     this.syncModel(spinOffset);
 
-    const attacking = !rolling && (input.justPressed("Space") || this.attackRequested);
+    const attacking = !rolling && !this.swimming && (input.justPressed("Space") || this.attackRequested);
     this.attackRequested = false;
     return { attacking, spin, rolled };
   }
@@ -786,5 +810,7 @@ export class Player {
     this.rig.root.position.set(this.pos.x + this.facing.x * fwd, this.elevation + this.jumpY + up, this.pos.z + this.facing.z * fwd);
     this.rig.root.rotation.y = Math.atan2(this.facing.x, this.facing.z) + spinOffset;
     this.rig.root.rotation.x = a;
+    // Low in the water while swimming, bobbing gently (head and shoulders above the waves).
+    if (this.swimSink > 0.01) this.rig.root.position.y -= this.swimSink * (0.78 + Math.sin(performance.now() / 500) * 0.04);
   }
 }

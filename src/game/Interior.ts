@@ -314,6 +314,36 @@ export function buildInterior(variant: BuildingVariant, houseId: string, twoStor
     // Shelf with pots
     batch.box(1.8, 0.1, 0.4, room.trim, cols / 2 - 1, 1.9 + up, 0.25);
     for (let i = 0; i < 3; i++) batch.box(0.3, 0.35, 0.3, rng.pick([0xc0473a, 0x4a78c2, 0xd8b44a, 0x6b8f3a]), cols / 2 - 1.6 + i * 0.6, 2.0 + up, 0.25);
+    // Cozy extras: potted plants by the door, a painting, a clock, books and a hanging plant.
+    // (Only in the plain houses: the mill, lighthouse and tree house have their own things in the corners.)
+    const cozy = variant === "wood" || variant === "red" || variant === "stone";
+    for (const px of cozy ? [0.55, cols - 0.55] : []) {
+      batch.box(0.42, 0.4, 0.42, 0xb8643a, px, 0, rows - 0.45);
+      batch.box(0.3, 0.5, 0.3, 0x3a9a4a, px, 0.4, rows - 0.45);
+      batch.box(0.5, 0.35, 0.5, 0x4ab85a, px, 0.75, rows - 0.45);
+      collision.add(px, rows - 0.45, 0.45, 0.45);
+    }
+    if (cozy && !twoStory) {
+      // A landscape painting on the right wall: sky, hills and a sun.
+      const pz = rows / 2 + 0.2;
+      const wx = cols - 0.04;
+      batch.box(0.06, 0.95, 1.35, 0x7a5030, wx, 1.35, pz);
+      batch.box(0.07, 0.4, 1.15, 0x8ad0f0, wx - 0.01, 1.82, pz, { cast: false });
+      batch.box(0.07, 0.35, 1.15, 0x5ab85a, wx - 0.01, 1.45, pz, { cast: false });
+      batch.box(0.075, 0.18, 0.5, 0x3a9a4a, wx - 0.012, 1.6, pz + 0.25, { cast: false });
+      batch.box(0.08, 0.16, 0.16, 0xffd23a, wx - 0.015, 1.96, pz - 0.35, { emissive: 0x806010, cast: false });
+    }
+    // A round-faced clock above the door, ticking away.
+    batch.box(0.5, 0.5, 0.06, room.trim, doorX, 2.35, rows - 0.03);
+    batch.box(0.4, 0.4, 0.07, 0xf4efe2, doorX, 2.4, rows - 0.04, { cast: false });
+    batch.box(0.04, 0.16, 0.08, 0x202020, doorX, 2.6, rows - 0.05, { cast: false });
+    batch.box(0.12, 0.04, 0.08, 0x202020, doorX + 0.06, 2.58, rows - 0.05, { cast: false });
+    // A row of books on the shelf next to the pots.
+    for (let i = 0; i < 4; i++) batch.box(0.1, 0.32 + (i % 2) * 0.06, 0.26, rng.pick([0x8a2a2a, 0x2a4a8a, 0x2a6a3a, 0x8a6a2a, 0x5a2a6a]), cols / 2 + 0.05 + i * 0.12, 2.0 + up, 0.25);
+    // A hanging plant from the ceiling in a front corner.
+    if (cozy) batch.box(0.02, 0.6, 0.02, 0x5b3a22, cols - 1.3, h - 0.6, rows - 1.3, { cast: false });
+    if (cozy) batch.box(0.36, 0.25, 0.36, 0xb8643a, cols - 1.3, h - 0.9, rows - 1.3);
+    if (cozy) batch.box(0.5, 0.3, 0.5, 0x4ab85a, cols - 1.3, h - 1.05, rows - 1.3, { cast: false });
   }
   if (cave) {
     // Nothing else: the cave is decorated above.

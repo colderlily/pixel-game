@@ -1,0 +1,121 @@
+// Daily challenges: three new goals every day, with prizes. Kept in this browser.
+
+import { todayKey } from "./seasons";
+
+export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds";
+
+interface ChallengeDef {
+  kind: DailyKind;
+  /** How many, from easiest to hardest (one is picked each day). */
+  goals: number[];
+  text: (n: number) => string;
+  emoji: string;
+}
+
+const POOL: ChallengeDef[] = [
+  { kind: "monsters", goals: [5, 8, 12], text: (n) => `Beat ${n} monsters`, emoji: "⚔️" },
+  { kind: "fish", goals: [3, 5, 8], text: (n) => `Catch ${n} fish`, emoji: "🐟" },
+  { kind: "trees", goals: [3, 5, 8], text: (n) => `Chop ${n} trees`, emoji: "🪓" },
+  { kind: "rocks", goals: [3, 5, 8], text: (n) => `Mine ${n} boulders`, emoji: "⛏" },
+  { kind: "seaLoot", goals: [2, 4, 6], text: (n) => `Find ${n} treasures floating at sea`, emoji: "🛢" },
+  { kind: "treasure", goals: [1, 1, 2], text: (n) => `Dig up ${n} buried treasure${n > 1 ? "s" : ""} (✖ on the map)`, emoji: "🗺" },
+  { kind: "combo10", goals: [1, 1, 2], text: (n) => `Hit a 10-hit combo${n > 1 ? ` ${n} times` : ""}`, emoji: "🔥" },
+  { kind: "rolls", goals: [10, 15, 25], text: (n) => `Dodge roll ${n} times (Q)`, emoji: "🌀" },
+  { kind: "sailSeconds", goals: [60, 120, 180], text: (n) => `Sail your boat for ${n / 60} minute${n > 60 ? "s" : ""}`, emoji: "⛵" },
+  { kind: "swimSeconds", goals: [20, 40, 60], text: (n) => `Swim for ${n} seconds`, emoji: "🏊" },
+];
+
+export interface DailyChallenge {
+  kind: DailyKind;
+  goal: number;
+  have: number;
+  done: boolean;
+  text: string;
+  emoji: string;
+  reward: number;
+}
+
+interface DailyState {
+  day: string;
+  list: DailyChallenge[];
+  bonusGiven: boolean;
+}
+
+const KEY = "greenmeadowDaily";
+
+/** A number that's the same all day (so everyone's day has the same challenges) and different tomorrow. */
+function daySeed(day: string): number {
+  let h = 2166136261;
+  for (const c of day) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return Math.abs(h);
+}
+
+function makeDay(day: string): DailyState {
+  let seed = daySeed(day);
+  const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0);
+  const pool = [...POOL];
+  const list: DailyChallenge[] = [];
+  for (let i = 0; i < 3; i++) {
+    const def = pool.splice(next() % pool.length, 1)[0];
+    const goal = def.goals[i];
+    list.push({ kind: def.kind, goal, have: 0, done: false, text: def.text(goal), emoji: def.emoji, reward: 60 + i * 30 });
+  }
+  return { day, list, bonusGiven: false };
+}
+
+let state: DailyState | undefined;
+
+function load(): DailyState {
+  const day = todayKey();
+  if (state && state.day === day) return state;
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as DailyState | null;
+    if (saved && saved.day === day && Array.isArray(saved.list)) return (state = saved);
+  } catch {
+    // A broken save: start the day fresh.
+  }
+  state = makeDay(day);
+  save();
+  return state;
+}
+
+function save() {
+  try {
+    if (state) localStorage.setItem(KEY, JSON.stringify(state));
+  } catch {
+    // Storage full or blocked: progress still counts until the page closes.
+  }
+}
+
+export function dailyChallenges(): DailyChallenge[] {
+  return load().list;
+}
+
+/**
+ * Count something toward today's challenges. Returns the challenges this finished (to celebrate),
+ * and whether that finished all three (for the bonus prize).
+ */
+export function addDaily(kind: DailyKind, amount = 1): { finished: DailyChallenge[]; allDone: boolean } {
+  const s = load();
+  const finished: DailyChallenge[] = [];
+  for (const c of s.list) {
+    if (c.kind !== kind || c.done) continue;
+    const before = Math.floor(c.have);
+    c.have = Math.min(c.goal, c.have + amount);
+    if (c.have >= c.goal) {
+      c.done = true;
+      finished.push(c);
+    } else if (Math.floor(c.have) === before && kind.endsWith("Seconds")) {
+      // Seconds tick up every frame: only save when a whole second has passed.
+      continue;
+    }
+    save();
+  }
+  let allDone = false;
+  if (finished.length && !s.bonusGiven && s.list.every((c) => c.done)) {
+    s.bonusGiven = true;
+    allDone = true;
+    save();
+  }
+  return { finished, allDone };
+}

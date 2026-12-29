@@ -112,93 +112,200 @@ function cone(parent: THREE.Object3D, r: number, h: number, color: number | THRE
 const glow = (color: number) => mat(color, { emissive: color, emissiveIntensity: 1.4 });
 
 /** What makes each folk different: ears, beards, caps, flames, crystals, wings, fins... */
+/**
+ * Most fantasy folk aren't people with a costume: they're whole different creatures.
+ * This takes away the human body and head (arms and legs stay, so they still walk and wave)
+ * and recolors the arms and legs to match.
+ */
+function stripHuman(body: THREE.Group, limb: THREE.Material) {
+  for (const child of [...body.children]) {
+    if (child instanceof THREE.Mesh) child.visible = false;
+    else if (child.visible) child.traverse((o) => { if (o instanceof THREE.Mesh) o.material = limb; });
+  }
+}
+
+/** Two eyes on the front of a face (z is how far forward the face is). */
+function eyes(body: THREE.Group, y: number, z: number, gap: number, size: number, color: number | THREE.Material, pupil?: number) {
+  for (const s of [-1, 1]) {
+    sphere(body, size, color, s * gap, y, z, 1, 1, 0.6);
+    if (pupil !== undefined) sphere(body, size * 0.5, pupil, s * gap, y, z + size * 0.45, 1, 1, 0.5);
+  }
+}
+
 function addFolkParts(root: THREE.Group, body: THREE.Group, folk: Exclude<Species, "human">, skin: number, headY: number, seed: number) {
   const pick = <T,>(list: T[]) => list[Math.abs(seed) % list.length];
+  // Legs are the first two children (left, right).
+  const legs = body.children.filter((c) => c instanceof THREE.Group).slice(0, 2);
   switch (folk) {
-    case "elf":
-      // Long pointy ears, and they're a bit taller and slimmer.
-      for (const s of [-1, 1]) cone(body, 0.06, 0.34, skin, s * 0.33, headY + 0.06, -0.02, 0, -s * 1.15);
-      sphere(body, 0.335, pick([0xf0e0a0, 0xe8e8e8, 0x6a3a2a]), 0, headY + 0.06, -0.06, 1, 1, 1).scale.set(1, 0.95, 1.05);
-      root.scale.y *= 1.08;
-      root.scale.x *= 0.94;
+    case "elf": {
+      // Tall and slender, with huge pointy ears, glowing green eyes and a crown of leaves.
+      for (const s of [-1, 1]) cone(body, 0.075, 0.5, skin, s * 0.36, headY + 0.1, -0.02, 0, -s * 1.2);
+      sphere(body, 0.335, pick([0xf0e0a0, 0xe8e8e8, 0xc8e8b0]), 0, headY + 0.06, -0.06, 1, 1, 1).scale.set(1, 0.95, 1.05);
+      part(body, 0.5, 0.95, 0.14, pick([0xf0e0a0, 0xe8e8e8, 0xc8e8b0]), 0, 0.85, -0.25);
+      eyes(body, headY + 0.02, 0.29, 0.11, 0.05, glow(0x7aff8a));
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2;
+        const leaf = sphere(body, 0.08, i % 2 ? 0x4aa84a : 0x7ac85a, Math.sin(a) * 0.3, headY + 0.3, Math.cos(a) * 0.3, 1.4, 0.4, 0.8);
+        leaf.rotation.y = a;
+      }
+      root.scale.y *= 1.2;
+      root.scale.x *= 0.88;
+      root.scale.z *= 0.9;
       break;
+    }
     case "dwarf": {
-      // Short and broad, with a big braided beard.
+      // Short and broad, a huge braided beard, and a horned helmet.
       const beard = pick([0xb8602a, 0x6a4a2a, 0xd8d8d8, 0x2a1a12]);
-      part(body, 0.5, 0.5, 0.16, beard, 0, 0.98, 0.24);
-      part(body, 0.14, 0.24, 0.14, beard, 0, 0.78, 0.28);
-      sphere(body, 0.335, beard, 0, headY + 0.06, -0.06, 1, 0.8, 1);
-      root.scale.y *= 0.78;
+      part(body, 0.6, 0.7, 0.18, beard, 0, 0.82, 0.24);
+      part(body, 0.16, 0.3, 0.16, beard, 0, 0.6, 0.28);
+      sphere(body, 0.35, 0x9aa3ab, 0, headY + 0.12, -0.02, 1, 0.75, 1);
+      part(body, 0.74, 0.08, 0.74, 0xd6a832, 0, headY + 0.06, -0.02);
+      for (const s of [-1, 1]) cone(body, 0.08, 0.42, 0xf0e8d0, s * 0.36, headY + 0.34, 0, 0, -s * 0.7);
+      root.scale.y *= 0.74;
+      root.scale.x *= 1.25;
+      root.scale.z *= 1.15;
+      break;
+    }
+    case "mushroom": {
+      // A walking mushroom: a fat stalk with a face, and a huge spotted cap.
+      const stalk = mat(0xf2e8d2);
+      stripHuman(body, stalk);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 1.05, 14), stalk);
+      trunk.position.set(0, 0.95, 0);
+      trunk.castShadow = true;
+      body.add(trunk);
+      eyes(body, 1.2, 0.3, 0.11, 0.06, 0x1a1210);
+      sphere(body, 0.05, 0xe88a8a, -0.2, 1.08, 0.3, 1, 0.6, 0.4);
+      sphere(body, 0.05, 0xe88a8a, 0.2, 1.08, 0.3, 1, 0.6, 0.4);
+      const capColor = pick([0xd8342a, 0x8a5a3a, 0xe8a83a, 0x9a5ad8]);
+      sphere(body, 0.62, 0xe8d8b0, 0, 1.5, 0, 1, 0.16, 1); // the gills underneath
+      const cap = sphere(body, 0.72, capColor, 0, 1.56, 0, 1, 0.6, 1);
+      cap.geometry = new THREE.SphereGeometry(0.72, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+      for (const [x, z, r] of [[0.3, 0.3, 0.1], [-0.36, 0.14, 0.09], [0.06, -0.4, 0.11], [0.4, -0.16, 0.08], [-0.2, 0.42, 0.08], [0, 0.05, 0.1], [-0.32, -0.3, 0.09]]) {
+        const h = Math.sqrt(Math.max(0, 1 - (x * x + z * z) / 0.52)) * 0.43;
+        sphere(body, r, 0xffffff, x, 1.56 + h, z, 1, 0.45, 1);
+      }
+      root.scale.multiplyScalar(0.92);
+      break;
+    }
+    case "ember": {
+      // Living fire: a glowing core, flickering flames for a body, and a head that's one big flame.
+      const coal = mat(0x5a1a0a, { emissive: 0xc83a0a, emissiveIntensity: 0.8 });
+      stripHuman(body, coal);
+      sphere(body, 0.4, glow(0xff5a12), 0, 0.85, 0, 1, 1.3, 0.9);
+      sphere(body, 0.24, glow(0xffd04a), 0, 0.9, 0.12, 1, 1.2, 0.8);
+      for (const [x, z, h] of [[0.22, 0.1, 0.5], [-0.24, 0.05, 0.46], [0, -0.2, 0.55], [0.14, -0.14, 0.4], [-0.12, 0.2, 0.42]]) cone(body, 0.14, h, glow(0xff8a2a), x, 1.1 + h / 3, z);
+      sphere(body, 0.3, glow(0xff7a1a), 0, headY, 0);
+      cone(body, 0.32, 0.9, glow(0xff9a2a), 0, headY + 0.45, -0.04);
+      cone(body, 0.18, 0.6, glow(0xffe04a), 0, headY + 0.4, 0.06);
+      eyes(body, headY + 0.02, 0.27, 0.1, 0.055, 0x2a0800);
+      break;
+    }
+    case "crystal": {
+      // A crystal creature: a see-through shining body, a gem head, and shards growing out.
+      const gem = (c: number) => mat(c, { emissive: 0x3a7ad8, emissiveIntensity: 0.7, transparent: true, opacity: 0.82, roughness: 0.15, metalness: 0.2 });
+      const color = pick([0x9ad8ff, 0xb8a8ff, 0x9af0e0]);
+      stripHuman(body, gem(color));
+      const torso = sphere(body, 0.5, gem(color), 0, 0.88, 0, 0.9, 1.25, 0.8);
+      torso.geometry = new THREE.IcosahedronGeometry(0.5, 0);
+      sphere(body, 0.16, glow(0xe8f8ff), 0, 0.92, 0.05); // the glowing heart inside
+      const head = sphere(body, 0.34, gem(color), 0, headY, 0);
+      head.geometry = new THREE.OctahedronGeometry(0.34, 0);
+      eyes(body, headY + 0.02, 0.2, 0.1, 0.05, glow(0xffffff));
+      for (const [x, y, z, rz, h] of [[0.36, 1.25, 0, -0.6, 0.45], [-0.36, 1.25, 0, 0.6, 0.45], [0, headY + 0.35, -0.05, 0, 0.5], [0.15, 0.6, -0.3, -0.3, 0.35]]) {
+        const c = cone(body, 0.09, h, gem(0xe8f8ff), x, y, z, 0, rz);
+        c.geometry = new THREE.ConeGeometry(0.09, h, 5);
+      }
+      break;
+    }
+    case "stone": {
+      // A rock golem: a big mossy boulder body, a little boulder head, glowing eyes.
+      const rock = mat(pick([0x7a7a80, 0x8a8478, 0x6a6e78]), { roughness: 1 });
+      stripHuman(body, rock);
+      const torso = sphere(body, 0.55, rock, 0, 0.9, 0, 1.15, 1.05, 0.9);
+      torso.geometry = new THREE.DodecahedronGeometry(0.55, 0);
+      const head = sphere(body, 0.3, rock, 0, headY - 0.04, 0.04);
+      head.geometry = new THREE.DodecahedronGeometry(0.3, 0);
+      eyes(body, headY - 0.02, 0.3, 0.11, 0.06, glow(0x7af0ff));
+      for (const s of [-1, 1]) {
+        const shoulder = sphere(body, 0.24, rock, s * 0.48, 1.2, 0, 1, 0.8, 1);
+        shoulder.geometry = new THREE.DodecahedronGeometry(0.24, 0);
+      }
+      for (const [x, y, z] of [[0.2, 1.36, -0.2], [-0.3, 1.0, 0.36], [0.1, 0.62, 0.42]]) sphere(body, 0.13, 0x5a8a3a, x, y, z, 1.3, 0.4, 1.1); // moss
       root.scale.x *= 1.15;
       root.scale.z *= 1.1;
       break;
     }
-    case "mushroom": {
-      // A big spotted mushroom cap instead of hair.
-      const capColor = pick([0xd8342a, 0x8a5a3a, 0xe8a83a, 0x9a5ad8]);
-      const cap = sphere(body, 0.55, capColor, 0, headY + 0.22, 0, 1, 0.55, 1);
-      cap.castShadow = true;
-      for (const [x, z] of [[0.25, 0.25], [-0.3, 0.1], [0.05, -0.32], [0.32, -0.12], [-0.15, 0.36]]) sphere(body, 0.07, 0xffffff, x, headY + 0.36, z, 1, 0.5, 1);
-      break;
-    }
-    case "ember":
-      // Hair made of glowing flames.
-      for (const [x, z, h] of [[0, 0, 0.5], [-0.15, -0.05, 0.36], [0.15, -0.05, 0.38], [0, -0.17, 0.4]]) cone(body, 0.12, h, glow(0xff8a2a), x, headY + 0.28 + h / 3, z);
-      cone(body, 0.08, 0.3, glow(0xffe04a), 0, headY + 0.44, 0.04);
-      break;
-    case "crystal":
-      // Shining crystals growing from the head.
-      for (const [x, z, rz, h] of [[0, 0, 0, 0.42], [-0.17, -0.04, 0.4, 0.3], [0.17, -0.04, -0.4, 0.3], [0, -0.18, -0.2, 0.26]]) {
-        const c = cone(body, 0.08, h, mat(0xd8f0ff, { emissive: 0x4a8ad8, emissiveIntensity: 0.9 }), x, headY + 0.3 + h / 3, z, 0, rz);
-        c.geometry = new THREE.ConeGeometry(0.08, h, 5);
-      }
-      break;
-    case "stone":
-      // Rocky lumps and glowing eyes.
-      for (const [x, y, z, r] of [[0.2, headY + 0.2, -0.05, 0.12], [-0.18, headY + 0.24, 0, 0.1], [0, headY + 0.3, -0.1, 0.13], [0.3, 1.1, 0, 0.12], [-0.3, 1.1, 0, 0.12]]) {
-        const rock = sphere(body, r, 0x6a6a70, x, y, z);
-        rock.geometry = new THREE.IcosahedronGeometry(r, 0);
-      }
-      for (const ex of [-0.11, 0.11]) sphere(body, 0.05, glow(0x7af0ff), ex, headY + 0.04, 0.29, 1, 1, 0.5);
-      root.scale.x *= 1.1;
-      break;
     case "sky": {
-      // Little feathered wings and a golden halo.
+      // A cloud creature standing on fluffy cloud legs, with big wings and a golden halo.
+      const cloud = mat(0xffffff, { emissive: 0xc8d8ff, emissiveIntensity: 0.25 });
+      stripHuman(body, cloud);
+      for (const [x, y, z, r] of [[0, 0.7, 0, 0.4], [0.3, 0.62, 0.1, 0.28], [-0.3, 0.64, -0.05, 0.3], [0.05, 0.55, -0.26, 0.28], [0, 1.0, 0, 0.4], [0.26, 0.9, 0.18, 0.26], [-0.26, 0.92, 0.15, 0.25]]) sphere(body, r, cloud, x, y, z);
+      for (const l of legs) sphere(l, 0.18, cloud, 0, -0.42, 0.03, 1, 0.8, 1.1); // puffy cloud feet
+      sphere(body, 0.33, cloud, 0, headY - 0.05, 0);
+      sphere(body, 0.2, cloud, 0.2, headY + 0.12, -0.1);
+      sphere(body, 0.2, cloud, -0.2, headY + 0.14, -0.08);
+      eyes(body, headY - 0.04, 0.29, 0.1, 0.05, 0xffc83a);
       for (const s of [-1, 1]) {
-        const wing = sphere(body, 0.3, 0xffffff, s * 0.3, 0.95, -0.3, 0.35, 1, 0.12);
-        wing.rotation.z = s * 0.5;
+        const wing = sphere(body, 0.5, 0xfffaf0, s * 0.45, 1.05, -0.32, 0.35, 1, 0.12);
+        wing.rotation.z = s * 0.55;
       }
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.03, 6, 20), glow(0xffe07a));
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 6, 20), glow(0xffe07a));
       halo.rotation.x = Math.PI / 2;
       halo.position.set(0, headY + 0.48, 0);
       body.add(halo);
-      sphere(body, 0.335, 0xf8f0c8, 0, headY + 0.06, -0.06, 1, 0.9, 1);
       break;
     }
-    case "moon":
-      // Glowing eyes and two little antennae with lights on the ends.
-      for (const s of [-1, 1]) {
-        sphere(body, 0.055, glow(0xd8e0ff), s * 0.11, headY + 0.04, 0.29, 1, 1.2, 0.5);
-        part(body, 0.025, 0.3, 0.025, skin, s * 0.12, headY + 0.25, -0.02).rotation.z = -s * 0.3;
-        sphere(body, 0.05, glow(0xc8b0ff), s * 0.18, headY + 0.56, -0.02);
+    case "moon": {
+      // A moon spirit standing in a starry robe, with a glowing crescent moon for a head.
+      const robe = mat(0x2a2266);
+      stripHuman(body, robe);
+      const gown = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.0, 16), robe);
+      gown.position.set(0, 0.82, 0);
+      gown.castShadow = true;
+      body.add(gown);
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4;
+        const y = 0.4 + (i / 9) * 0.8;
+        const r = 0.55 * (1.32 - y) + 0.02;
+        sphere(body, 0.035, glow(0xfff4c0), Math.sin(a) * r, y, Math.cos(a) * r);
       }
-      sphere(body, 0.335, 0x4a3a8a, 0, headY + 0.06, -0.06, 1, 0.9, 1);
+      sphere(body, 0.3, glow(0xd8e0ff), 0, headY, 0);
+      const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.1, 8, 24, Math.PI * 1.25), glow(0xfff0b0));
+      crescent.position.set(0, headY + 0.02, -0.05);
+      crescent.rotation.z = -Math.PI * 0.12;
+      body.add(crescent);
+      eyes(body, headY, 0.27, 0.1, 0.05, 0x2a2266);
+      for (const s of [-1, 1]) sphere(body, 0.05, glow(0xc8b0ff), s * 0.2, headY + 0.5, -0.02);
       break;
-    case "sea":
-      // Fins for ears and a fin down the back of the head.
+    }
+    case "sea": {
+      // Fish folk: shiny scales, a fish head with big round eyes, fins and a tail.
+      const scales = mat(skin, { roughness: 0.35, metalness: 0.25 });
+      stripHuman(body, scales);
+      sphere(body, 0.42, scales, 0, 0.85, 0, 0.9, 1.25, 0.8);
+      sphere(body, 0.3, 0xd8f0e0, 0, 0.82, 0.16, 0.9, 1.1, 0.6); // pale belly
+      sphere(body, 0.34, scales, 0, headY, 0.06, 0.85, 0.9, 1.25);
       for (const s of [-1, 1]) {
-        const fin = cone(body, 0.12, 0.26, 0x3a8ab0, s * 0.33, headY + 0.04, -0.02, 0, -s * 1.3);
-        fin.scale.z = 0.3;
+        sphere(body, 0.1, 0xffffff, s * 0.24, headY + 0.08, 0.2, 0.6, 1, 1);
+        sphere(body, 0.05, 0x101820, s * 0.29, headY + 0.08, 0.24, 0.6, 1, 1);
+        const fin = cone(body, 0.13, 0.3, 0x2a7aa0, s * 0.3, headY - 0.02, -0.06, 0, -s * 1.4);
+        fin.scale.z = 0.25;
       }
-      part(body, 0.05, 0.3, 0.34, 0x3a8ab0, 0, headY + 0.22, -0.12);
+      sphere(body, 0.08, 0x2a4a5a, 0, headY - 0.12, 0.44, 1.3, 0.5, 0.5); // mouth
+      part(body, 0.05, 0.36, 0.5, 0x2a7aa0, 0, headY + 0.22, -0.1); // fin on top
+      const tail = cone(body, 0.22, 0.4, 0x2a7aa0, 0, 0.5, -0.45, -1.2);
+      tail.scale.x = 1.4;
+      tail.scale.z = 0.3;
       break;
+    }
     case "gnome": {
       // Tiny, with a big round nose, white beard and a tall pointy hat.
       const hat = pick([0xd8342a, 0x3a6ad8, 0x4aa84a, 0xe8a83a]);
-      cone(body, 0.36, 0.8, hat, 0, headY + 0.6, -0.02, -0.15);
-      sphere(body, 0.08, 0xf0a888, 0, headY - 0.02, 0.32);
-      part(body, 0.4, 0.3, 0.12, 0xf4f4f4, 0, 1.12, 0.24);
-      root.scale.multiplyScalar(0.72);
+      cone(body, 0.38, 1.0, hat, 0, headY + 0.68, -0.02, -0.18);
+      sphere(body, 0.09, 0xf0a888, 0, headY - 0.02, 0.32);
+      part(body, 0.44, 0.42, 0.12, 0xf4f4f4, 0, 1.0, 0.24);
+      root.scale.multiplyScalar(0.66);
       break;
     }
   }

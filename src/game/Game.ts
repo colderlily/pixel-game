@@ -2,6 +2,8 @@ import { ISLAND_SPECIES, type Species } from "../render/models";
 import { playWhistle, playPop, playThunder } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
+import { SkyShow } from "../world/skyshow";
+import { addDaily, dailyChallenges, type DailyKind } from "../daily";
 import { POTIONS } from "../inventory";
 import { CAMERA_VIEW_NAMES, nextCameraView, settings } from "../settings";
 import { Ambient } from "../world/ambient";
@@ -85,7 +87,7 @@ import {
   type Inventory,
   type InventoryItemId,
 } from "../inventory";
-import { boxMesh } from "../render/voxel";
+import { boxMesh, mat } from "../render/voxel";
 import { loadSavedGame, saveGame, savedAt } from "../saveGame";
 import { playSpin, playChestOpen, playDoorOpen, playHeal, playQuestComplete, playSwing } from "../sound";
 import {
@@ -443,9 +445,12 @@ const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
 // Same sky and light values as the rotatable 3D map page.
 // Dark and warm: a dusty golden haze, strong golden sun, and deep shadows (less fill light).
 const DAY = { sky: new THREE.Color(0xa8917a), sun: 3.0, hemi: 0.7, exposure: 0.98 };
-const RAIN_SKY = new THREE.Color(0x7d8794);
+const RAIN_SKY = new THREE.Color(0x5f6874);
+const STORM_SKY = new THREE.Color(0x3a404c);
 const SUNSET_SKY = new THREE.Color(0xff9466);
 const LIGHTNING_SKY = new THREE.Color(0xdde6ff);
+/** How long the controls stay on screen when you start playing. */
+const HELP_AUTO_HIDE_MS = 60_000;
 const SUNSET_LIGHT = new THREE.Color(0xff9d5c);
 const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure: 1.2 };
 
@@ -1092,9 +1097,17 @@ export class Game {
   // Fight feel: sparks, camera shake, hit-stop, critical hits and combos.
   private juice = new Juice();
   private seaCollision!: Collision;
+  private skyShow?: SkyShow;
+  /** True only while the player's own step is being worked out (they can swim; nobody else can). */
+  private swimOK = false;
+  private nextSplashAt = 0;
+  private swimTip = false;
   private nextWakeAt = 0;
   private sailTip = false;
   private seaLook = { x: 0, z: -3 };
+  private helpShown?: boolean;
+  /** The controls have hidden themselves once; after that only ? shows and hides them. */
+  private helpPinned = false;
   private shakeVec = new THREE.Vector3();
   private combo = 0;
   private comboUntil = 0;
@@ -1149,6 +1162,9 @@ export class Game {
     this.armorReturn();
 
     this.collision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => {
+      // While the player moves (and isn't on the horse) they can swim, so water doesn't stop them.
+      // Everyone else (villagers, monsters) still stays on land.
+      if (this.swimOK) return false;
       const tx = Math.floor(x);
       const tz = Math.floor(z);
       return isWaterTile(tx, tz) || isPondWater(tx, tz);
@@ -1246,8 +1262,85 @@ export class Game {
     window.addEventListener("resize", () => this.resize());
     this.resize();
     this.snapCamera();
+    this.addVignette();
+    this.showTitle();
     requestAnimationFrame(() => (this.fade.style.opacity = "0"));
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // --- The title screen: the camera flies slowly round your island until you press a key ---
+
+  private titleEl?: HTMLDivElement;
+  private titleAngle = 0;
+
+  private showTitle() {
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", inset: "0", zIndex: "99999", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff6d8", textAlign: "center", cursor: "pointer", transition: "opacity .8s",
+      background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 35%, rgba(10,14,10,.55) 100%)",
+    });
+    el.innerHTML = `
+      <div style="font-size:min(13vw,110px);font-weight:900;letter-spacing:4px;line-height:1;
+        background:linear-gradient(180deg,#fff6c8 0%,#ffd86a 45%,#e8902a 100%);-webkit-background-clip:text;background-clip:text;color:transparent;
+        filter:drop-shadow(0 4px 0 #5a3214) drop-shadow(0 10px 18px rgba(0,0,0,.55))">GREENMEADOW</div>
+      <div style="font-size:min(4vw,24px);margin-top:12px;letter-spacing:6px;color:#d8f0c0;text-shadow:0 2px 6px #000">🌿 AN ISLAND ADVENTURE 🌿</div>
+      <div data-gm-news style="display:none;margin-top:min(4vh,26px);max-width:min(560px,88vw);max-height:30vh;overflow:auto;text-align:left;
+        background:rgba(20,30,24,.78);border:2px solid #ffe08a;border-radius:12px;padding:10px 16px;font-size:min(3.4vw,15px);line-height:1.5;color:#fff6d8"></div>
+      <div class="gm-start" style="margin-top:min(6vh,40px);font-size:min(4.5vw,26px);font-weight:900;color:#fff;text-shadow:0 2px 8px #000">▶ PRESS ANY KEY TO PLAY ◀</div>
+      <style>.gm-start{animation:gmPulse 1.6s ease-in-out infinite}@keyframes gmPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.96)}}</style>`;
+    el.dataset.gmTitle = "1";
+    // What's new: shown right here on the title screen (not as a box that covers the game afterwards).
+    const card = document.querySelector<HTMLDivElement>("[data-gm-update]");
+    const news = el.querySelector<HTMLDivElement>("[data-gm-news]")!;
+    if (card) {
+      const list = card.cloneNode(true) as HTMLDivElement;
+      list.querySelectorAll("button").forEach((b) => b.parentElement?.remove());
+      const heading = list.firstElementChild as HTMLElement | null;
+      if (heading) heading.outerHTML = `<div style="font-weight:900;color:#ffe08a;text-align:center;margin-bottom:4px">🎉 NEW IN THIS UPDATE 🎉</div>`;
+      news.innerHTML = list.innerHTML;
+      news.style.display = "block";
+      // Scrolling the list (or tapping it) shouldn't start the game.
+      news.addEventListener("pointerdown", (e) => e.stopPropagation(), true);
+    }
+    document.body.appendChild(el);
+    this.titleEl = el;
+    const start = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      window.removeEventListener("keydown", start, true);
+      el.removeEventListener("pointerdown", start, true);
+      el.style.opacity = "0";
+      el.style.pointerEvents = "none";
+      delete el.dataset.gmTitle;
+      // You've seen what's new on the title screen: close the update box too.
+      document.querySelector<HTMLButtonElement>("[data-gm-update] button")?.click();
+      window.setTimeout(() => el.remove(), 900);
+      this.titleEl = undefined;
+      playQuestComplete();
+      this.snapCamera();
+    };
+    window.addEventListener("keydown", start, true);
+    el.addEventListener("pointerdown", start, true);
+  }
+
+  /** While the title is up: circle the camera round the player, high up, looking down at the island. */
+  private updateTitleCamera(dt: number) {
+    this.titleAngle += dt * 0.12;
+    const p = this.player.pos;
+    const r = 17;
+    this.camera.position.set(p.x + Math.sin(this.titleAngle) * r, 9, p.z + Math.cos(this.titleAngle) * r);
+    this.camera.lookAt(p.x, 0.5, p.z);
+  }
+
+  /** A soft dark edge round the screen, like a painting (it draws your eye to the middle). */
+  private addVignette() {
+    const v = document.createElement("div");
+    Object.assign(v.style, {
+      position: "fixed", inset: "0", pointerEvents: "none", zIndex: "5",
+      background: "radial-gradient(ellipse at 50% 55%, rgba(0,0,0,0) 55%, rgba(20,12,4,.38) 100%)",
+    });
+    document.body.appendChild(v);
   }
 
   // --- Setup --------------------------------------------------------------------
@@ -1918,7 +2011,17 @@ export class Game {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
       geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-      const mat = new THREE.PointsMaterial({ size: 0.18, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false });
+      // Soft round flakes (not squares).
+      const flake = document.createElement("canvas");
+      flake.width = flake.height = 32;
+      const fx = flake.getContext("2d")!;
+      const grad = fx.createRadialGradient(16, 16, 0, 16, 16, 16);
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(0.45, "rgba(255,255,255,0.9)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      fx.fillStyle = grad;
+      fx.fillRect(0, 0, 32, 32);
+      const mat = new THREE.PointsMaterial({ size: 0.22, map: new THREE.CanvasTexture(flake), vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false });
       this.snow = new THREE.Points(geo, mat);
       this.snow.frustumCulled = false;
       this.worldScene.add(this.snow);
@@ -2133,6 +2236,14 @@ export class Game {
     windTime.value = this.now / 1000;
     const input = this.input;
 
+    if (this.titleEl) {
+      // The title screen: the world lives (sky, water, trees) but you don't play yet.
+      this.updateLighting();
+      this.updateTitleCamera(dt);
+      this.renderer.render(this.scene, this.camera);
+      input.endFrame();
+      return;
+    }
     if (input.wheel) this.zoom = clamp(this.zoom + input.wheel * 0.1, 0.45, 2.2);
     // M on the quest page shows (or hides) the quests you've finished; anywhere else it's the map.
     if (input.justPressed("KeyM") && this.inventoryOpen && this.inventoryPage === "quests") {
@@ -2211,8 +2322,19 @@ export class Game {
     // Hold Shift to run (outside); a quick tap jumps instead.
     this.player.sprint = this.area === "world" && this.player.isRunHeld(now) ? 1.6 : 1;
     this.player.elevation = this.player.isSailing ? 0 : this.heightAt(before.x, before.z, this.player.elevation);
+    // In the sea or the pond (and not in the boat): swimming.
+    const wet = (x: number, z: number) => isWaterTile(Math.floor(x), Math.floor(z)) || isPondWater(Math.floor(x), Math.floor(z));
+    this.player.swimming = this.area === "world" && !this.player.isSailing && wet(this.player.pos.x, this.player.pos.z);
+    this.swimOK = this.area === "world" && !this.player.isRiding;
     const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
+    this.swimOK = false;
+    if (this.player.swimming) {
+      this.updateSwim();
+      this.daily("swimSeconds", dt);
+    }
+    if (this.player.isSailing && this.player.sailPace > 0.2) this.daily("sailSeconds", dt);
     if (rolled) {
+      this.daily("rolls");
       // A puff of dust where you dive.
       const pp = this.player.pos;
       this.juice.burst(this.scene, pp.x, 0.25, pp.z, [0xe8dcc0, 0xc8b898, 0xffffff], 10, 2.2, 0.26, 1);
@@ -2242,7 +2364,8 @@ export class Game {
       this.saveCurrentGame();
     }
     this.keepOnLevel(before);
-    if (this.area === "world" && !this.player.isSailing) this.keepOutOfWater();
+    if (this.area === "world" && !this.player.isSailing && !this.player.isRiding) this.rememberDryLand();
+    else if (this.area === "world" && this.player.isRiding) this.keepOutOfWater();
     if (this.area === "world") this.updateBoat();
     SLOT_KEYS.forEach((code, index) => {
       if (input.justPressed(code)) this.selectInventoryItem(index);
@@ -2271,11 +2394,20 @@ export class Game {
     updateHud({ hp: this.player.hp, maxHp: this.player.maxHp, kills: this.kills, level: playerLevel(), swordLevel: swordLevel(), coins: getCoins(this.registry.get("coins")), clock: formatClock(), night: night >= 0.5 });
     updateInventoryBar(this.selectedItemIndex, this.inventory);
     setHudLine("treasure", `Treasure: ${treasureFound()}/${BUILDING_COUNT}`, { x: 6, y: 30, fontSize: 10, color: "#fff2b3" });
+    // The controls show for your first minute, then tuck away (? brings them back) so the screen stays clean.
+    if (input.justPressed("Slash")) this.helpShown = !this.helpShown;
+    if (this.helpShown === undefined) this.helpShown = true;
+    if (this.helpShown && now > HELP_AUTO_HIDE_MS && !this.helpPinned) {
+      this.helpShown = false;
+      this.helpPinned = true;
+    }
     setHudLine(
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/click move · Shift tap jump, hold run · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · B boat · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
+        : !this.helpShown
+          ? "? controls"
+          : "? hide · WASD/click move · Shift tap jump, hold run · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · B boat · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
     if (now > this.dialogueUntil) setHudLineVisible("dialogue", false);
@@ -2306,7 +2438,30 @@ export class Game {
     }
   }
 
-  /** The player can't swim: if anything pushes them into the sea or the pond, put them back on land. */
+  /** Remember the last dry spot you stood on (you come back there if you're defeated while out swimming, or save at sea). */
+  private rememberDryLand() {
+    const p = this.player.pos;
+    const tx = Math.floor(p.x);
+    const tz = Math.floor(p.z);
+    if (!isWaterTile(tx, tz) && !isPondWater(tx, tz)) {
+      this.lastSafePos.x = p.x;
+      this.lastSafePos.z = p.z;
+    }
+  }
+
+  /** Splashes and ripples while you swim. */
+  private updateSwim() {
+    const p = this.player;
+    if (!this.swimTip) {
+      this.swimTip = true;
+      this.toast("🏊 Splash! You're swimming. Swim back to shore any time, or press B to get in your boat.", 4500, "#bfe6ff");
+    }
+    if (this.now < this.nextSplashAt || !p.isMovingInWater) return;
+    this.nextSplashAt = this.now + 180;
+    this.juice.burst(this.worldScene, p.pos.x - p.facing.x * 0.3, -0.25, p.pos.z - p.facing.z * 0.3, [0xffffff, 0xcfeeff], 3, 1.2, 0.2, 4);
+  }
+
+  /** On the horse you can't go in the water: if anything pushes you in, back to land. */
   private keepOutOfWater() {
     const p = this.player.pos;
     const tx = Math.floor(p.x);
@@ -2367,7 +2522,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29a";
+    const VERSION = "2026-12-29f";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2377,6 +2532,16 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🏡 <b>Cozier houses</b>: shutters, flower boxes, doorsteps and plants outside; paintings, clocks, books and plants inside<br>
+      🐠 <b>Aquarium</b> in houses you build: press F by the tank to put your fish in<br>
+      🏆 <b>Daily challenges</b>: three new goals every day (top left), with prizes, and a big bonus for all three<br>
+      🗺 <b>TREASURE HUNTS!</b> A red ✖ on your map marks buried treasure. Follow the golden beam of light and walk onto the ✖ to dig it up<br>
+      🌠 <b>Shooting stars</b> at night (make a wish for lucky coins!), 🌈 <b>rainbows</b> after the rain, and 🐬 <b>dolphins</b> that jump beside your boat<br>
+      🏊 <b>Swimming!</b> Walk into the sea and swim. Press <b>B</b> in the water and your boat comes to you<br>
+      💰 <b>Treasure at sea</b>: sail into floating barrels, messages in bottles and rare sunken chests<br>
+      🍄 <b>The fantasy folk are real creatures now</b>: walking mushrooms, living fire, crystal beings, rock golems, cloud folk, moon spirits and fish folk<br>
+      🌧 <b>Rain makes the world darker</b> (storms even darker), and the lamps and windows glow<br>
+      🎬 <b>A title screen</b>, soft round snow, and a cleaner screen (press <b>?</b> for the controls)<br>
       ⛵ <b>Your own BOAT!</b> Stand on a beach and press <b>B</b> to sail between the islands (<b>B</b> at a beach to hop out)<br>
       🗺 <b>Warp map</b>: press <b>J</b> to see every island, with rings where fantasy folk live<br>
       🌿 <b>Smoother graphics</b>: round beaches, soft blended grass, smooth edges and softer shadows<br>
@@ -2396,10 +2561,15 @@ export class Game {
       window.removeEventListener("keydown", onKey, true);
     };
     const onKey = (e: KeyboardEvent) => {
+      // The key that starts the game from the title screen shouldn't also close this card.
+      if (document.querySelector("[data-gm-title]")) return;
       if (e.code === "Enter" || e.code === "Escape" || e.code === "Space") close();
     };
     card.querySelector("button")!.addEventListener("click", close);
     window.addEventListener("keydown", onKey, true);
+    card.dataset.gmUpdate = "1";
+    // It waits hidden behind the title screen; the title shows what's new instead.
+    card.style.display = "none";
     document.body.appendChild(card);
   }
 
@@ -2524,6 +2694,16 @@ export class Game {
       this.toast(raining ? (this.ambient.stormy ? "⛈ A thunderstorm is coming! Watch the sky..." : "🌧 It's starting to rain...") : "🌤 The rain stopped. The sun is back!", 2600, "#bcd8ff"),
     );
     this.updateStorm(dt);
+    this.updateTreasure();
+    // Rainbows after the rain, shooting stars at night, dolphins by the boat.
+    this.skyShow ??= new SkyShow(this.worldScene);
+    const show = this.skyShow.update(now, p.pos.x, p.pos.z, getNightAmount(), this.ambient.rainAmount, p.isSailing, p.sailPace, p.facing);
+    if (show === "rainbow") this.toast("🌈 The rain stopped... look, a RAINBOW!", 3500, "#ffe8f8");
+    else if (show === "star") {
+      const luck = randomBetween(3, 9) * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), luck));
+      this.toast(`🌠 A shooting star! Make a wish... (+${luck} lucky coins)`, 3200, "#fff6d0");
+    }
     if (this.ambient.rainAmount > 0.8) addStat("rainWalks", dt);
     this.farm.update(dt, this.ambient.rainAmount > 0.5);
     this.updateStory(getNightAmount());
@@ -2726,6 +2906,7 @@ export class Game {
     this.combo = this.now < this.comboUntil ? this.combo + 1 : 1;
     this.comboUntil = this.now + 2000;
     if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+    if (this.combo === 10) this.daily("combo10");
     if (this.combo < 3) return;
     const hot = this.combo >= 10;
     // Only the newest combo count shows (the old one disappears).
@@ -3372,6 +3553,7 @@ export class Game {
 
   private onEnemyKilled(enemy: Enemy) {
     this.kills++;
+    this.daily("monsters");
     if (enemy.worldBoss || enemy.boss) addBossBeaten();
     if (enemy.worldBoss === "boss-shadowKing") this.onShadowKingBeaten(enemy);
     if (enemy.giant) {
@@ -3451,6 +3633,7 @@ export class Game {
     for (let i = 0; i < woodCount; i++) this.spawnPickup("wood", tree.x + (i - (woodCount - 1) / 2) * 0.5, tree.z + 0.6 + (i % 2) * 0.25, 1);
     const extra = this.gainMaterials([["apple", upgradeActive("appleBasket") ? 1 : 0.4, 1, 2], ["feather", 0.25, 1, 1]], tree.x, tree.z);
     addStat("trees");
+    this.daily("trees");
     this.setMessage(`Tree chopped! Pick up the ${woodCount} wood nearby.${extra.length ? ` You also got ${extra.join(" and ")}!` : ""}`);
   }
 
@@ -3585,6 +3768,7 @@ export class Game {
     const diamond: [InventoryItemId, number, number, number] = ["diamond", (north ? 0.025 : 0.008) * luck * (upgradeActive("gemSense") ? 3 : 1), 1, 1];
     this.gainMaterials([coal, ["copper", 0.25 * deep, 1, 2], ["iron", 0.15 * deep, 1, 1], ["crystal", 0.03 * luck, 1, 1], ...northMats, diamond], boulder.x, boulder.z);
     inventory = this.inventory;
+    this.daily("rocks");
     const rocks = inventory.rock;
     if (!got) this.setMessage("The boulder crumbled to dust. Nothing in this one!");
     else this.setMessage(rocks >= HOUSE_ROCKS ? `You have ${rocks} rocks! Press U to build a house right here.` : `+${got} rock${got > 1 ? "s" : ""} (${rocks}/${HOUSE_ROCKS} to build a house).`);
@@ -3791,6 +3975,7 @@ export class Game {
     const pondFish = upgradeActive("fishNet") ? 2 : 1;
     for (let i = 0; i < pondFish; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     addStat("fish", pondFish);
+    this.daily("fish", pondFish);
     this.floatText(`+${pondFish} fish`, this.fishSpot.x, 0.6, this.fishSpot.z, "#b9f1f1");
     this.nextFishAt = this.now + 1800;
     this.clearFishBubbles();
@@ -3886,6 +4071,7 @@ export class Game {
     const count = (Math.random() < 0.2 ? 2 : 1) + (upgradeActive("fishNet") ? 1 : 0);
     for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     addStat("fish", count);
+    this.daily("fish", count);
     this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
     const shell = this.gainMaterials([["shell", 0.3, 1, 1]], line.x, line.z);
     this.setMessage((count >= 2 ? `Great catch! ${count} fish.` : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
@@ -5144,6 +5330,7 @@ export class Game {
         dungeonLevel: level || undefined,
       };
       if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
+      this.aquarium = ownHouse ? this.buildAquarium(room) : undefined;
       if (claimed) room.chest.lid.rotation.x = -1.2;
       this.area = "interior";
       if (fromBalcony && room.balconyDoor) {
@@ -5217,6 +5404,7 @@ export class Game {
     const state = this.interior!;
     const { room } = state;
     const p = this.player;
+    this.updateAquarium(dt);
     if (attacking) {
       if (this.selectedItem === "food") this.eatFood();
       else if (this.selectedItem === "sword" && state.dungeonLevel && hasPerk("jumpSlash") && p.canSlam) p.startSlam(this.now);
@@ -5547,7 +5735,7 @@ export class Game {
       return this.saveStatus;
     }
     const inside = this.area === "interior" && this.interior;
-    const atSea = !inside && this.player.isSailing;
+    const atSea = !inside && (this.player.isSailing || this.player.swimming);
     const x = inside ? this.interior!.door.returnX : atSea ? this.lastSafePos.x : this.player.pos.x;
     const z = inside ? this.interior!.door.returnZ : atSea ? this.lastSafePos.z : this.player.pos.z;
     this.saveStatus = saveGame(this.registry, { x: x * SAVE_SCALE, y: z * SAVE_SCALE, hp: this.player.hp, kills: this.kills });
@@ -5659,10 +5847,11 @@ export class Game {
         { title: "🌅 SUNSET ISLES", slots: west.map((w) => slot(w, all.indexOf(w))), color: "#ffb0e0" },
         { title: "⭐ STARFALL ISLES", slots: north.map((w) => slot(w, all.indexOf(w))), color: "#b0c8ff" },
       ],
-      compact: true,
+      // Full-size cards (what's on each island, who lives there) with a scroll bar, instead of tiny tiles.
+      compact: false,
       map: this.warpMap(all, folkOf, (w) => questsLeft(w.village ? "main" : w.island) > 0),
-      mapLegend: "📍 You · 🧝🧔🍄🔥💎🪨☁️🌙🧜🍓 = fantasy folk live there · 📜 = quests left · numbers = press that key to warp",
-      footer: "✨ = fantasy folk live there (not people) · 📜 = quests left · Tap an island (or press its number) to warp there · B or Esc to cancel",
+      mapLegend: "📍 You · ✖ = buried treasure · 🧝🧔🍄🔥💎🪨☁️🌙🧜🍓 = fantasy folk live there · 📜 = quests left · numbers = press that key to warp",
+      footer: "✨ = fantasy folk live there (not people) · 📜 = quests left · Scroll down for more islands · Tap an island (or press its number) to warp there · B or Esc to cancel",
     });
     setHudLineVisible("prompt", false);
     return true;
@@ -5733,6 +5922,16 @@ export class Game {
         g.fillText(String(i + 1), px - 17, py - 14);
       }
     });
+    // The buried treasure.
+    if (this.treasure) {
+      const [tx, ty] = at(this.treasure.x, this.treasure.z);
+      g.font = "bold 30px 'Trebuchet MS', sans-serif";
+      g.lineWidth = 5;
+      g.strokeStyle = "#ffffff";
+      g.strokeText("✖", tx, ty);
+      g.fillStyle = "#e0202a";
+      g.fillText("✖", tx, ty);
+    }
     // You are here.
     if (this.area === "world") {
       const [px, py] = at(this.player.pos.x, this.player.pos.z);
@@ -5832,20 +6031,23 @@ export class Game {
     }
     // Sunrise and sunset: the sky and the light go golden-orange while it gets dark (or light).
     const golden = Math.sin(night * Math.PI) * (1 - this.ambient.rainAmount * 0.8);
-    const sky = DAY.sky.clone().lerp(NIGHT.sky, night).lerp(SUNSET_SKY, golden * 0.85).lerp(RAIN_SKY, this.ambient.rainAmount * (1 - night) * 0.7);
+    // Rain darkens everything: a heavy grey sky, dim light. A thunderstorm is darker still.
+    const rain = this.ambient.rainAmount;
+    const gloom = rain * (this.ambient.stormy ? 1 : 0.7);
+    const sky = DAY.sky.clone().lerp(NIGHT.sky, night).lerp(SUNSET_SKY, golden * 0.85).lerp(this.ambient.stormy ? STORM_SKY : RAIN_SKY, rain * (1 - night) * 0.9);
     (this.worldScene.background as THREE.Color).copy(sky);
     this.worldScene.fog!.color.copy(sky);
-    this.sun.intensity = (DAY.sun + (NIGHT.sun - DAY.sun) * night) * (1 - this.ambient.rainAmount * 0.35);
+    this.sun.intensity = (DAY.sun + (NIGHT.sun - DAY.sun) * night) * (1 - gloom * 0.7);
     this.sun.color.set(0xffc98a).lerp(new THREE.Color(0x9fb4ff), night).lerp(SUNSET_LIGHT, golden);
-    this.hemi.intensity = DAY.hemi + (NIGHT.hemi - DAY.hemi) * night;
-    r.toneMappingExposure = DAY.exposure + (NIGHT.exposure - DAY.exposure) * night;
+    this.hemi.intensity = (DAY.hemi + (NIGHT.hemi - DAY.hemi) * night) * (1 - gloom * 0.35);
+    r.toneMappingExposure = (DAY.exposure + (NIGHT.exposure - DAY.exposure) * night) * (1 - gloom * 0.28);
     // A lightning flash lights up the whole world for a moment.
     if (this.lightning > 0.01) {
       this.hemi.intensity += this.lightning * 2.5;
       r.toneMappingExposure += this.lightning * 0.9;
       (this.worldScene.background as THREE.Color).lerp(LIGHTNING_SKY, this.lightning * 0.8);
     }
-    this.world.windowMaterial.emissiveIntensity = 0.4 + night * 2.2;
+    this.world.windowMaterial.emissiveIntensity = 0.4 + Math.max(night, gloom * 0.6) * 2.2;
     for (const cloud of this.clouds) cloud.visible = night < 0.6;
     for (const beam of this.world.beams) beam.visible = night > 0.25;
 
@@ -5861,7 +6063,8 @@ export class Game {
     this.sun.position.copy(snapped).add(SUN_OFFSET);
 
     // Hand the closest lamps and fires the real point lights.
-    const lit = night > 0.05;
+    // Lamps come on at night, and on dark rainy days too.
+    const lit = night > 0.05 || gloom > 0.4;
     const sources: LightSource[] = lit
       ? this.world.lights
           .map((l) => ({ l, d: (l.x - p.x) ** 2 + (l.z - p.z) ** 2 }))
@@ -5881,7 +6084,7 @@ export class Game {
       light.color.setHex(s.color);
       light.distance = s.range;
       const flicker = s.flicker ? 0.85 + Math.sin(this.now / 70 + i) * 0.1 + Math.random() * 0.08 : 1;
-      light.intensity = s.intensity * night * flicker;
+      light.intensity = s.intensity * Math.max(night, gloom * 0.6) * flicker;
     });
     this.playerLight.position.set(p.x, 2.2, p.z);
     // The Lantern trinket lights up much more around you at night.
@@ -6300,6 +6503,7 @@ export class Game {
     if (p.isSailing) {
       // White foam behind the boat when it's moving.
       const pace = p.sailPace;
+      this.updateSeaTreasure();
       if (pace > 0.2 && this.now >= this.nextWakeAt) {
         this.nextWakeAt = this.now + 70;
         const bx = p.pos.x - p.facing.x * 1.1;
@@ -6327,6 +6531,16 @@ export class Game {
       this.toast(isl ? `🏝 Ahoy! You landed on ${isl.name}.` : "🏝 Back on dry land!", 2400);
       return;
     }
+    // Swimming: your boat comes to you, right where you are.
+    if (p.swimming && this.boatFits(p.pos.x, p.pos.z)) {
+      p.swimming = false;
+      p.setSailing(true);
+      p.syncModel();
+      playSpin();
+      this.juice.burst(this.worldScene, p.pos.x, -0.2, p.pos.z, [0xffffff, 0xbfe6ff], 18, 3, 0.3, 6);
+      this.toast("⛵ You climbed into your boat!", 2000);
+      return;
+    }
     if (p.elevation > 0.5 || p.isRiding) {
       this.toast(p.isRiding ? "Hop off your horse (R) first, then press B at the beach." : "Go down to the beach to launch your boat.", 2400);
       return;
@@ -6348,6 +6562,266 @@ export class Game {
     this.juice.burst(this.worldScene, sea.x, -0.2, sea.z, [0xffffff, 0xbfe6ff], 18, 3, 0.3, 6);
     this.toast(this.sailTip ? "⛵ Off you go!" : "⛵ Ahoy! Steer with WASD (or the arrow keys). Sail up to a beach and press B to get out. M shows the map.", this.sailTip ? 1500 : 6000);
     this.sailTip = true;
+  }
+
+  // --- Treasure at sea: barrels, bottles and rare chests float out on the water ---
+
+  private seaLoot: { kind: "barrel" | "bottle" | "chest"; mesh: THREE.Group; x: number; z: number; born: number }[] = [];
+  private nextLootCheck = 0;
+
+  private static readonly BOTTLE_NOTES = [
+    "\"Ahoy! The Shadow King fears those who beat all four Guardians...\"",
+    "\"Dive past danger! A roll (Q) at the right moment means no damage.\"",
+    "\"Five quick hits in a row and the coins come rolling in.\"",
+    "\"Captain Barnacle's map: the far isles hide the richest dungeons.\"",
+    "\"If lost at sea, press J. The warp stones always find their way home.\"",
+    "\"Hold Space to charge your sword... then let go and SPIN!\"",
+    "\"Storms bring giants. Giants bring treasure.\"",
+  ];
+
+  private buildLoot(kind: "barrel" | "bottle" | "chest"): THREE.Group {
+    const g = new THREE.Group();
+    if (kind === "barrel") {
+      const wood = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.75, 14), mat(0x8a5a32));
+      wood.rotation.z = Math.PI / 2;
+      g.add(wood);
+      for (const x of [-0.24, 0, 0.24]) {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.03, 6, 18), mat(0x4a4a4e, { metalness: 0.5 }));
+        band.rotation.y = Math.PI / 2;
+        band.position.x = x;
+        g.add(band);
+      }
+    } else if (kind === "bottle") {
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.42, 12), mat(0x5ac890, { transparent: true, opacity: 0.7, emissive: 0x2a8a5a, emissiveIntensity: 0.4 }));
+      glass.rotation.z = Math.PI / 2.6;
+      g.add(glass);
+      const paper = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.3, 8), mat(0xf4ead0));
+      paper.rotation.z = Math.PI / 2.6;
+      g.add(paper);
+      const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 8), mat(0xb08050));
+      cork.position.set(0.24, 0.12, 0);
+      cork.rotation.z = Math.PI / 2.6;
+      g.add(cork);
+    } else {
+      g.add(boxMesh(0.8, 0.45, 0.55, 0x7a4a26, 0, -0.1, 0));
+      g.add(boxMesh(0.84, 0.18, 0.59, 0xd6a832, 0, 0.32, 0));
+      g.add(boxMesh(0.14, 0.16, 0.06, 0xffe07a, 0, 0.18, 0.29, { emissive: 0xffc83a, emissiveIntensity: 0.6 }));
+    }
+    // A golden glint above it so you can spot it from far away.
+    const glint = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), mat(0xffe07a, { emissive: 0xffd040, emissiveIntensity: 1.6 }));
+    glint.name = "glint";
+    glint.position.y = 1.1;
+    g.add(glint);
+    return g;
+  }
+
+  private updateSeaTreasure() {
+    const p = this.player;
+    const now = this.now;
+    // Every few seconds: drop far-away treasure, and float new treasure out ahead.
+    if (now >= this.nextLootCheck) {
+      this.nextLootCheck = now + 2500;
+      this.seaLoot = this.seaLoot.filter((l) => {
+        if (distance(l.x, l.z, p.pos.x, p.pos.z) < 90) return true;
+        this.worldScene.remove(l.mesh);
+        return false;
+      });
+      if (this.seaLoot.length < 6) {
+        for (let tries = 0; tries < 12; tries++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 22 + Math.random() * 30;
+          const x = p.pos.x + Math.sin(a) * r;
+          const z = p.pos.z + Math.cos(a) * r;
+          if (!this.boatFits(x, z) || !this.boatFits(x + 2, z) || !this.boatFits(x - 2, z)) continue;
+          const roll = Math.random();
+          const kind = roll < 0.06 ? "chest" : roll < 0.3 ? "bottle" : "barrel";
+          const mesh = this.buildLoot(kind);
+          mesh.position.set(x, -0.25, z);
+          this.worldScene.add(mesh);
+          this.seaLoot.push({ kind, mesh, x, z, born: now });
+          break;
+        }
+      }
+    }
+    // Bob on the waves, and get picked up when the boat sails into it.
+    this.seaLoot = this.seaLoot.filter((l) => {
+      const t = (now - l.born) / 1000;
+      l.mesh.position.y = -0.25 + Math.sin(t * 1.8 + l.x) * 0.06;
+      l.mesh.rotation.y = t * 0.4;
+      const glint = l.mesh.getObjectByName("glint");
+      if (glint) {
+        glint.rotation.y = t * 3;
+        glint.position.y = 1.1 + Math.sin(t * 3) * 0.12;
+      }
+      if (distance(l.x, l.z, p.pos.x, p.pos.z) > 1.6) return true;
+      this.worldScene.remove(l.mesh);
+      this.collectSeaLoot(l.kind, l.x, l.z);
+      return false;
+    });
+  }
+
+  private collectSeaLoot(kind: "barrel" | "bottle" | "chest", x: number, z: number) {
+    this.daily("seaLoot");
+    const boost = this.coinBoost();
+    const coins = (kind === "chest" ? randomBetween(120, 200) : kind === "bottle" ? randomBetween(30, 60) : randomBetween(8, 25)) * boost;
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.floatText(`+${coins} coins`, x, 1.6, z, "#ffe08a", 0, kind === "chest" ? 22 : 16);
+    this.juice.burst(this.worldScene, x, 0.2, z, [0xffe08a, 0xffffff, 0x9fe8ff], kind === "chest" ? 40 : 16, kind === "chest" ? 5 : 3, 0.3);
+    this.juice.twinkle(this.worldScene, x, 0.5, z, 0xffd23a, 12);
+    playPop(true);
+    if (kind === "chest") {
+      this.juice.shake(0.4);
+      playQuestComplete();
+      const got = this.gainMaterials([["diamond", 0.5, 1, 1], ["starShard", 0.6, 1, 2], ["emerald", 0.8, 1, 3], ["gold", 1, 2, 4]], x, z);
+      this.toast(`💰 SUNKEN TREASURE! +${coins} coins${got.length ? ` and ${got.join(", ")}` : ""}!`, 5000, "#ffe08a");
+    } else if (kind === "bottle") {
+      const note = Game.BOTTLE_NOTES[Math.floor(Math.random() * Game.BOTTLE_NOTES.length)];
+      this.toast(`🍾 A message in a bottle! ${note} (+${coins} coins)`, 6000, "#bfffe0");
+    } else {
+      const got = this.gainMaterials([["shell", 0.6, 1, 3], ["wood", 0.5, 2, 4], ["iron", 0.25, 1, 2], ["apple", 0.3, 1, 2]], x, z);
+      this.toast(`🛢 A floating barrel! +${coins} coins${got.length ? `, ${got.join(", ")}` : ""}`, 2800, "#ffe08a");
+    }
+  }
+
+  // --- Daily challenges: three goals a day, shown in a little box on the left ---
+
+  private dailyEl?: HTMLDivElement;
+  private dailyShown = "";
+
+  /** Count something toward today's challenges, and celebrate any that this finishes. */
+  private daily(kind: DailyKind, amount = 1) {
+    const { finished, allDone } = addDaily(kind, amount);
+    for (const c of finished) {
+      const coins = c.reward * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      playQuestComplete();
+      this.juice.twinkle(this.scene, this.player.pos.x, 1, this.player.pos.z, 0xffe08a, 16);
+      this.toast(`🏆 DAILY CHALLENGE DONE: ${c.text}! +${coins} coins`, 4500, "#ffe08a");
+    }
+    if (allDone) {
+      const bonus = 200 * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), bonus));
+      this.inventory = { ...this.inventory, goldenApple: this.inventory.goldenApple + 1 };
+      this.juice.burst(this.scene, this.player.pos.x, 0.8, this.player.pos.z, [0xffe08a, 0xffffff, 0x9fe8ff], 40, 4.5, 0.3, 2);
+      window.setTimeout(() => this.toast(`🌟 ALL 3 DAILY CHALLENGES DONE! +${bonus} coins and a Golden Apple! New challenges tomorrow.`, 6000, "#ffe08a"), 2500);
+    }
+  }
+
+  private updateDailyBox() {
+    if (!this.dailyEl) {
+      this.dailyEl = document.createElement("div");
+      Object.assign(this.dailyEl.style, {
+        position: "fixed", left: "8px", top: "96px", zIndex: "20", pointerEvents: "none", maxWidth: "250px",
+        background: "rgba(20,28,24,.62)", border: "1px solid rgba(255,224,138,.5)", borderRadius: "8px", padding: "5px 9px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", fontSize: "12px", lineHeight: "1.45", color: "#fff6d8",
+      });
+      document.body.appendChild(this.dailyEl);
+    }
+    const hide = this.area !== "world" || !!this.titleEl;
+    this.dailyEl.style.display = hide ? "none" : "block";
+    if (hide) return;
+    const list = dailyChallenges();
+    const html = `<div style="color:#ffe08a;font-weight:900">🏆 TODAY'S CHALLENGES</div>` + list.map((c) =>
+      `<div style="${c.done ? "color:#9fe8a0;text-decoration:line-through" : ""}">${c.done ? "✅" : c.emoji} ${c.text} ${c.done ? "" : `<b style="color:#ffe08a">${c.kind.endsWith("Seconds") ? Math.floor(c.have) : c.have}/${c.goal}</b>`}</div>`).join("");
+    if (html !== this.dailyShown) {
+      this.dailyShown = html;
+      this.dailyEl.innerHTML = html;
+    }
+  }
+
+  // --- The aquarium: a big fish tank in every house you build. F puts a fish in. ---
+
+  private aquarium?: { group: THREE.Group; fish: Array<{ mesh: THREE.Group; phase: number; speed: number; y: number }>; x: number; z: number; len: number };
+  private static readonly AQUARIUM_KEY = "greenmeadowAquarium";
+  private static readonly AQUARIUM_MAX = 16;
+  private static readonly FISH_COLORS = [0xff8a2a, 0x3a9aff, 0xffd23a, 0xff5a9a, 0x5ad89a, 0xb05aff, 0xffffff, 0xff3a3a];
+
+  private aquariumCount(): number {
+    return Math.max(0, Number(localStorage.getItem(Game.AQUARIUM_KEY) ?? "0") || 0);
+  }
+
+  private buildFish(color: number): THREE.Group {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), mat(color, { roughness: 0.4 }));
+    body.scale.set(0.55, 0.8, 1.3);
+    g.add(body);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 6), mat(color));
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.z = -0.15;
+    tail.scale.x = 0.3;
+    g.add(tail);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), mat(0x101010));
+    eye.position.set(0.045, 0.02, 0.07);
+    g.add(eye);
+    return g;
+  }
+
+  /** The tank: along the left wall, on a wooden stand, with sand, plants and bubbles. */
+  private buildAquarium(room: InteriorRoom): NonNullable<Game["aquarium"]> {
+    const len = room.rows >= 9 ? 1.8 : 2.0;
+    const x = 0.55;
+    const z = room.rows / 2 + 0.4;
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.add(boxMesh(0.8, 0.45, len + 0.1, 0x6b4226, 0, 0, 0)); // stand
+    g.add(boxMesh(0.7, 0.08, len, 0xe8d4a0, 0, 0.45, 0)); // sand
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.85, len), mat(0x9ad8f0, { transparent: true, opacity: 0.28, roughness: 0.05, emissive: 0x1a4a6a, emissiveIntensity: 0.5 }));
+    glass.position.y = 0.45 + 0.425;
+    glass.userData.noOcclusion = true;
+    g.add(glass);
+    g.add(boxMesh(0.78, 0.06, len + 0.06, 0x3a3a3e, 0, 1.3, 0)); // lid
+    for (const pz of [-len / 2 + 0.3, 0.1, len / 2 - 0.35]) {
+      for (let i = 0; i < 3; i++) {
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.35 + i * 0.1, 5), mat(i % 2 ? 0x3a9a4a : 0x5ac85a));
+        leaf.position.set((i - 1) * 0.07, 0.65 + i * 0.05, pz + (i - 1) * 0.04);
+        g.add(leaf);
+      }
+    }
+    g.add(boxMesh(0.16, 0.12, 0.2, 0xd88a6a, 0.12, 0.49, -0.2)); // a little castle
+    g.add(boxMesh(0.08, 0.1, 0.08, 0xd88a6a, 0.12, 0.61, -0.2));
+    room.group.add(g);
+    room.collision.add(x, z, 0.8, len + 0.1);
+    const tank: NonNullable<Game["aquarium"]> = { group: g, fish: [], x, z, len };
+    const count = Math.min(Game.AQUARIUM_MAX, this.aquariumCount());
+    for (let i = 0; i < count; i++) this.addFishToTank(tank, i);
+    return tank;
+  }
+
+  private addFishToTank(tank: NonNullable<Game["aquarium"]>, i: number) {
+    const mesh = this.buildFish(Game.FISH_COLORS[i % Game.FISH_COLORS.length]);
+    tank.group.add(mesh);
+    tank.fish.push({ mesh, phase: Math.random() * Math.PI * 2, speed: 0.5 + Math.random() * 0.6, y: 0.62 + Math.random() * 0.5 });
+  }
+
+  private updateAquarium(dt: number) {
+    const tank = this.aquarium;
+    if (!tank) return;
+    const t = this.now / 1000;
+    // The fish swim up and down the tank, turning at the ends.
+    for (const f of tank.fish) {
+      f.phase += dt * f.speed;
+      const along = Math.sin(f.phase) * (tank.len / 2 - 0.2);
+      const going = Math.cos(f.phase) >= 0 ? 1 : -1;
+      f.mesh.position.set(Math.sin(f.phase * 1.7) * 0.18, f.y + Math.sin(t * 2 + f.phase) * 0.04, along);
+      f.mesh.rotation.y = going > 0 ? 0 : Math.PI;
+      f.mesh.children[1].rotation.y = Math.sin(t * 12 + f.phase) * 0.5;
+    }
+    const p = this.player;
+    const near = distance(p.pos.x, p.pos.z, tank.x, tank.z) < 1.7;
+    if (!near) return;
+    const inTank = this.aquariumCount();
+    const fish = this.inventory.fish;
+    this.setMessage(fish > 0
+      ? `🐠 Your aquarium has ${inTank} fish. Press F to put a fish in (you have ${fish}).`
+      : `🐠 Your aquarium has ${inTank} fish. Catch fish with your fishing rod and bring them here!`, 300);
+    if (this.input.justPressed("KeyF") && fish > 0) {
+      this.inventory = { ...this.inventory, fish: fish - 1 };
+      localStorage.setItem(Game.AQUARIUM_KEY, String(inTank + 1));
+      if (tank.fish.length < Game.AQUARIUM_MAX) this.addFishToTank(tank, tank.fish.length);
+      playPop();
+      this.juice.twinkle(this.scene, tank.x, 1.1, tank.z, 0x9ad8ff, 10);
+      this.toast(inTank + 1 === Game.AQUARIUM_MAX ? "🐠 Your aquarium is FULL of fish! What a sight!" : `🐠 Splash! ${inTank + 1} fish in your aquarium.`, 2000, "#bfe6ff");
+    }
   }
 
   // --- Thunderstorms: lightning flashes, then the thunder rolls in ---
@@ -6430,6 +6904,7 @@ export class Game {
 
   private updateOverlays() {
     this.updateBossBar();
+    this.updateDailyBox();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.floats = this.floats.filter((f) => {
       const age = this.now - f.born;
@@ -6462,6 +6937,130 @@ export class Game {
     const h = this.minimapWrap.clientHeight;
     this.minimapMarker.style.left = `${((this.player.pos.x - r.x) / r.w) * w}px`;
     this.minimapMarker.style.top = `${((this.player.pos.z - r.y) / r.h) * h}px`;
+    // The treasure's X, when it's on the part of the world the map is showing.
+    if (!this.treasureMarker) {
+      this.treasureMarker = document.createElement("div");
+      this.treasureMarker.textContent = "✖";
+      Object.assign(this.treasureMarker.style, { position: "absolute", color: "#ff3a3a", fontWeight: "900", fontSize: "14px", lineHeight: "1", transform: "translate(-50%,-50%)", textShadow: "0 0 3px #fff, 0 0 6px #fff", pointerEvents: "none" });
+      this.minimapWrap.appendChild(this.treasureMarker);
+    }
+    const t = this.treasure;
+    const onMap = !!t && t.x >= r.x && t.x <= r.x + r.w && t.z >= r.y && t.z <= r.y + r.h;
+    this.treasureMarker.style.display = onMap ? "block" : "none";
+    if (t && onMap) {
+      this.treasureMarker.style.left = `${((t.x - r.x) / r.w) * w}px`;
+      this.treasureMarker.style.top = `${((t.z - r.y) / r.h) * h}px`;
+      this.treasureMarker.style.fontSize = this.mapMode === "big" ? "26px" : "14px";
+    }
+  }
+
+  // --- Treasure hunts: an X on the map, a beam of light, and a chest to dig up ---
+
+  private treasure?: { x: number; z: number; island: string };
+  private treasureMarker?: HTMLDivElement;
+  private treasureBeam?: THREE.Group;
+  private nextTreasureAt = 20_000;
+  private digging?: { mesh: THREE.Group; x: number; z: number; born: number };
+  private static readonly TREASURE_KEY = "greenmeadowTreasure";
+
+  /** Pick a spot of open grass on a random island for the next treasure. */
+  private pickTreasureSpot(): { x: number; z: number; island: string } | undefined {
+    const exclusions = getOpenGroundExclusions();
+    for (let tries = 0; tries < 80; tries++) {
+      const isl = ISLANDS[Math.floor(Math.random() * ISLANDS.length)];
+      const a = Math.random() * Math.PI * 2;
+      const k = Math.sqrt(Math.random()) * 0.7;
+      const x = Math.floor(isl.x + Math.sin(a) * isl.radiusX * k) + 0.5;
+      const z = Math.floor(isl.y + Math.cos(a) * isl.radiusY * k) + 0.5;
+      if (!isOpenGround(Math.floor(x), Math.floor(z), exclusions) || this.collision.hits(x, z, 0.7)) continue;
+      return { x, z, island: isl.name };
+    }
+    return undefined;
+  }
+
+  private showTreasure(t: { x: number; z: number; island: string }) {
+    this.treasure = t;
+    const g = new THREE.Group();
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xffd84a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, 36, 16, 1, true), beamMat);
+    beam.position.y = 18;
+    beam.name = "beam";
+    g.add(beam);
+    // A big red X painted on the ground.
+    for (const r of [Math.PI / 4, -Math.PI / 4]) {
+      const bar = boxMesh(1.5, 0.04, 0.3, 0xd8282a, 0, 0.01, 0);
+      bar.rotation.y = r;
+      bar.castShadow = false;
+      g.add(bar);
+    }
+    g.position.set(t.x, 0, t.z);
+    this.worldScene.add(g);
+    this.treasureBeam = g;
+  }
+
+  private updateTreasure() {
+    const p = this.player;
+    const now = this.now;
+    if (!this.treasure && !this.digging && now >= this.nextTreasureAt) {
+      // Keep the same treasure between visits, so a hunt you started is still there.
+      let t: { x: number; z: number; island: string } | undefined;
+      try {
+        const saved = JSON.parse(localStorage.getItem(Game.TREASURE_KEY) ?? "null") as { x: number; z: number; island: string } | null;
+        if (saved && typeof saved.x === "number" && isIslandTile(Math.floor(saved.x), Math.floor(saved.z))) t = saved;
+      } catch {
+        // A broken save: just pick a new spot.
+      }
+      t ??= this.pickTreasureSpot();
+      if (!t) {
+        this.nextTreasureAt = now + 30_000;
+        return;
+      }
+      localStorage.setItem(Game.TREASURE_KEY, JSON.stringify(t));
+      this.showTreasure(t);
+      this.toast(`🗺 A TREASURE MAP! X marks the spot on ${t.island}. Look for the ✖ on your map (M) and on the warp map (J), and follow the golden light!`, 7000, "#ffe08a");
+    }
+    if (this.treasureBeam) {
+      const beam = this.treasureBeam.getObjectByName("beam") as THREE.Mesh | undefined;
+      if (beam) (beam.material as THREE.MeshBasicMaterial).opacity = 0.16 + Math.sin(now / 400) * 0.08;
+    }
+    // Walk onto the X: dig it up!
+    const t = this.treasure;
+    if (t && !p.isSailing && !p.swimming && distance(p.pos.x, p.pos.z, t.x, t.z) < 0.9) {
+      this.treasure = undefined;
+      localStorage.removeItem(Game.TREASURE_KEY);
+      if (this.treasureBeam) this.worldScene.remove(this.treasureBeam);
+      this.treasureBeam = undefined;
+      const chest = this.buildLoot("chest");
+      chest.position.set(t.x, -0.6, t.z);
+      this.worldScene.add(chest);
+      this.digging = { mesh: chest, x: t.x, z: t.z, born: now };
+      this.juice.burst(this.worldScene, t.x, 0.2, t.z, [0x8a6a4a, 0xc8a070, 0xe8d8b0], 18, 3, 0.26, 7);
+      this.juice.shake(0.3);
+      playPickaxe();
+    }
+    // The chest rises up out of the ground, then bursts open.
+    const d = this.digging;
+    if (d) {
+      const k = Math.min(1, (now - d.born) / 1200);
+      d.mesh.position.y = -0.6 + k * 0.9;
+      d.mesh.rotation.y = k * Math.PI * 2;
+      if (k >= 1) {
+        this.worldScene.remove(d.mesh);
+        this.digging = undefined;
+        const coins = randomBetween(100, 180) * this.coinBoost();
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+        const got = this.gainMaterials([["diamond", 0.35, 1, 1], ["emerald", 0.7, 1, 3], ["gold", 0.9, 2, 5], ["goldenApple", 0.3, 1, 1]], d.x, d.z);
+        this.floatText(`+${coins} coins`, d.x, 2.2, d.z, "#ffe08a", 0, 22);
+        this.juice.burst(this.worldScene, d.x, 0.6, d.z, [0xffe08a, 0xffffff, 0xffc030], 44, 5, 0.32);
+        this.juice.shake(0.45);
+        playQuestComplete();
+        const found = Number(localStorage.getItem("greenmeadowTreasuresFound") ?? "0") + 1;
+        localStorage.setItem("greenmeadowTreasuresFound", String(found));
+        this.daily("treasure");
+        this.toast(`💰 YOU FOUND THE TREASURE! +${coins} coins${got.length ? `, ${got.join(", ")}` : ""}! (Treasures found: ${found}) A new map will turn up soon...`, 6000, "#ffe08a");
+        this.nextTreasureAt = now + 60_000;
+      }
+    }
   }
 }
 
