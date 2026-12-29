@@ -5,6 +5,7 @@ import { Juice } from "./juice";
 import { SkyShow } from "../world/skyshow";
 import { Underwater, type CatchKind } from "../world/underwater";
 import { Kraken } from "../world/kraken";
+import { buildGriffin } from "../render/griffin";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
 import { restoreClock, setTimeOfDay } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
@@ -1667,6 +1668,7 @@ export class Game {
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
     this.placeEndlessCave();
+    this.placeGriffinPerch();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2252,6 +2254,7 @@ export class Game {
 
   private get activeCollision(): Collision {
     if (this.area === "world" && this.player?.isSailing) return this.seaCollision;
+    if (this.area === "world" && this.player?.isFlying) return this.skyCollision;
     return this.area === "interior" && this.interior ? this.interior.room.collision : this.collision;
   }
 
@@ -2405,8 +2408,10 @@ export class Game {
   private update(dt: number) {
     const now = this.now;
     const input = this.input;
-    // Fighting the Kraken from your boat: Space fires the cannon.
-    if (this.kraken && this.player.isSailing && input.justPressed("Space")) {
+    // The griffin: E by its perch to fly; E in the sky to land.
+    if (this.area === "world" && input.justPressed("KeyE") && this.updateGriffinKey()) input.consume("KeyE");
+    // On your boat, Space fires the cannon (at the Kraken if it's there).
+    if (this.player.isSailing && input.justPressed("Space")) {
       input.consume("Space");
       this.fireCannon();
     }
@@ -2462,10 +2467,15 @@ export class Game {
     const before = { x: this.player.pos.x, z: this.player.pos.z };
     // Hold Shift to run (outside); a quick tap jumps instead.
     this.player.sprint = this.area === "world" && this.player.isRunHeld(now) ? 1.6 : 1;
-    this.player.elevation = this.player.isSailing ? 0 : this.heightAt(before.x, before.z, this.player.elevation);
+    if (this.player.isFlying) {
+      // High in the sky on the griffin (gliding down when you land).
+      const want = this.griffinLanding ? this.heightAt(before.x, before.z, 0) : Game.FLY_HEIGHT;
+      this.flyHeight += (want - this.flyHeight) * Math.min(1, dt * 1.6);
+      this.player.elevation = this.flyHeight;
+    } else this.player.elevation = this.player.isSailing ? 0 : this.heightAt(before.x, before.z, this.player.elevation);
     // In the sea or the pond (and not in the boat): swimming.
     const wet = (x: number, z: number) => isWaterTile(Math.floor(x), Math.floor(z)) || isPondWater(Math.floor(x), Math.floor(z));
-    this.player.swimming = this.area === "world" && !this.player.isSailing && wet(this.player.pos.x, this.player.pos.z);
+    this.player.swimming = this.area === "world" && !this.player.isSailing && !this.player.isFlying && wet(this.player.pos.x, this.player.pos.z);
     this.swimOK = this.area === "world" && !this.player.isRiding;
     const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
     this.swimOK = false;
@@ -2867,7 +2877,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29m";
+    const VERSION = "2026-12-29n";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2878,6 +2888,8 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🦅 <b>RIDE A GRIFFIN!</b> Find its perch near the Starter Village and press E to fly high over the islands. Press E over dry land to land<br>
+      💣 <b>Boat cannon:</b> press Space on your boat to fire a cannonball any time<br>
       🐙 <b>THE KRAKEN!</b> A giant sea monster rises at night while you sail. Press SPACE to fire your cannon, and dodge the red rings!<br>
       🕳 <b>THE ENDLESS CAVE!</b> Near the Starter Village. Beat every monster on a floor, then take the stairs down. It gets harder every floor. How deep can you go?<br>
       ⚡ <b>Lightning</b> strikes trees and buildings in thunderstorms (houses and lighthouses have lightning rods, and nothing gets destroyed), and the rain is faster and more real<br>
@@ -5157,6 +5169,8 @@ export class Game {
   /** A monster hit you: armor never stops a hit, but it makes it hurt less. */
   private hurtPlayer(damage: number, fromX: number, fromZ: number) {
     const p = this.player;
+    // Up in the sky on the griffin, monsters can't reach you.
+    if (p.isFlying) return;
     const suit = wornSuit();
     // How much less a hit hurts: from your armor, the Dragon Scale Charm, and a full matching set.
     const less = this.armorProtection();
@@ -6099,7 +6113,7 @@ export class Game {
       return this.saveStatus;
     }
     const inside = this.area === "interior" && this.interior;
-    const atSea = !inside && (this.player.isSailing || this.player.swimming);
+    const atSea = !inside && (this.player.isSailing || this.player.swimming || this.player.isFlying);
     const x = inside ? this.interior!.door.returnX : atSea ? this.lastSafePos.x : this.player.pos.x;
     const z = inside ? this.interior!.door.returnZ : atSea ? this.lastSafePos.z : this.player.pos.z;
     this.saveStatus = saveGame(this.registry, { x: x * SAVE_SCALE, y: z * SAVE_SCALE, hp: this.player.hp, kills: this.kills });
@@ -6872,6 +6886,8 @@ export class Game {
     const p = this.player;
     if (p.isSailing && p.isDead) return;
     this.updateKraken();
+    if (this.kraken === undefined) this.updateCannonballs();
+    this.updateGriffinLanding();
     if (p.isSailing) {
       // White foam behind the boat when it's moving.
       const pace = p.sailPace;
@@ -6884,6 +6900,10 @@ export class Game {
       }
     }
     if (!this.input.justPressed("KeyB") || p.isDead) return;
+    if (p.isFlying) {
+      this.toast("Land your griffin first (E over dry land).", 2000);
+      return;
+    }
     if (p.isSailing) {
       const land = this.findSpot((x, z) => this.landFits(x, z), 0.9, 2.6);
       if (!land) {
@@ -6936,6 +6956,91 @@ export class Game {
     this.sailTip = true;
   }
 
+  // --- The griffin: a flying friend on a perch near the Starter Village. E to fly, E to land ---
+
+  private static readonly FLY_HEIGHT = 7;
+  private skyCollision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS });
+  private griffinHome?: { x: number; z: number; model: THREE.Group };
+  private griffinLanding = false;
+  private flyHeight = 0;
+
+  /** Its perch: a rock on open grass near the village (the same spot every time). */
+  private placeGriffinPerch() {
+    const exclusions = getOpenGroundExclusions();
+    const clear = (cx: number, cz: number) => {
+      for (let tz = Math.floor(cz) - 2; tz <= Math.floor(cz) + 2; tz++) for (let tx = Math.floor(cx) - 2; tx <= Math.floor(cx) + 2; tx++) if (!isOpenGround(tx, tz, exclusions)) return false;
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (this.collision.hits(cx + dx, cz + dz, 0.4)) return false;
+      return true;
+    };
+    for (let r = 10; r <= 50; r += 2) {
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2 + Math.PI;
+        const x = Math.floor(DEFAULT_SPAWN.x + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(DEFAULT_SPAWN.y + Math.sin(a) * r) + 0.5;
+        if (!clear(x, z)) continue;
+        const g = new THREE.Group();
+        g.position.set(x, 0, z);
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.9, 0), new THREE.MeshStandardMaterial({ color: 0x8a8a86, flatShading: true, roughness: 0.9 }));
+        rock.scale.set(1.4, 0.45, 1.2);
+        rock.position.y = 0.3;
+        g.add(rock);
+        const griffin = buildGriffin();
+        griffin.root.position.y = 0.55;
+        griffin.wingL.rotation.z = 0.9;
+        griffin.wingR.rotation.z = -0.9;
+        g.add(griffin.root);
+        const sign = textSign("GRIFFIN · press E to fly", 2.6, 0.4, "#5a3a1a", "#ffe8b0");
+        sign.position.set(0, 2.6, 0.6);
+        g.add(sign);
+        this.worldGroup.add(g);
+        this.collision.add(x, z, 1.6, 1.4);
+        this.griffinHome = { x, z, model: g };
+        return;
+      }
+    }
+  }
+
+  /** E pressed outdoors: get on the griffin by its perch, or land it. True if E was used here. */
+  private updateGriffinKey(): boolean {
+    const p = this.player;
+    const home = this.griffinHome;
+    if (p.isDead) return false;
+    if (p.isFlying) {
+      if (this.griffinLanding) return true;
+      if (!this.landFits(p.pos.x, p.pos.z)) {
+        this.setMessage("You can only land over dry, open ground. Fly over an island!", 2200);
+        return true;
+      }
+      this.griffinLanding = true;
+      this.setMessage("Gliding down...", 1500);
+      return true;
+    }
+    if (!home || p.isSailing || p.isRiding || p.swimming || distance(p.pos.x, p.pos.z, home.x, home.z) > 2.6) return false;
+    p.setFlying(true);
+    this.flyHeight = p.elevation;
+    this.griffinLanding = false;
+    home.model.children[1].visible = false;
+    playWhistle();
+    this.juice.burst(this.worldScene, p.pos.x, 1, p.pos.z, [0xf4eee0, 0xc8964a, 0xffe08a], 22, 3, 0.26, 2);
+    this.toast("🦅 Up, up and away! Fly with WASD (or click where to go). Press E over dry land to land.", 5000, "#ffe8b0");
+    return true;
+  }
+
+  /** Finished gliding down: hop off, and the griffin flies home to its perch. */
+  private updateGriffinLanding() {
+    const p = this.player;
+    if (!p.isFlying || !this.griffinLanding || this.flyHeight - this.heightAt(p.pos.x, p.pos.z, 0) > 0.15) return;
+    p.setFlying(false);
+    this.griffinLanding = false;
+    p.elevation = this.heightAt(p.pos.x, p.pos.z, 0);
+    this.lastSafePos = { x: p.pos.x, z: p.pos.z };
+    p.syncModel();
+    if (this.griffinHome) this.griffinHome.model.children[1].visible = true;
+    playPop();
+    const isl = islandAt(p.pos.x, p.pos.z);
+    this.toast(isl ? `🦅 You landed on ${isl.name}! Your griffin flies home to its perch.` : "🦅 You landed! Your griffin flies home.", 3000, "#ffe8b0");
+  }
+
   // --- The Kraken: a giant sea monster that rises at night while you sail. Space fires the cannon! ---
 
   private kraken?: Kraken;
@@ -6944,12 +7049,30 @@ export class Game {
   private nextShotAt = 0;
   private krakenBeatenDay = -1;
   private krakenTip = false;
-  private cannonballs: Array<{ mesh: THREE.Mesh; fx: number; fz: number; born: number }> = [];
+  private cannonballs: Array<{ mesh: THREE.Mesh; fx: number; fz: number; tx: number; tz: number; kraken: boolean; born: number }> = [];
   private krakenBar?: { wrap: HTMLDivElement; fill: HTMLDivElement };
+
+  /** Cannonballs fly in an arc: onto the Kraken's head, or out to sea with a splash. */
+  private updateCannonballs() {
+    const now = this.now;
+    this.cannonballs = this.cannonballs.filter((b) => {
+      const t = (now - b.born) / 650;
+      if (t >= 1) {
+        this.worldScene.remove(b.mesh);
+        const k = this.kraken;
+        if (b.kraken && k && !k.sinking) this.cannonHit(k);
+        else if (!b.kraken) this.juice.burst(this.worldScene, b.tx, 0.1, b.tz, [0xffffff, 0xcfeeff], 14, 3.5, 0.26, 6);
+        return false;
+      }
+      b.mesh.position.set(b.fx + (b.tx - b.fx) * t, 1 + Math.sin(t * Math.PI) * (b.kraken ? 5 : 3) + (b.kraken ? t * 3 : -t), b.fz + (b.tz - b.fz) * t);
+      return true;
+    });
+  }
 
   private updateKraken() {
     const p = this.player;
     const now = this.now;
+    this.updateCannonballs();
     const night = getNightAmount();
     const k = this.kraken;
     if (!k) {
@@ -7003,33 +7126,22 @@ export class Game {
         k.startSlam(this.worldScene, p.pos.x + Math.cos(a) * 3, p.pos.z + Math.sin(a) * 3, now, 1700);
       }
     }
-    // Cannonballs fly in an arc onto the Kraken's head.
-    this.cannonballs = this.cannonballs.filter((b) => {
-      const t = (now - b.born) / 650;
-      if (t >= 1) {
-        this.worldScene.remove(b.mesh);
-        if (this.kraken && !k.sinking) this.cannonHit(k);
-        return false;
-      }
-      b.mesh.position.set(b.fx + (k.x - b.fx) * t, 1 + Math.sin(t * Math.PI) * 5 + t * 3, b.fz + (k.z - b.fz) * t);
-      return true;
-    });
     this.updateKrakenBar(k);
   }
 
   private fireCannon() {
     const k = this.kraken;
     const p = this.player;
-    if (!k || k.sinking || k.rise < 0.6 || this.now < this.nextShotAt) return;
-    if (distance(p.pos.x, p.pos.z, k.x, k.z) > 32) {
-      this.setMessage("Too far! Sail closer to the Kraken to hit it with your cannon.", 1500);
-      return;
-    }
+    if (this.now < this.nextShotAt) return;
     this.nextShotAt = this.now + 700;
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), mat(0x2a2a2e, { metalness: 0.6 }));
     ball.position.set(p.pos.x, 1, p.pos.z);
     this.worldScene.add(ball);
-    this.cannonballs.push({ mesh: ball, fx: p.pos.x, fz: p.pos.z, born: this.now });
+    // At the Kraken if it's up and close enough; otherwise straight ahead, splashing into the sea.
+    const atKraken = !!k && !k.sinking && k.rise > 0.6 && distance(p.pos.x, p.pos.z, k.x, k.z) < 32;
+    const tx = atKraken ? k!.x : p.pos.x + p.facing.x * 14;
+    const tz = atKraken ? k!.z : p.pos.z + p.facing.z * 14;
+    this.cannonballs.push({ mesh: ball, fx: p.pos.x, fz: p.pos.z, tx, tz, kraken: atKraken, born: this.now });
     this.juice.burst(this.worldScene, p.pos.x + p.facing.x * 0.8, 0.9, p.pos.z + p.facing.z * 0.8, [0xffc040, 0xff7a2a, 0x8a8a8a], 12, 3, 0.26, 1);
     this.juice.shake(0.15);
     playHit();

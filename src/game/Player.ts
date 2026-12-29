@@ -5,6 +5,7 @@ import { animateWalk, buildBoat, buildHat, buildHorse, buildItem, buildPerson, b
 import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
 import { SEASON } from "../seasons";
+import { buildGriffin, type GriffinModel } from "../render/griffin";
 
 export const PLAYER_RADIUS = 0.28;
 const SWING_MS = 260;
@@ -477,6 +478,30 @@ export class Player {
     return { attacking: false, spin: false };
   }
 
+  private griffin?: GriffinModel;
+
+  /** Flying on the griffin, high over everything. */
+  get isFlying(): boolean {
+    return !!this.griffin;
+  }
+
+  setFlying(on: boolean) {
+    if (on === !!this.griffin) return;
+    if (on) {
+      this.setRiding(false);
+      this.cancelCharge();
+      this.moveTarget = undefined;
+      this.griffin = buildGriffin();
+      this.rig.root.add(this.griffin.root);
+    } else if (this.griffin) {
+      this.rig.root.remove(this.griffin.root);
+      this.griffin = undefined;
+      this.rig.body.position.y = 0;
+      this.rig.legL.rotation.set(0, 0, 0);
+      this.rig.legR.rotation.set(0, 0, 0);
+    }
+  }
+
   get isRiding(): boolean {
     return !!this.horse;
   }
@@ -484,7 +509,7 @@ export class Player {
   /** Climb onto your horse (true) or hop off (false). */
   setRiding(on: boolean) {
     if (on === !!this.horse) return;
-    if (on && this.boat) return;
+    if (on && (this.boat || this.griffin)) return;
     if (on) {
       this.horse = buildHorse();
       this.rig.root.add(this.horse.root);
@@ -566,7 +591,7 @@ export class Player {
       jumpPressed = now - this.shiftSince < SHIFT_TAP_MS;
       this.shiftSince = undefined;
     }
-    if (this.swimming) jumpPressed = false;
+    if (this.swimming || this.griffin) jumpPressed = false;
     if (jumpPressed && this.jumpY === 0 && !this.isDead) {
       this.jumpVel = JUMP_SPEED * this.jumpBoost;
       this.jumpY = 0.001;
@@ -638,7 +663,7 @@ export class Player {
     }
     // Dodge roll with Q: the way you're walking, or straight ahead.
     let rolled = false;
-    if (input.justPressed("KeyQ") && !this.horse && !this.swimming && this.jumpY === 0 && now - this.rollStart >= ROLL_COOLDOWN) {
+    if (input.justPressed("KeyQ") && !this.horse && !this.griffin && !this.swimming && this.jumpY === 0 && now - this.rollStart >= ROLL_COOLDOWN) {
       const l = Math.hypot(mx, mz);
       this.rollDir = l > 0 ? { x: mx / l, z: mz / l } : { x: this.facing.x, z: this.facing.z };
       this.rollStart = now;
@@ -664,7 +689,7 @@ export class Player {
       this.facing.x = mx;
       this.facing.z = mz;
     }
-    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1) * (this.swimming ? 0.55 : 1);
+    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1) * (this.swimming ? 0.55 : 1) * (this.griffin ? 2.6 : 1);
     const blocked = collision.move(
       this.pos,
       (mx * pace + this.knock.x) * dt,
@@ -686,7 +711,19 @@ export class Player {
     this.walkAmount += ((moving ? 1 : 0) - this.walkAmount) * Math.min(1, dt * 10);
     if (moving) this.walkPhase += dt * 11;
     animateWalk(this.rig, this.walkPhase, this.walkAmount);
-    if (this.horse) {
+    if (this.griffin) {
+      // Riding on its back, wings flapping (faster when you're flying along).
+      const g = this.griffin;
+      const flap = Math.sin(now / (moving ? 110 : 220)) * (moving ? 0.7 : 0.35);
+      g.wingL.rotation.z = flap;
+      g.wingR.rotation.z = -flap;
+      g.root.position.y = Math.sin(now / 300) * 0.08;
+      g.head.rotation.x = Math.sin(now / 500) * 0.08;
+      for (const leg of g.legs) leg.rotation.x = 0.9;
+      this.rig.body.position.y = 0.95 + g.root.position.y;
+      this.rig.legL.rotation.set(-0.5, 0, -0.5);
+      this.rig.legR.rotation.set(-0.5, 0, 0.5);
+    } else if (this.horse) {
       // Sitting in the saddle: legs out to the sides, and the horse trots.
       const trot = Math.sin(this.walkPhase * 0.9);
       this.rig.body.position.y = 0.78 + Math.abs(trot) * 0.08 * this.walkAmount;
@@ -798,7 +835,7 @@ export class Player {
     if (this.heldMesh) this.heldMesh.visible = !this.swimming;
     this.syncModel(spinOffset);
 
-    const attacking = !rolling && !this.swimming && (input.justPressed("Space") || this.attackRequested);
+    const attacking = !rolling && !this.swimming && !this.griffin && (input.justPressed("Space") || this.attackRequested);
     this.attackRequested = false;
     return { attacking, spin, rolled };
   }
