@@ -191,6 +191,27 @@ function buildGround(group: THREE.Group, rng: Rng) {
 
   const isLand = (x: number, y: number) =>
     x >= 0 && y >= 0 && x < WORLD_COLS && y < WORLD_ROWS && kinds[y * WORLD_COLS + x] === Tile.Land;
+  /** Plain ground (not a bridge or a crop field): its corners can be rounded and its color blended. */
+  const roundable = (x: number, y: number) => isLand(x, y) && !isOverWaterBridge(x, y) && !fieldTile(x, y);
+  /** The color at a tile corner: the tiles around it blended together, so the ground has no checkerboard. */
+  const vertexColor = (vx: number, vz: number): THREE.Color => {
+    const out = new THREE.Color(0, 0, 0);
+    const one = new THREE.Color();
+    let n = 0;
+    for (const [tx, tz] of [[vx - 1, vz - 1], [vx, vz - 1], [vx - 1, vz], [vx, vz]]) {
+      if (!roundable(tx, tz)) continue;
+      one.setHex(colors[tz * WORLD_COLS + tx]);
+      out.r += one.r;
+      out.g += one.g;
+      out.b += one.b;
+      n++;
+    }
+    if (!n) {
+      for (const [tx, tz] of [[vx - 1, vz - 1], [vx, vz - 1], [vx - 1, vz], [vx, vz]]) if (isLand(tx, tz)) return out.setHex(colors[tz * WORLD_COLS + tx]);
+      return out.setHex(0x7a8a4a);
+    }
+    return out.multiplyScalar(1 / n);
+  };
 
   const CHUNK = 25;
   const c = new THREE.Color();
@@ -207,18 +228,82 @@ function buildGround(group: THREE.Group, rng: Rng) {
           cols.push(c.r, c.g, c.b);
         }
       };
+      const tri = (a: number[], b: number[], cc: number[], ca: THREE.Color, cb: THREE.Color, ccol: THREE.Color) => {
+        positions.push(...a, ...b, ...cc);
+        normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+        cols.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, ccol.r, ccol.g, ccol.b);
+      };
+      const wall = (x0: number, z0: number, x1: number, z1: number, depth: number, color: number, shade: number) => {
+        // A cliff face from (x0, z0) to (x1, z1), facing outward (to the right of the line, looking down).
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const l = Math.hypot(dx, dz) || 1;
+        quad([[x0, 0, z0], [x0, depth, z0], [x1, depth, z1], [x1, 0, z1]], [-dz / l, 0, dx / l], color, shade);
+      };
       for (let y = cy; y < Math.min(cy + CHUNK, WORLD_ROWS); y++) {
         for (let x = cx; x < Math.min(cx + CHUNK, WORLD_COLS); x++) {
-          if (!isLand(x, y)) continue;
-          const color = colors[y * WORLD_COLS + x];
-          quad([[x, 0, y], [x, 0, y + 1], [x + 1, 0, y + 1], [x + 1, 0, y]], [0, 1, 0], color);
           const bridge = isOverWaterBridge(x, y);
           const side = bridge ? 0x6e4528 : 0x7f5434;
-          const depth = isPondWater(x, y + 1) || isPondWater(x, y - 1) || isPondWater(x + 1, y) || isPondWater(x - 1, y) ? -0.7 : -1.6;
-          if (!isLand(x, y + 1)) quad([[x, 0, y + 1], [x, depth, y + 1], [x + 1, depth, y + 1], [x + 1, 0, y + 1]], [0, 0, 1], side, 0.95);
-          if (!isLand(x, y - 1)) quad([[x + 1, 0, y], [x + 1, depth, y], [x, depth, y], [x, 0, y]], [0, 0, -1], side, 0.8);
-          if (!isLand(x + 1, y)) quad([[x + 1, 0, y + 1], [x + 1, depth, y + 1], [x + 1, depth, y], [x + 1, 0, y]], [1, 0, 0], side, 0.88);
-          if (!isLand(x - 1, y)) quad([[x, 0, y], [x, depth, y], [x, depth, y + 1], [x, 0, y + 1]], [-1, 0, 0], side, 0.88);
+          const nearPond = isPondWater(x, y + 1) || isPondWater(x, y - 1) || isPondWater(x + 1, y) || isPondWater(x - 1, y);
+          const depth = nearPond ? -0.7 : -1.6;
+          if (!isLand(x, y)) {
+            // Water: fill in the inside corners of the coast with a slanted piece, so the shore curves.
+            if (kinds[y * WORLD_COLS + x] === Tile.Pond) continue;
+            const corners: Array<[number, number, number, number]> = [
+              [-1, -1, x, y], [1, -1, x + 1, y], [1, 1, x + 1, y + 1], [-1, 1, x, y + 1],
+            ];
+            for (const [sx, sy, px, pz] of corners) {
+              if (!roundable(x + sx, y) || !roundable(x, y + sy)) continue;
+              const ca = vertexColor(px, pz);
+              const a = [px, 0, pz];
+              const b = [x + 0.5, 0, pz];
+              const d = [px, 0, y + 0.5];
+              // Keep the triangle facing up.
+              if (sx * sy > 0) tri(a, d, b, ca, ca, ca);
+              else tri(a, b, d, ca, ca, ca);
+              // The slanted cliff face, facing out into the water.
+              const [w0, w1] = sx * sy > 0 ? [d, b] : [b, d];
+              wall(w0[0], w0[2], w1[0], w1[2], -1.6, 0x7f5434, 0.86);
+            }
+            continue;
+          }
+          const own = colors[y * WORLD_COLS + x];
+          const flat = bridge || fieldTile(x, y);
+          const center = new THREE.Color().setHex(own);
+          // The tile's four corners, going round: top-left, top-right, bottom-right, bottom-left.
+          // An outside corner with water all round it is cut off, so coasts are smooth instead of stair steps.
+          const cut = (sx: number, sy: number) => !flat && !isLand(x + sx, y) && !isLand(x, y + sy) && !isLand(x + sx, y + sy);
+          const ring: Array<{ p: number[]; c: THREE.Color }> = [];
+          const cornerList: Array<[number, number, number, number]> = [
+            [-1, -1, x, y], [1, -1, x + 1, y], [1, 1, x + 1, y + 1], [-1, 1, x, y + 1],
+          ];
+          for (const [sx, sy, px, pz] of cornerList) {
+            const cc = flat ? center : vertexColor(px, pz);
+            if (cut(sx, sy)) {
+              const mid = cc.clone().lerp(center, 0.5);
+              // Coming in along one edge and leaving along the other, in the same order as the ring.
+              const before = sx === sy ? [px, 0, y + 0.5] : [x + 0.5, 0, pz];
+              const after = sx === sy ? [x + 0.5, 0, pz] : [px, 0, y + 0.5];
+              ring.push({ p: before, c: mid }, { p: after, c: mid });
+            } else ring.push({ p: [px, 0, pz], c: cc });
+          }
+          // Fan from the middle of the tile (going round counter-clockwise when seen from above).
+          const mid = [x + 0.5, 0, y + 0.5];
+          for (let i = 0; i < ring.length; i++) {
+            const a = ring[i];
+            const b = ring[(i + 1) % ring.length];
+            tri(mid, b.p, a.p, center, b.c, a.c);
+          }
+          // Cliff faces where the land meets water (shortened where a corner was cut).
+          const tl = cut(-1, -1), tr = cut(1, -1), br = cut(1, 1), bl = cut(-1, 1);
+          if (!isLand(x, y - 1)) wall(tr ? x + 0.5 : x + 1, y, tl ? x + 0.5 : x, y, depth, side, 0.8);
+          if (!isLand(x + 1, y)) wall(x + 1, br ? y + 0.5 : y + 1, x + 1, tr ? y + 0.5 : y, depth, side, 0.88);
+          if (!isLand(x, y + 1)) wall(bl ? x + 0.5 : x, y + 1, br ? x + 0.5 : x + 1, y + 1, depth, side, 0.95);
+          if (!isLand(x - 1, y)) wall(x, tl ? y + 0.5 : y, x, bl ? y + 0.5 : y + 1, depth, side, 0.88);
+          if (tl) wall(x + 0.5, y, x, y + 0.5, depth, side, 0.84);
+          if (tr) wall(x + 1, y + 0.5, x + 0.5, y, depth, side, 0.84);
+          if (br) wall(x + 0.5, y + 1, x + 1, y + 0.5, depth, side, 0.9);
+          if (bl) wall(x, y + 0.5, x + 0.5, y + 1, depth, side, 0.9);
         }
       }
       if (positions.length === 0) continue;
@@ -242,22 +327,9 @@ function buildGround(group: THREE.Group, rng: Rng) {
   group.add(skirt);
 }
 
-/** Dark edging along paths and white foam on the shore, like the 3D map page. */
+/** Bridge railings and white foam on the shore. */
 function buildEdges(batch: Batcher) {
-  const pathTiles = new Set<number>();
-  for (const p of getVillagePaths()) {
-    for (let y = p.y; y < p.y + p.height; y++) for (let x = p.x; x < p.x + p.width; x++) pathTiles.add(y * WORLD_COLS + x);
-  }
-  const isPath = (x: number, y: number) => pathTiles.has(y * WORLD_COLS + x);
-  for (const key of pathTiles) {
-    const x = key % WORLD_COLS;
-    const y = Math.floor(key / WORLD_COLS);
-    if (isWaterTile(x, y) || isPondWater(x, y)) continue;
-    if (!isPath(x, y - 1)) batch.box(1, 0.05, 0.1, 0x5a3b25, x + 0.5, 0, y + 0.05, { cast: false });
-    if (!isPath(x, y + 1)) batch.box(1, 0.05, 0.1, 0x5a3b25, x + 0.5, 0, y + 0.95, { cast: false });
-    if (!isPath(x - 1, y)) batch.box(0.1, 0.05, 1, 0x5a3b25, x + 0.05, 0, y + 0.5, { cast: false });
-    if (!isPath(x + 1, y)) batch.box(0.1, 0.05, 1, 0x5a3b25, x + 0.95, 0, y + 0.5, { cast: false });
-  }
+  // (Paths blend softly into the grass, so they have no hard dark edge lines.)
   // Railing posts along the bridges and the pier.
   for (let y = 0; y < WORLD_ROWS; y++) {
     for (let x = 0; x < WORLD_COLS; x++) {
@@ -276,10 +348,25 @@ function buildEdges(batch: Batcher) {
       if (!isWaterTile(x, y)) continue;
       const near = land(x - 1, y) || land(x + 1, y) || land(x, y - 1) || land(x, y + 1);
       if (!near || isOverWaterBridge(x - 1, y) || isOverWaterBridge(x + 1, y) || isOverWaterBridge(x, y - 1) || isOverWaterBridge(x, y + 1)) continue;
-      batch.box(0.55 + rng.frac() * 0.3, 0.05, 0.55 + rng.frac() * 0.3, 0xeaf8f6, x + 0.5, -0.3, y + 0.5, { cast: false });
+      // Soft round foam, nudged in toward the land so the patches run together along the shore.
+      let lx = 0;
+      let lz = 0;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (land(x + dx, y + dz)) { lx += dx; lz += dz; }
+      const size = 0.9 + rng.frac() * 0.45;
+      FOAM_MATRIX.compose(
+        new THREE.Vector3(x + 0.5 + lx * 0.12, -0.3, y + 0.5 + lz * 0.12),
+        FOAM_TURN.setFromAxisAngle(FOAM_UP, rng.frac() * Math.PI),
+        new THREE.Vector3(size, 0.05, size * (0.8 + rng.frac() * 0.3)),
+      );
+      batch.add(FOAM_DISC, mat(0xeaf8f6), FOAM_MATRIX, x + 0.5, y + 0.5, false);
     }
   }
 }
+
+const FOAM_DISC = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
+const FOAM_MATRIX = new THREE.Matrix4();
+const FOAM_TURN = new THREE.Quaternion();
+const FOAM_UP = new THREE.Vector3(0, 1, 0);
 
 function buildWater(group: THREE.Group, objects: Partial<WorldObjects>) {
   const seabed = new THREE.Mesh(

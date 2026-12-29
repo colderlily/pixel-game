@@ -13,5 +13,5 @@ html, body {
 }
 
 #app canvas {
-  image-rendering: pixelated;
+  image-rendering: auto;
 }

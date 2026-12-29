@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Input } from "../core/input";
 import type { InventoryItemId } from "../inventory";
-import { animateWalk, buildHat, buildHorse, buildItem, buildPerson, buildShield, type HorseModel, type PersonRig } from "../render/models";
+import { animateWalk, buildBoat, buildHat, buildHorse, buildItem, buildPerson, buildShield, type BoatModel, type HorseModel, type PersonRig } from "../render/models";
 import { playChargeReady, playDeath, playPlayerHurt } from "../sound";
 import type { Collision } from "./collision";
 import { SEASON } from "../seasons";
@@ -356,6 +356,103 @@ export class Player {
     this.swingStart = now;
   }
 
+  // --- Sailing -------------------------------------------------------------
+
+  private boat?: BoatModel;
+  private boatVel = { x: 0, z: 0 };
+  private boatTilt = 0;
+  private boatBob = 0;
+  /** How fast the boat sails at full speed (tiles a second). */
+  sailSpeed = 11;
+
+  get isSailing(): boolean {
+    return !!this.boat;
+  }
+
+  /** How fast the boat is going right now (0 to 1 of full speed). */
+  get sailPace(): number {
+    return Math.min(1, Math.hypot(this.boatVel.x, this.boatVel.z) / this.sailSpeed);
+  }
+
+  /** Climb into your boat (true) or step out of it (false). */
+  setSailing(on: boolean) {
+    if (on === !!this.boat) return;
+    if (on) {
+      this.setRiding(false);
+      this.cancelCharge();
+      this.moveTarget = undefined;
+      this.boat = buildBoat();
+      this.rig.root.add(this.boat.root);
+      this.boatVel = { x: 0, z: 0 };
+      // Sitting on the seat, facing forward.
+      this.rig.body.position.set(0, -0.32, -0.85);
+      this.rig.legL.rotation.set(-1.35, 0, 0);
+      this.rig.legR.rotation.set(-1.35, 0, 0);
+    } else if (this.boat) {
+      this.rig.root.remove(this.boat.root);
+      this.boat = undefined;
+      this.boatTilt = 0;
+      this.rig.body.position.set(0, 0, 0);
+      this.rig.legL.rotation.set(0, 0, 0);
+      this.rig.legR.rotation.set(0, 0, 0);
+      this.rig.root.rotation.z = 0;
+      if (this.heldMesh) this.heldMesh.visible = true;
+    }
+  }
+
+  /** Steering the boat: it speeds up and slows down gently, and turns the way it's going. */
+  private sail(dt: number, now: number, mx: number, mz: number, input: Input, collision: Collision): PlayerActions {
+    const boat = this.boat!;
+    const len = Math.hypot(mx, mz);
+    const want = len ? { x: (mx / len) * this.sailSpeed, z: (mz / len) * this.sailSpeed } : { x: 0, z: 0 };
+    const k = 1 - Math.exp(-dt * (len ? 1.3 : 0.9));
+    this.boatVel.x += (want.x - this.boatVel.x) * k;
+    this.boatVel.z += (want.z - this.boatVel.z) * k;
+    const speed = Math.hypot(this.boatVel.x, this.boatVel.z);
+    // Turn smoothly toward the way you're sailing.
+    let turn = 0;
+    if (speed > 0.3) {
+      const cur = Math.atan2(this.facing.x, this.facing.z);
+      const goal = Math.atan2(this.boatVel.x, this.boatVel.z);
+      let diff = goal - cur;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      turn = diff * Math.min(1, dt * 4);
+      const a = cur + turn;
+      this.facing.x = Math.sin(a);
+      this.facing.z = Math.cos(a);
+    }
+    const blocked = collision.move(this.pos, (this.boatVel.x + this.knock.x) * dt, (this.boatVel.z + this.knock.z) * dt, 0.7, true);
+    if (blocked) {
+      // Bumped the shore: lose most of the speed.
+      this.boatVel.x *= 0.5;
+      this.boatVel.z *= 0.5;
+    }
+    const decay = Math.exp(-dt * 10);
+    this.knock.x *= decay;
+    this.knock.z *= decay;
+    // Rock on the waves, lean into turns, and the sail fills with wind when you go fast.
+    this.boatBob += dt * (2 + speed * 0.15);
+    const pace = this.sailPace;
+    this.boatTilt += (-turn / Math.max(dt, 0.001) * 0.04 - this.boatTilt) * Math.min(1, dt * 3);
+    this.boatTilt = Math.max(-0.25, Math.min(0.25, this.boatTilt));
+    boat.sail.scale.x = 1 + pace * 2.2;
+    boat.sail.rotation.y = 0.15 + pace * 0.1;
+    boat.flag.rotation.y = Math.sin(now / 120) * 0.4;
+    this.rig.armR.rotation.set(-0.6, 0, 0);
+    this.rig.armL.rotation.set(-0.6, 0, 0);
+    if (this.heldMesh) this.heldMesh.visible = false;
+    this.rig.root.visible = now >= this.hurtUntil || Math.floor(now / 80) % 2 === 0;
+    this.rollAngle = 0;
+    this.syncModel();
+    const bob = Math.sin(this.boatBob) * 0.05;
+    this.rig.root.position.y += bob;
+    this.rig.root.rotation.z = this.boatTilt + Math.sin(this.boatBob * 0.7) * 0.04;
+    this.rig.root.rotation.x = Math.sin(this.boatBob * 1.1) * 0.03;
+    input.click = null;
+    return { attacking: false, spin: false };
+  }
+
   get isRiding(): boolean {
     return !!this.horse;
   }
@@ -363,6 +460,7 @@ export class Player {
   /** Climb onto your horse (true) or hop off (false). */
   setRiding(on: boolean) {
     if (on === !!this.horse) return;
+    if (on && this.boat) return;
     if (on) {
       this.horse = buildHorse();
       this.rig.root.add(this.horse.root);
@@ -434,6 +532,7 @@ export class Player {
       const s = Math.sin(this.cameraYaw);
       [mx, mz] = [mx * c + mz * s, -mx * s + mz * c];
     }
+    if (this.boat) return this.sail(dt, now, mx, mz, input, collision);
 
     // Jump with Shift.
     const jumpPressed = input.justPressed("ShiftLeft") || input.justPressed("ShiftRight");

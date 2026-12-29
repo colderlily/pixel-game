@@ -1026,3 +1026,57 @@ export class TreeField {
     }
   }
 }
+
+export interface BoatModel {
+  root: THREE.Group;
+  sail: THREE.Group;
+  flag: THREE.Object3D;
+}
+
+/**
+ * A little wooden sailboat, facing +z like a person does, sized to go on the player's rig
+ * (so it's in the rig's units). The sea is about 0.48 below the rig's feet; the rider sits in the middle.
+ */
+export function buildBoat(): BoatModel {
+  const root = new THREE.Group();
+  const wood = 0x9a6438;
+  const dark = 0x5e3a1e;
+  const trim = 0xe8d8b0;
+  const hull = new THREE.Group();
+  hull.position.y = -0.62;
+  root.add(hull);
+  part(hull, 1.3, 0.32, 2.6, wood, 0, 0.1, 0); // bottom
+  part(hull, 0.16, 0.5, 2.6, dark, 0.66, 0.36, 0); // sides
+  part(hull, 0.16, 0.5, 2.6, dark, -0.66, 0.36, 0);
+  part(hull, 1.46, 0.08, 0.16, trim, 0, 0.62, 1.22); // trim around the top
+  part(hull, 1.46, 0.08, 0.16, trim, 0, 0.62, -1.3);
+  part(hull, 0.08, 0.08, 2.6, trim, 0.72, 0.62, 0);
+  part(hull, 0.08, 0.08, 2.6, trim, -0.72, 0.62, 0);
+  part(hull, 1.3, 0.5, 0.16, dark, 0, 0.36, -1.3); // back
+  // The pointed front.
+  const bowL = part(hull, 0.16, 0.56, 1.05, dark, 0.34, 0.36, 1.62);
+  bowL.rotation.y = -0.55;
+  const bowR = part(hull, 0.16, 0.56, 1.05, dark, -0.34, 0.36, 1.62);
+  bowR.rotation.y = 0.55;
+  const bowFloor = part(hull, 0.8, 0.3, 0.8, wood, 0, 0.12, 1.5);
+  bowFloor.rotation.y = Math.PI / 4;
+  part(hull, 0.12, 0.7, 0.12, trim, 0, 0.5, 2.04); // the tip
+  part(hull, 1.2, 0.1, 0.4, 0xb07a48, 0, 0.42, -0.85); // seat
+  // A bright stripe so you can spot your boat from far away.
+  part(hull, 0.02, 0.12, 2.4, 0xd04a3a, 0.75, 0.42, 0);
+  part(hull, 0.02, 0.12, 2.4, 0xd04a3a, -0.75, 0.42, 0);
+
+  // Mast, boom and sail (in front of the rider).
+  part(root, 0.12, 3.1, 0.12, dark, 0, 0.9, 0.55);
+  const sail = new THREE.Group();
+  sail.position.set(0, 0.9, 0.55);
+  root.add(sail);
+  const stripes = [0xf6efe0, 0xd04a3a, 0xf6efe0, 0xd04a3a, 0xf6efe0];
+  stripes.forEach((c, i) => {
+    const w = 1.7 - i * 0.26;
+    part(sail, 0.05, 0.44, w, c, 0.1, -0.85 + i * 0.44, -w / 2 + 0.05);
+  });
+  part(sail, 0.08, 0.08, 1.8, dark, 0.04, -1.1, -0.85); // boom
+  const flag = part(root, 0.03, 0.22, 0.4, 0xffd23a, 0, 2.5, 0.38);
+  return { root, sail, flag };
+}

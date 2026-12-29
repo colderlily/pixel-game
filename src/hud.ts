@@ -98,7 +98,7 @@ const HOW_TO_USE = [
   "   Some village houses have two floors: climb the stairs on the side to the balcony, and the loft inside.",
   "   Skeletons burn up in the sun unless they're in the shade, and rise again at night.",
   "",
-  "E talk / open / pick up · Q dodge roll · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
+  "E talk / open / pick up · Q dodge roll · B boat · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
 ].join("\n");
 
 export interface InventoryModalState {

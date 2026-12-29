@@ -43,6 +43,10 @@ export interface ShopView {
   compact?: boolean;
   /** Trying something on: the shop slides to the right and the screen stays clear, so you can see yourself. */
   peek?: boolean;
+  /** A picture shown first, before the boxes (the warp stone's map of the islands). */
+  map?: HTMLCanvasElement;
+  /** Words under the picture. */
+  mapLegend?: string;
 }
 
 export interface ShopPopup {
@@ -320,6 +324,19 @@ export function showShop(view: ShopView) {
   const columns = document.createElement("div");
   Object.assign(columns.style, { display: "flex", gap: "20px 24px", flexWrap: "wrap", alignItems: "flex-start" });
   if (view.compact) columns.style.gap = "10px";
+  if (view.map) {
+    const wrap = document.createElement("div");
+    Object.assign(wrap.style, { flex: "0 0 auto", width: "min(46vw, 430px)", background: "#152029", border: "2px solid #756447", borderRadius: "6px", padding: "6px", boxSizing: "border-box" });
+    Object.assign(view.map.style, { width: "100%", height: "auto", display: "block", borderRadius: "4px" });
+    wrap.appendChild(view.map);
+    if (view.mapLegend) {
+      const legend = document.createElement("div");
+      legend.textContent = view.mapLegend;
+      Object.assign(legend.style, { color: "#d8ccaa", fontSize: "11px", marginTop: "5px", lineHeight: "1.5" });
+      wrap.appendChild(legend);
+    }
+    columns.appendChild(wrap);
+  }
   for (const section of view.sections) columns.appendChild(view.compact ? compactSectionBox(section) : sectionBox(section));
   if (view.tabs) {
     // One box at a time; tabs (or ← →) switch between them.

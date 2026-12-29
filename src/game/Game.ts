@@ -1091,6 +1091,10 @@ export class Game {
 
   // Fight feel: sparks, camera shake, hit-stop, critical hits and combos.
   private juice = new Juice();
+  private seaCollision!: Collision;
+  private nextWakeAt = 0;
+  private sailTip = false;
+  private seaLook = { x: 0, z: -3 };
   private shakeVec = new THREE.Vector3();
   private combo = 0;
   private comboUntil = 0;
@@ -1102,10 +1106,12 @@ export class Game {
     installOcclusionFade();
     startMusic();
     // Smooth edges cost a lot on a weak computer, and can only be chosen here, at the start.
-    this.renderer = new THREE.WebGLRenderer({ antialias: !WEAK_DEVICE, powerPreference: "high-performance" });
+    // Smooth edges everywhere (phones and tablets skip it: they're too slow).
+    this.renderer = new THREE.WebGLRenderer({ antialias: !TOUCH, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = WEAK_DEVICE ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+    // Soft shadow edges (not jagged squares).
+    this.renderer.shadowMap.type = WEAK_DEVICE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     // Neutral keeps colors bright and rich (the old filmic look made the grass muddy).
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = DAY.exposure;
@@ -1147,6 +1153,8 @@ export class Game {
       const tz = Math.floor(z);
       return isWaterTile(tx, tz) || isPondWater(tx, tz);
     });
+    // Out at sea in the boat, it's the other way round: land and bridges are what you bump into.
+    this.seaCollision = new Collision({ minX: 0, minZ: 0, maxX: WORLD_COLS, maxZ: WORLD_ROWS }, (x, z) => !isWaterTile(Math.floor(x), Math.floor(z)));
     // Your level (from quests you've finished) decides how tough the monsters are.
     this.shownLevel = playerLevel();
     this.shownSwordLevel = swordLevel();
@@ -1169,6 +1177,7 @@ export class Game {
       top: [
         { label: "🎒 BAG", code: "KeyP" },
         { label: "🗺 MAP", code: "KeyO" },
+        { label: "⛵ BOAT", code: "KeyB" },
         { label: "💾 SAVE", code: "KeyK" },
         { label: "✖ CLOSE", code: "Escape" },
       ],
@@ -2025,6 +2034,7 @@ export class Game {
   }
 
   private get activeCollision(): Collision {
+    if (this.area === "world" && this.player?.isSailing) return this.seaCollision;
     return this.area === "interior" && this.interior ? this.interior.room.collision : this.collision;
   }
 
@@ -2100,7 +2110,7 @@ export class Game {
       this.sun.shadow.map = null;
     };
     if (this.qualityStep === 1) {
-      r.shadowMap.type = THREE.BasicShadowMap;
+      r.shadowMap.type = THREE.PCFShadowMap;
       shadowSize(1024);
     } else if (this.qualityStep === 2) {
       r.setPixelRatio(0.8);
@@ -2200,7 +2210,7 @@ export class Game {
     const before = { x: this.player.pos.x, z: this.player.pos.z };
     // Hold Shift to sprint (outside).
     this.player.sprint = this.area === "world" && input.isDown("ShiftLeft", "ShiftRight") ? 1.6 : 1;
-    this.player.elevation = this.heightAt(before.x, before.z, this.player.elevation);
+    this.player.elevation = this.player.isSailing ? 0 : this.heightAt(before.x, before.z, this.player.elevation);
     const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
     if (rolled) {
       // A puff of dust where you dive.
@@ -2232,7 +2242,8 @@ export class Game {
       this.saveCurrentGame();
     }
     this.keepOnLevel(before);
-    if (this.area === "world") this.keepOutOfWater();
+    if (this.area === "world" && !this.player.isSailing) this.keepOutOfWater();
+    if (this.area === "world") this.updateBoat();
     SLOT_KEYS.forEach((code, index) => {
       if (input.justPressed(code)) this.selectInventoryItem(index);
     });
@@ -2264,7 +2275,7 @@ export class Game {
       "hint",
       this.player.isDead
         ? "You died... Press R to retry"
-        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
+        : "WASD/click move · 1-0/- select · SPACE use (hold to charge sword spin) · E interact · C shield · Q dodge roll · B boat · P inventory · K save · M map · O world map · V camera · N music · wheel zoom",
       { x: 6, y: 42, fontSize: 8, color: this.player.isDead ? "#ff6666" : "#cccccc" },
     );
     if (now > this.dialogueUntil) setHudLineVisible("dialogue", false);
@@ -2356,7 +2367,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-28f";
+    const VERSION = "2026-12-29a";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2366,6 +2377,9 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      ⛵ <b>Your own BOAT!</b> Stand on a beach and press <b>B</b> to sail between the islands (<b>B</b> at a beach to hop out)<br>
+      🗺 <b>Warp map</b>: press <b>J</b> to see every island, with rings where fantasy folk live<br>
+      🌿 <b>Smoother graphics</b>: round beaches, soft blended grass, smooth edges and softer shadows<br>
       💥 <b>Fights hit HARD</b>: damage numbers, sparks, camera shake<br>
       ⭐ <b>Critical hits</b>: sometimes your sword does DOUBLE damage<br>
       ⚡ <b>Combos</b>: keep hitting fast, and every 5 hits in a row pays coins<br>
@@ -5533,8 +5547,9 @@ export class Game {
       return this.saveStatus;
     }
     const inside = this.area === "interior" && this.interior;
-    const x = inside ? this.interior!.door.returnX : this.player.pos.x;
-    const z = inside ? this.interior!.door.returnZ : this.player.pos.z;
+    const atSea = !inside && this.player.isSailing;
+    const x = inside ? this.interior!.door.returnX : atSea ? this.lastSafePos.x : this.player.pos.x;
+    const z = inside ? this.interior!.door.returnZ : atSea ? this.lastSafePos.z : this.player.pos.z;
     this.saveStatus = saveGame(this.registry, { x: x * SAVE_SCALE, y: z * SAVE_SCALE, hp: this.player.hp, kills: this.kills });
     this.knownSaveAt = savedAt();
     this.savedFingerprint = this.progressFingerprint();
@@ -5544,6 +5559,7 @@ export class Game {
 
   private retry() {
     this.transition(() => {
+      this.player.setSailing(false);
       if (this.area === "interior") {
         this.dungeonEnemies = [];
         this.worldScene.add(this.player.rig.root);
@@ -5644,10 +5660,91 @@ export class Game {
         { title: "⭐ STARFALL ISLES", slots: north.map((w) => slot(w, all.indexOf(w))), color: "#b0c8ff" },
       ],
       compact: true,
+      map: this.warpMap(all, folkOf, (w) => questsLeft(w.village ? "main" : w.island) > 0),
+      mapLegend: "📍 You · 🧝🧔🍄🔥💎🪨☁️🌙🧜🍓 = fantasy folk live there · 📜 = quests left · numbers = press that key to warp",
       footer: "✨ = fantasy folk live there (not people) · 📜 = quests left · Tap an island (or press its number) to warp there · B or Esc to cancel",
     });
     setHudLineVisible("prompt", false);
     return true;
+  }
+
+  /** The warp stone's map: every island, with who lives there and where you are. Drawn once each time the menu opens. */
+  private warpMapCache?: { from: string; canvas: HTMLCanvasElement };
+  private warpMap(all: WarpSpot[], folkOf: (w: WarpSpot) => Exclude<Species, "human"> | undefined, hasQuests: (w: WarpSpot) => boolean): HTMLCanvasElement {
+    const where = `${Math.round(this.player.pos.x)},${Math.round(this.player.pos.z)},${this.area}`;
+    if (this.warpMapCache && this.warpMapCache.from === where) return this.warpMapCache.canvas;
+    // Fit the map to where the islands are (not all the empty sea around them).
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const isl of ISLANDS) {
+      x0 = Math.min(x0, isl.x - isl.radiusX - 6);
+      y0 = Math.min(y0, isl.y - isl.radiusY - 6);
+      x1 = Math.max(x1, isl.x + isl.radiusX + 6);
+      y1 = Math.max(y1, isl.y + isl.radiusY + 6);
+    }
+    const W = 860;
+    const k = W / (x1 - x0);
+    const H = Math.round((y1 - y0) * k);
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const g = c.getContext("2d")!;
+    g.imageSmoothingEnabled = true;
+    // The minimap picture is 2 pixels for every tile.
+    g.drawImage(this.minimap, x0 * 2, y0 * 2, (x1 - x0) * 2, (y1 - y0) * 2, 0, 0, W, H);
+    const at = (x: number, y: number) => [(x - x0) * k, (y - y0) * k] as const;
+    const FOLK_EMOJI: Record<Exclude<Species, "human">, string> = { elf: "🧝", dwarf: "🧔", mushroom: "🍄", ember: "🔥", crystal: "💎", stone: "🪨", sky: "☁️", moon: "🌙", sea: "🧜", gnome: "🍓" };
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    all.forEach((w, i) => {
+      const [px, py] = at(w.x, w.y);
+      const folk = folkOf(w);
+      if (folk) {
+        // A glowing ring and the folk's picture, so you can spot their islands right away.
+        g.fillStyle = "rgba(255,224,138,0.35)";
+        g.beginPath();
+        g.arc(px, py, 19, 0, Math.PI * 2);
+        g.fill();
+        g.strokeStyle = "#ffe08a";
+        g.lineWidth = 2.5;
+        g.stroke();
+        g.font = "22px system-ui, 'Noto Color Emoji', sans-serif";
+        g.fillText(FOLK_EMOJI[folk], px, py + 1);
+      } else {
+        g.fillStyle = "#fff6d8";
+        g.strokeStyle = "#1d2924";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(px, py, 5, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }
+      if (hasQuests(w)) {
+        g.font = "15px system-ui, 'Noto Color Emoji', sans-serif";
+        g.fillText("📜", px + 17, py - 15);
+      }
+      if (i < 9) {
+        // The number key that warps there.
+        g.fillStyle = "#1d2924";
+        g.beginPath();
+        g.arc(px - 17, py - 15, 9, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "#ffe08a";
+        g.font = "bold 13px 'Trebuchet MS', sans-serif";
+        g.fillText(String(i + 1), px - 17, py - 14);
+      }
+    });
+    // You are here.
+    if (this.area === "world") {
+      const [px, py] = at(this.player.pos.x, this.player.pos.z);
+      g.fillStyle = "rgba(255,80,80,0.35)";
+      g.beginPath();
+      g.arc(px, py, 14, 0, Math.PI * 2);
+      g.fill();
+      g.font = "26px system-ui, 'Noto Color Emoji', sans-serif";
+      g.fillText("📍", px, py - 10);
+    }
+    this.warpMapCache = { from: where, canvas: c };
+    return c;
   }
 
   private warpTo(w: WarpSpot) {
@@ -5656,6 +5753,7 @@ export class Game {
     playSpin();
     this.transition(() => {
       // Land just south of that island's warp stone.
+      this.player.setSailing(false);
       this.player.setPosition(w.x, w.y + 1.8);
       this.player.elevation = 0;
       this.player.facing = { x: 0, z: 1 };
@@ -5800,7 +5898,9 @@ export class Game {
     // Outdoors it sits lower and behind you, so you can see far across the island.
     if (inside) return new THREE.Vector3(Math.sin(yaw) * 14 * z, 17 * z, Math.cos(yaw) * 14 * z);
     const [back, up] = Game.VIEW_SPOTS[settings.view].offset;
-    return new THREE.Vector3(Math.sin(yaw) * back * z, up * z, Math.cos(yaw) * back * z);
+    // Out at sea the camera pulls back so you can see where you're going.
+    const sea = this.player.isSailing ? 1.35 : 1;
+    return new THREE.Vector3(Math.sin(yaw) * back * z * sea, up * z * sea, Math.cos(yaw) * back * z * sea);
   }
 
   /** The camera views (V): how far back and how high the camera sits, and how far ahead it looks. */
@@ -5816,6 +5916,15 @@ export class Game {
     if (this.area === "interior") return this.camTarget;
     const yaw = this.activeYaw;
     const { ahead, lift } = Game.VIEW_SPOTS[settings.view];
+    // Sailing: look out the way the boat is going.
+    if (this.player.isSailing) {
+      const f = this.player.facing;
+      this.seaLook.x += (f.x * 4 - this.seaLook.x) * 0.04;
+      this.seaLook.z += (f.z * 4 - this.seaLook.z) * 0.04;
+      return this.camTarget.clone().add(new THREE.Vector3(this.seaLook.x, lift, this.seaLook.z));
+    }
+    this.seaLook.x = -Math.sin(yaw) * ahead;
+    this.seaLook.z = -Math.cos(yaw) * ahead;
     return this.camTarget.clone().add(new THREE.Vector3(-Math.sin(yaw) * ahead, lift, -Math.cos(yaw) * ahead));
   }
 
@@ -6145,6 +6254,101 @@ export class Game {
   private bossBar?: { wrap: HTMLDivElement; name: HTMLDivElement; fill: HTMLDivElement; lag: HTMLDivElement };
   private bossMaxHp = new WeakMap<Enemy, number>();
   private bossShown = 0;
+
+  // --- The boat (B): sail between the islands ----------------------------------
+
+  /** Is this a spot of open sea big enough for the boat? */
+  private boatFits(x: number, z: number): boolean {
+    return !this.seaCollision.hits(x, z, 0.7);
+  }
+
+  /** Is this a spot of dry land you can stand on? */
+  private landFits(x: number, z: number): boolean {
+    const tx = Math.floor(x);
+    const tz = Math.floor(z);
+    const ground = isBridgeTile(tx, tz) || (isIslandTile(tx, tz) && !isWaterTile(tx, tz) && !isPondWater(tx, tz));
+    return ground && !this.collision.hits(x, z, 0.45) && groundHeightAt(x, z, 0) < 0.5;
+  }
+
+  /** The closest good spot near you, trying the way you face first. */
+  private findSpot(fits: (x: number, z: number) => boolean, near: number, far: number): { x: number; z: number } | undefined {
+    const p = this.player;
+    const face = Math.atan2(p.facing.x, p.facing.z);
+    let best: { x: number; z: number } | undefined;
+    let bestScore = Infinity;
+    for (let r = near; r <= far; r += 0.35) {
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const x = p.pos.x + Math.sin(a) * r;
+        const z = p.pos.z + Math.cos(a) * r;
+        if (!fits(x, z)) continue;
+        let off = Math.abs(a - face) % (Math.PI * 2);
+        if (off > Math.PI) off = Math.PI * 2 - off;
+        const score = r + off * 0.8;
+        if (score < bestScore) {
+          bestScore = score;
+          best = { x, z };
+        }
+      }
+    }
+    return best;
+  }
+
+  private updateBoat() {
+    const p = this.player;
+    if (p.isSailing && p.isDead) return;
+    if (p.isSailing) {
+      // White foam behind the boat when it's moving.
+      const pace = p.sailPace;
+      if (pace > 0.2 && this.now >= this.nextWakeAt) {
+        this.nextWakeAt = this.now + 70;
+        const bx = p.pos.x - p.facing.x * 1.1;
+        const bz = p.pos.z - p.facing.z * 1.1;
+        this.juice.burst(this.worldScene, bx, -0.2, bz, [0xffffff, 0xd8f0ff], 2, 0.9 + pace, 0.24, 3);
+      }
+    }
+    if (!this.input.justPressed("KeyB") || p.isDead) return;
+    if (p.isSailing) {
+      const land = this.findSpot((x, z) => this.landFits(x, z), 0.9, 2.6);
+      if (!land) {
+        this.toast("⛵ Sail right up to a beach, then press B to hop out.", 2600);
+        return;
+      }
+      p.setSailing(false);
+      p.facing = { x: land.x - p.pos.x, z: land.z - p.pos.z };
+      const l = Math.hypot(p.facing.x, p.facing.z) || 1;
+      p.facing = { x: p.facing.x / l, z: p.facing.z / l };
+      p.setPosition(land.x, land.z);
+      this.lastSafePos = { x: land.x, z: land.z };
+      p.syncModel();
+      this.applyUpgrades();
+      playPop();
+      const isl = islandAt(land.x, land.z);
+      this.toast(isl ? `🏝 Ahoy! You landed on ${isl.name}.` : "🏝 Back on dry land!", 2400);
+      return;
+    }
+    if (p.elevation > 0.5 || p.isRiding) {
+      this.toast(p.isRiding ? "Hop off your horse (R) first, then press B at the beach." : "Go down to the beach to launch your boat.", 2400);
+      return;
+    }
+    const sea = this.findSpot((x, z) => this.boatFits(x, z), 1, 3.2);
+    if (!sea) {
+      this.toast("⛵ Walk to the edge of the beach, by the sea, and press B to launch your boat.", 3200);
+      return;
+    }
+    p.setPosition(sea.x, sea.z);
+    // Point the boat out to sea.
+    const dx = sea.x - this.lastSafePos.x;
+    const dz = sea.z - this.lastSafePos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    p.facing = { x: dx / l, z: dz / l };
+    p.setSailing(true);
+    p.syncModel();
+    playSpin();
+    this.juice.burst(this.worldScene, sea.x, -0.2, sea.z, [0xffffff, 0xbfe6ff], 18, 3, 0.3, 6);
+    this.toast(this.sailTip ? "⛵ Off you go!" : "⛵ Ahoy! Steer with WASD (or the arrow keys). Sail up to a beach and press B to get out. M shows the map.", this.sailTip ? 1500 : 6000);
+    this.sailTip = true;
+  }
 
   // --- Thunderstorms: lightning flashes, then the thunder rolls in ---
 
