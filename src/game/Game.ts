@@ -1096,7 +1096,9 @@ export class Game {
   /** When the Feather Armor next drops a feather (0: not counting yet). */
   private nextFeatherAt = 0;
   private mapMask?: HTMLDivElement;
-  private compass?: { wrap: HTMLDivElement; dial: HTMLDivElement; letters: HTMLDivElement[] };
+  private compass?: { wrap: HTMLDivElement; dial: HTMLDivElement; letters: HTMLDivElement[]; arrow: HTMLDivElement; head: HTMLDivElement; label: HTMLDivElement };
+  private compassLast = { x: 0, z: 0, text: "" };
+  private static readonly DIRECTIONS = ["North", "North-East", "East", "South-East", "South", "South-West", "West", "North-West"];
   private mapMode: "small" | "big" | "hidden" = "small";
 
   // Fight feel: sparks, camera shake, hit-stop, critical hits and combos.
@@ -1516,9 +1518,26 @@ export class Game {
     dial.appendChild(needle);
     const pin = document.createElement("div");
     Object.assign(pin.style, { position: "absolute", left: "50%", top: "50%", width: "6px", height: "6px", margin: "-3px 0 0 -3px", borderRadius: "50%", background: "#6b4a2a" });
-    wrap.append(dial, pin);
+    // Your arrow: which way you're facing (it lights up green while you're moving that way).
+    const arrow = document.createElement("div");
+    Object.assign(arrow.style, { position: "absolute", left: "50%", top: "50%", width: "0", height: "0" });
+    const head = document.createElement("div");
+    Object.assign(head.style, {
+      position: "absolute", left: "-9px", top: "-34px", width: "18px", height: "26px",
+      background: "#3a8ad8", clipPath: "polygon(50% 0, 100% 75%, 62% 62%, 62% 100%, 38% 100%, 38% 62%, 0 75%)",
+      filter: "drop-shadow(0 0 2px #fff)", transition: "background .2s",
+    });
+    arrow.appendChild(head);
+    dial.appendChild(arrow);
+    // Below the compass: the way you're heading, in words.
+    const label = document.createElement("div");
+    Object.assign(label.style, {
+      position: "absolute", left: "50%", top: "84px", transform: "translateX(-50%)", whiteSpace: "nowrap",
+      background: "rgba(40,28,16,.75)", color: "#fff6d8", borderRadius: "6px", padding: "1px 6px", fontSize: "11px", fontWeight: "bold", fontFamily: "'Trebuchet MS', sans-serif",
+    });
+    wrap.append(dial, pin, label);
     document.body.appendChild(wrap);
-    this.compass = { wrap, dial, letters };
+    this.compass = { wrap, dial, letters, arrow, head, label };
   }
 
   private updateCompass() {
@@ -1530,6 +1549,20 @@ export class Game {
     if (!show) return;
     c.wrap.style.top = this.mapMode === "small" && this.minimapWrap.style.visibility !== "hidden" ? `${48 + this.smallMapWidth() * (this.mapRegion.h / this.mapRegion.w)}px` : "40px";
     const deg = (this.activeYaw * 180) / Math.PI;
+    // Your arrow: the way you face, measured from north (north is -z on the map, east is +x).
+    const p = this.player;
+    const face = (Math.atan2(p.facing.x, -p.facing.z) * 180) / Math.PI;
+    c.arrow.style.transform = `rotate(${face}deg)`;
+    const moved = Math.hypot(p.pos.x - this.compassLast.x, p.pos.z - this.compassLast.z) > 0.005;
+    this.compassLast.x = p.pos.x;
+    this.compassLast.z = p.pos.z;
+    c.head.style.background = moved ? "#3ac85a" : "#3a8ad8";
+    const dir = Game.DIRECTIONS[(Math.round(face / 45) + 8) % 8];
+    const text = `${moved ? "Going" : "Facing"} ${dir}`;
+    if (text !== this.compassLast.text) {
+      this.compassLast.text = text;
+      c.label.textContent = text;
+    }
     const key = deg.toFixed(1);
     if (c.dial.dataset.deg === key) return;
     c.dial.dataset.deg = key;
@@ -2877,7 +2910,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29o";
+    const VERSION = "2026-12-29p";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2888,6 +2921,8 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      📥 <b>TAKE EVERYTHING</b> button in chests<br>
+      🧭 <b>Compass arrow:</b> shows the way you're facing (blue) and going (green)<br>
       👹 <b>MONSTERS ARE WAY BETTER!</b> All-new detailed looks, a red ❗ when they spot you, and new moves: they wind up and LUNGE (roll away with Q!), spiders POUNCE, wraiths TELEPORT behind you<br>
       🦅 <b>RIDE A GRIFFIN!</b> Find its perch near the Starter Village and press E to fly high over the islands. Press E over dry land to land<br>
       💣 <b>Boat cannon:</b> press Space on your boat to fire a cannonball any time<br>
@@ -5381,6 +5416,29 @@ export class Game {
     if (screen.picked) screen.message = `Picked up ${this.itemLabel(id)}. Now tap an empty slot in the chest.`;
   }
 
+  /** TAKE EVERYTHING: empty the whole chest into your stuff. */
+  private chestTakeAll() {
+    const screen = this.chestScreen;
+    const state = this.interior;
+    if (!screen || !state) return;
+    let kinds = 0;
+    let total = 0;
+    const inv = { ...this.inventory };
+    state.storage.forEach((slot, i) => {
+      if (!slot) return;
+      inv[slot.id] += slot.count;
+      total += slot.count;
+      kinds++;
+      state.storage[i] = null;
+    });
+    if (!kinds) return;
+    this.inventory = inv;
+    screen.picked = undefined;
+    screen.message = `Took everything: ${total} item${total === 1 ? "" : "s"}!`;
+    this.saveStorage();
+    playPop(true);
+  }
+
   /** Tapped one of the chest's slots. */
   private chestTapSlot(index: number) {
     const screen = this.chestScreen!;
@@ -5436,7 +5494,7 @@ export class Game {
     }
     setHudLineVisible("prompt", false);
     setHudLineVisible("storage", false);
-    showChest(this.chestView(), { bag: (id) => this.chestTapBag(id), chest: (i) => this.chestTapSlot(i) });
+    showChest(this.chestView(), { bag: (id) => this.chestTapBag(id), chest: (i) => this.chestTapSlot(i), takeAll: () => this.chestTakeAll() });
     return true;
   }
 

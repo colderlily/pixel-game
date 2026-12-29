@@ -22,6 +22,8 @@ export interface ChestView {
 }
 
 export interface ChestHandlers {
+  /** The TAKE EVERYTHING button: everything in the chest goes into your stuff. */
+  takeAll?: () => void;
   /** Tapped a bag item (or an empty bag slot: id undefined). */
   bag: (id: InventoryItemId | undefined) => void;
   chest: (index: number) => void;
@@ -140,6 +142,18 @@ export function showChest(view: ChestView, on: ChestHandlers) {
   for (let i = view.bag.length; i < BAG_SLOTS; i++) bagCells.push(cell(null, false, () => handlers?.bag(undefined)));
   const chestCells = view.chest.map((item, index) => cell(item, picked?.from === "chest" && picked.index === index, () => handlers?.chest(index)));
 
+  // One button to take everything out of the chest at once.
+  const hasStuff = view.chest.some((c) => c);
+  const takeAll = document.createElement("button");
+  takeAll.textContent = hasStuff ? "📥 TAKE EVERYTHING" : "📥 The chest is empty";
+  takeAll.disabled = !hasStuff;
+  Object.assign(takeAll.style, {
+    display: "block", margin: "0 0 14px", padding: "10px 22px", fontSize: "16px", fontWeight: "bold", fontFamily: "inherit",
+    borderRadius: "8px", border: "2px solid #ffe08a", cursor: hasStuff ? "pointer" : "default",
+    background: hasStuff ? "linear-gradient(#5aa84a, #3a7a32)" : "#3a3a36", color: hasStuff ? "#fff" : "#8a8a80",
+  });
+  takeAll.addEventListener("click", () => handlers?.takeAll?.());
+
   const columns = document.createElement("div");
   Object.assign(columns.style, { display: "flex", gap: "24px", flexWrap: "wrap", alignItems: "flex-start" });
   columns.append(box("🎒 YOUR STUFF", bagCells, 5), box("🧰 THE CHEST (50 slots)", chestCells, 5));
@@ -150,7 +164,7 @@ export function showChest(view: ChestView, on: ChestHandlers) {
   const footer = document.createElement("div");
   footer.textContent = "Tap an item, then tap where it goes · E, B or Esc to close the chest";
   Object.assign(footer.style, { marginTop: "12px", color: "#b8aa87", fontSize: "12px", textAlign: "center" });
-  frame.append(title, message, columns, note, footer);
+  frame.append(title, message, takeAll, columns, note, footer);
   el.appendChild(frame);
 }
 
