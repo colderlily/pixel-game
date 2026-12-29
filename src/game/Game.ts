@@ -2877,7 +2877,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29n";
+    const VERSION = "2026-12-29o";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2888,6 +2888,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      👹 <b>MONSTERS ARE WAY BETTER!</b> All-new detailed looks, a red ❗ when they spot you, and new moves: they wind up and LUNGE (roll away with Q!), spiders POUNCE, wraiths TELEPORT behind you<br>
       🦅 <b>RIDE A GRIFFIN!</b> Find its perch near the Starter Village and press E to fly high over the islands. Press E over dry land to land<br>
       💣 <b>Boat cannon:</b> press Space on your boat to fire a cannonball any time<br>
       🐙 <b>THE KRAKEN!</b> A giant sea monster rises at night while you sail. Press SPACE to fire your cannon, and dodge the red rings!<br>

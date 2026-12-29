@@ -664,11 +664,6 @@ export function buildEnemy(kind: EnemyKindModel): EnemyModel {
   root.add(body);
   const legs: THREE.Group[] = [];
   const arms: THREE.Group[] = [];
-  const add = (w: number, h: number, d: number, color: number | THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = body) => {
-    const m = boxMesh(w, h, d, color, x, y, z);
-    parent.add(m);
-    return m;
-  };
   /** A limb pivot at (x, y, z); parts added to it hang down from y = 0. */
   const pivot = (x: number, y: number, z: number, list: THREE.Group[]) => {
     const g = new THREE.Group();
@@ -678,117 +673,198 @@ export function buildEnemy(kind: EnemyKindModel): EnemyModel {
     return g;
   };
 
+  // Smooth parts: spheres, cylinders and cones (scaled into shape).
+  const sph = (r: number, color: number | THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, parent: THREE.Object3D = body) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), typeof color === "number" ? mat(color) : color);
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, sz);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  const cyl = (rt: number, rb: number, h: number, color: number | THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = body, rx = 0, rz = 0) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 12), typeof color === "number" ? mat(color) : color);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, 0, rz);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  const cone = (r: number, h: number, color: number | THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = body, rx = 0, rz = 0, seg = 10) => {
+    const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, seg), typeof color === "number" ? mat(color) : color);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, 0, rz);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  /** A glowing eye (the game makes them blaze when the monster winds up an attack). */
+  const eye = (color: number, r: number, x: number, y: number, z: number, parent: THREE.Object3D = body) => {
+    const m = sph(r, glowingEyes(color), x, y, z, 1, 1, 0.6, parent);
+    m.name = "eye";
+    m.castShadow = false;
+    return m;
+  };
+
   if (kind === "goblin") {
-    const skin = 0x6fa64a;
+    const skin = mat(0x6fa64a, { roughness: 0.75 });
+    const cloth = mat(0x7a5a32, { roughness: 0.95 });
     for (const x of [-0.13, 0.13]) {
-      const leg = pivot(x, 0.38, 0, legs);
-      add(0.16, 0.38, 0.18, 0x4a3a28, 0, -0.38, 0, leg);
-      add(0.2, 0.08, 0.26, 0x2e241a, 0, -0.38, 0.04, leg);
+      const leg = pivot(x, 0.4, 0, legs);
+      cyl(0.075, 0.065, 0.36, skin, 0, -0.2, 0, leg);
+      sph(0.1, 0x2e241a, 0, -0.38, 0.05, 1, 0.55, 1.5, leg); // big bare foot
     }
-    add(0.5, 0.42, 0.34, 0x7a5a32, 0, 0.36, 0); // ragged tunic
-    add(0.54, 0.08, 0.36, 0x3a2a1a, 0, 0.42, 0); // belt
-    add(0.56, 0.48, 0.48, skin, 0, 0.78, 0.02); // big head
+    sph(0.27, cloth, 0, 0.5, 0, 1, 0.95, 0.8); // round belly in a ragged tunic
+    cyl(0.25, 0.27, 0.06, 0x3a2a1a, 0, 0.42, 0); // belt
+    sph(0.05, 0xc8a040, 0, 0.42, 0.24); // buckle
+    sph(0.3, skin, 0, 0.92, 0.03, 1.05, 0.92, 1); // big head
     for (const s of [-1, 1]) {
-      const ear = add(0.34, 0.1, 0.08, skin, s * 0.4, 1.0, 0);
-      ear.rotation.z = s * 0.45;
-      add(0.11, 0.08, 0.03, glowingEyes(0xff3a1e), s * 0.13, 1.0, 0.27);
+      cone(0.09, 0.48, skin, s * 0.38, 1.0, -0.02, body, 0, s * -1.25); // long pointy ears
+      sph(0.075, 0xffffff, s * 0.12, 0.98, 0.25, 1, 1, 0.5);
+      eye(0xff3a1e, 0.05, s * 0.12, 0.98, 0.29);
+      cone(0.03, 0.08, 0xf4eed8, s * 0.08, 0.78, 0.25, body, Math.PI, 0, 6); // fangs
     }
-    add(0.18, 0.06, 0.03, 0x2a1a12, 0, 0.86, 0.27); // grin
-    add(0.05, 0.06, 0.03, 0xf4eed8, 0.05, 0.82, 0.28); // fang
-    add(0.12, 0.12, 0.1, 0x5a8f3a, 0, 0.92, 0.29); // nose
-    const club = pivot(0.33, 0.7, 0, arms);
-    add(0.13, 0.38, 0.15, skin, 0, -0.38, 0, club);
-    add(0.08, 0.5, 0.08, 0x6b4a2a, 0, -0.38, 0.22, club).rotation.x = Math.PI / 2;
-    add(0.18, 0.2, 0.18, 0x5a3e24, 0, -0.42, 0.5, club);
-    const off = pivot(-0.33, 0.7, 0, arms);
-    add(0.13, 0.38, 0.15, skin, 0, -0.38, 0, off);
+    cone(0.07, 0.22, skin, 0, 0.9, 0.36, body, Math.PI / 2, 0, 8); // long nose
+    sph(0.13, 0x2a1a12, 0, 0.8, 0.22, 1, 0.3, 0.4); // wide grin
+    const club = pivot(0.33, 0.72, 0, arms);
+    cyl(0.06, 0.055, 0.36, skin, 0, -0.18, 0, club);
+    sph(0.07, skin, 0, -0.38, 0, 1, 1, 1, club);
+    cyl(0.04, 0.09, 0.62, 0x6b4a2a, 0, -0.38, 0.3, club, Math.PI / 2); // a knobbly club
+    for (let i = 0; i < 4; i++) cone(0.025, 0.08, 0x9a9a9a, Math.cos(i * 1.6) * 0.09, -0.38 + Math.sin(i * 1.6) * 0.09, 0.55, club, 0, Math.PI / 2 + i * 1.6, 5);
+    const off = pivot(-0.33, 0.72, 0, arms);
+    cyl(0.06, 0.055, 0.36, skin, 0, -0.18, 0, off);
+    sph(0.07, skin, 0, -0.38, 0, 1, 1, 1, off);
     root.scale.setScalar(0.95);
   } else if (kind === "skeleton") {
-    const bone = 0xe6e1cf;
+    const bone = mat(0xe6e1cf, { roughness: 0.6 });
+    const dark = mat(0x14100c);
     for (const x of [-0.12, 0.12]) {
       const leg = pivot(x, 0.62, 0, legs);
-      add(0.09, 0.6, 0.09, bone, 0, -0.62, 0, leg);
-      add(0.16, 0.06, 0.2, bone, 0, -0.62, 0.04, leg);
+      cyl(0.035, 0.03, 0.28, bone, 0, -0.15, 0, leg);
+      sph(0.05, bone, 0, -0.31, 0, 1, 1, 1, leg); // knee
+      cyl(0.03, 0.025, 0.28, bone, 0, -0.46, 0, leg);
+      sph(0.06, bone, 0, -0.6, 0.05, 1, 0.5, 1.6, leg);
     }
-    add(0.4, 0.1, 0.22, bone, 0, 0.6, 0); // pelvis
-    add(0.08, 0.5, 0.08, bone, 0, 0.66, -0.04); // spine
-    for (const y of [0.82, 0.94, 1.06]) add(0.46, 0.05, 0.28, bone, 0, y, 0); // ribs
-    add(0.56, 0.08, 0.24, bone, 0, 1.14, 0); // shoulders
-    add(0.42, 0.4, 0.4, bone, 0, 1.24, 0.02); // skull
+    sph(0.17, bone, 0, 0.62, 0, 1.3, 0.5, 0.8); // hips
+    cyl(0.035, 0.035, 0.5, bone, 0, 0.88, -0.05); // spine
+    for (const [i, y] of [0.8, 0.92, 1.04].entries()) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.2 - i * 0.01, 0.022, 6, 16, Math.PI * 1.5), bone);
+      rib.rotation.set(Math.PI / 2, 0, Math.PI * 0.25);
+      rib.position.set(0, y, 0.02);
+      rib.castShadow = true;
+      body.add(rib);
+    }
+    cyl(0.03, 0.03, 0.56, bone, 0, 1.14, 0, body, 0, Math.PI / 2); // collarbone
+    sph(0.23, bone, 0, 1.36, 0.02, 1, 1.05, 1.05); // skull
+    sph(0.15, bone, 0, 1.2, 0.08, 1, 0.5, 1); // jaw
     for (const s of [-1, 1]) {
-      add(0.12, 0.12, 0.03, 0x14100c, s * 0.1, 1.4, 0.22);
-      add(0.06, 0.06, 0.03, glowingEyes(0xff2a1a), s * 0.1, 1.43, 0.235);
+      sph(0.07, dark, s * 0.09, 1.38, 0.2, 1, 1.1, 0.5);
+      eye(0xff2a1a, 0.035, s * 0.09, 1.38, 0.23);
     }
-    add(0.28, 0.08, 0.06, 0x14100c, 0, 1.28, 0.21); // teeth gap
-    const sword = pivot(0.33, 1.14, 0, arms);
-    add(0.08, 0.56, 0.08, bone, 0, -0.56, 0, sword);
-    add(0.05, 0.75, 0.03, 0x8a7a66, 0, -0.56, 0.4, sword).rotation.x = Math.PI / 2; // rusty blade
-    add(0.22, 0.05, 0.06, 0x5a4a3a, 0, -0.58, 0.06, sword);
-    const off = pivot(-0.33, 1.14, 0, arms);
-    add(0.08, 0.56, 0.08, bone, 0, -0.56, 0, off);
+    sph(0.035, dark, 0, 1.3, 0.24, 1, 1.3, 0.5); // nose hole
+    for (let i = -2; i <= 2; i++) sph(0.022, 0xf8f4e8, i * 0.035, 1.21, 0.2, 1, 1.4, 0.8); // teeth
+    const sword = pivot(0.3, 1.12, 0, arms);
+    cyl(0.03, 0.025, 0.52, bone, 0, -0.26, 0, sword);
+    sph(0.04, bone, 0, -0.54, 0, 1, 1, 1, sword);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.78), mat(0x8a7a66, { metalness: 0.6, roughness: 0.45 }));
+    blade.position.set(0, -0.56, 0.45);
+    sword.add(blade);
+    cyl(0.02, 0.02, 0.22, 0x5a4a3a, 0, -0.56, 0.06, sword, 0, Math.PI / 2);
+    const off = pivot(-0.3, 1.12, 0, arms);
+    cyl(0.03, 0.025, 0.52, bone, 0, -0.26, 0, off);
+    sph(0.04, bone, 0, -0.54, 0, 1, 1, 1, off);
     root.scale.setScalar(0.72);
   } else if (kind === "spider") {
-    const shell = 0x2b2233;
-    add(0.5, 0.32, 0.5, shell, 0, 0.3, 0.22); // head and body
-    add(0.8, 0.6, 0.82, 0x3a2c44, 0, 0.32, -0.42); // abdomen
-    add(0.5, 0.08, 0.5, 0xb02a2a, 0, 0.92, -0.42); // red mark
-    for (const [x, y] of [[-0.12, 0.52], [0.12, 0.52], [-0.06, 0.44], [0.06, 0.44], [-0.2, 0.42], [0.2, 0.42]]) {
-      add(0.07, 0.07, 0.03, glowingEyes(0xff2a1a), x, y, 0.47);
+    const shell = mat(0x2b2233, { roughness: 0.4, metalness: 0.1 });
+    const hairy = mat(0x3a2c44, { roughness: 1 });
+    const legMat = mat(0x1f1826, { roughness: 0.5 });
+    sph(0.27, shell, 0, 0.34, 0.24, 1, 0.8, 1); // head
+    sph(0.45, hairy, 0, 0.42, -0.42, 1, 0.85, 1.1); // big round abdomen
+    // A red hourglass on its back.
+    cone(0.12, 0.16, 0xc02a2a, 0, 0.82, -0.36, body, -Math.PI / 2 + 0.2, 0, 6);
+    cone(0.12, 0.16, 0xc02a2a, 0, 0.8, -0.56, body, Math.PI / 2 + 0.2, 0, 6);
+    for (const [x, y, r] of [[-0.09, 0.48, 0.05], [0.09, 0.48, 0.05], [-0.05, 0.41, 0.035], [0.05, 0.41, 0.035], [-0.17, 0.43, 0.03], [0.17, 0.43, 0.03], [-0.12, 0.54, 0.025], [0.12, 0.54, 0.025]]) {
+      eye(0xff2a1a, r, x, y, 0.47);
     }
-    add(0.06, 0.14, 0.06, 0x1a141f, -0.08, 0.2, 0.47); // fangs
-    add(0.06, 0.14, 0.06, 0x1a141f, 0.08, 0.2, 0.47);
+    for (const s of [-1, 1]) cone(0.035, 0.16, 0x1a141f, s * 0.07, 0.17, 0.44, body, Math.PI, 0, 6); // fangs
     for (const s of [-1, 1]) {
       for (const [i, z] of [0.32, 0.12, -0.08, -0.28].entries()) {
-        const leg = pivot(s * 0.24, 0.42, z, legs);
+        const leg = pivot(s * 0.22, 0.42, z, legs);
         leg.rotation.y = s * (0.35 - i * 0.25);
-        const upper = add(0.62, 0.08, 0.08, 0x1f1826, s * 0.3, 0.12, 0, leg);
-        upper.rotation.z = s * 0.55;
-        const lower = add(0.08, 0.5, 0.08, 0x1f1826, s * 0.6, -0.42, 0, leg);
-        lower.rotation.z = -s * 0.25;
+        // Up and out, a knee joint, then down to a pointed foot.
+        const upper = cyl(0.04, 0.035, 0.6, legMat, s * 0.27, 0.14, 0, leg, 0, s * -1.0);
+        upper.name = "upper";
+        sph(0.05, legMat, s * 0.52, 0.3, 0, 1, 1, 1, leg);
+        cyl(0.035, 0.012, 0.75, legMat, s * 0.62, -0.06, 0, leg, 0, s * 0.3);
       }
     }
     root.scale.setScalar(0.7);
   } else if (kind === "orc") {
-    const skin = 0x4f6e36;
-    const iron = mat(0x6d7177, { metalness: 0.5, roughness: 0.5 });
+    const skin = mat(0x4f6e36, { roughness: 0.7 });
+    const iron = mat(0x6d7177, { metalness: 0.6, roughness: 0.4 });
+    const leather = mat(0x3a2e24, { roughness: 0.9 });
     for (const x of [-0.22, 0.22]) {
       const leg = pivot(x, 0.6, 0, legs);
-      add(0.3, 0.6, 0.32, 0x3a2e24, 0, -0.6, 0, leg);
-      add(0.34, 0.14, 0.4, 0x22201e, 0, -0.6, 0.04, leg);
+      cyl(0.15, 0.13, 0.4, leather, 0, -0.22, 0, leg);
+      cyl(0.13, 0.12, 0.25, skin, 0, -0.46, 0, leg);
+      sph(0.15, 0x22201e, 0, -0.58, 0.06, 1, 0.5, 1.4, leg); // heavy boots
     }
-    add(0.95, 0.75, 0.6, skin, 0, 0.6, 0); // big chest
-    add(1.0, 0.5, 0.64, iron, 0, 0.72, 0); // chest plate
-    add(0.36, 0.36, 0.05, 0xb02a2a, 0, 0.86, 0.33); // war paint badge
-    for (const s of [-1, 1]) add(0.4, 0.18, 0.5, iron, s * 0.6, 1.3, 0); // pauldrons
-    add(0.6, 0.55, 0.55, skin, 0, 1.35, 0.06); // head
-    add(0.64, 0.12, 0.6, 0x2a2622, 0, 1.78, 0.04); // brow band
+    sph(0.5, skin, 0, 0.9, 0, 1.05, 0.95, 0.78); // huge chest
+    sph(0.42, iron, 0, 0.98, 0.07, 1.08, 0.7, 0.72); // chest plate
+    sph(0.12, 0xb02a2a, 0, 1.0, 0.38, 1, 1, 0.3); // war paint badge
+    cyl(0.4, 0.38, 0.12, leather, 0, 0.55, 0); // belt
+    sph(0.07, 0xc8a040, 0, 0.55, 0.38);
     for (const s of [-1, 1]) {
-      add(0.14, 0.1, 0.03, glowingEyes(0xff3a10), s * 0.14, 1.62, 0.34);
-      add(0.08, 0.2, 0.08, 0xf2ecd6, s * 0.18, 1.38, 0.33); // tusks
+      sph(0.24, iron, s * 0.58, 1.28, 0, 1, 0.7, 1); // round shoulder plates
+      cone(0.06, 0.22, 0xd8d0c0, s * 0.62, 1.48, 0, body, 0, s * -0.3, 6); // spikes
     }
-    add(0.4, 0.08, 0.04, 0x1a1410, 0, 1.46, 0.34);
-    const axe = pivot(0.62, 1.22, 0, arms);
-    add(0.26, 0.7, 0.28, skin, 0, -0.7, 0, axe);
-    add(0.1, 1.2, 0.1, 0x5a3a22, 0, -0.75, 0.55, axe).rotation.x = Math.PI / 2;
-    add(0.08, 0.6, 0.5, iron, 0, -0.95, 1.05, axe); // axe head
-    const off = pivot(-0.62, 1.22, 0, arms);
-    add(0.26, 0.7, 0.28, skin, 0, -0.7, 0, off);
+    sph(0.3, skin, 0, 1.45, 0.08, 1.05, 0.95, 1); // head
+    sph(0.32, iron, 0, 1.6, 0.04, 1, 0.55, 1); // helmet
+    for (const s of [-1, 1]) {
+      cone(0.08, 0.4, 0xe8e0cc, s * 0.3, 1.78, 0.02, body, 0, s * -0.7, 8); // helmet horns
+      sph(0.06, 0xffffff, s * 0.12, 1.5, 0.33, 1, 0.7, 0.5);
+      eye(0xff3a10, 0.04, s * 0.12, 1.5, 0.36);
+      cone(0.045, 0.2, 0xf2ecd6, s * 0.14, 1.36, 0.33, body, -0.2, 0, 8); // big tusks
+    }
+    sph(0.14, 0x1a1410, 0, 1.32, 0.3, 1, 0.35, 0.4); // snarl
+    const axe = pivot(0.65, 1.22, 0, arms);
+    cyl(0.12, 0.1, 0.6, skin, 0, -0.3, 0, axe);
+    sph(0.12, skin, 0, -0.66, 0, 1, 1, 1, axe);
+    cyl(0.045, 0.045, 1.25, 0x5a3a22, 0, -0.7, 0.5, axe, Math.PI / 2);
+    // A double-bladed axe head.
+    for (const s of [-1, 1]) {
+      const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 16, 1, false, 0, Math.PI), iron);
+      blade.rotation.set(0, 0, Math.PI / 2);
+      blade.rotation.y = s > 0 ? 0 : Math.PI;
+      blade.position.set(0, -0.7 + s * 0.05, 1.05);
+      axe.add(blade);
+    }
+    const off = pivot(-0.65, 1.22, 0, arms);
+    cyl(0.12, 0.1, 0.6, skin, 0, -0.3, 0, off);
+    sph(0.12, skin, 0, -0.66, 0, 1, 1, 1, off);
     root.scale.setScalar(0.95);
   } else {
-    // Wraith: a floating hooded cloak with nothing inside but two eyes.
-    const cloak = mat(0x241d38, { transparent: true, opacity: 0.88, roughness: 0.6 });
-    const dark = mat(0x120e1e, { transparent: true, opacity: 0.85 });
-    add(0.7, 0.9, 0.55, cloak, 0, 0.35, 0);
-    add(0.56, 0.5, 0.5, cloak, 0, 1.2, 0); // hood
-    add(0.42, 0.36, 0.08, dark, 0, 1.25, 0.24); // face hole
-    for (const s of [-1, 1]) add(0.1, 0.08, 0.03, glowingEyes(0x7ef0ff), s * 0.1, 1.42, 0.29);
-    for (const [x, z, h] of [[-0.26, 0.18, 0.4], [0.2, 0.2, 0.3], [0, -0.2, 0.45], [0.28, -0.12, 0.35], [-0.22, -0.18, 0.3]]) {
-      add(0.18, h, 0.16, cloak, x, 0.35 - h, z); // ragged hem
+    // Wraith: a floating hooded cloak, ragged and see-through, with nothing inside but two blazing eyes.
+    const cloak = mat(0x241d38, { transparent: true, opacity: 0.85, roughness: 0.6, emissive: 0x2a1a5a, emissiveIntensity: 0.35 });
+    const dark = mat(0x05030a);
+    cone(0.42, 1.2, cloak, 0, 0.6, 0, body, Math.PI, 0, 14); // flowing robe, wide at the bottom
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      cone(0.08, 0.35, cloak, Math.cos(a) * 0.36, 0.0, Math.sin(a) * 0.36, body, Math.PI, 0, 5); // ragged hem
     }
+    sph(0.3, cloak, 0, 1.2, 0, 1, 1.1, 1); // hood
+    cone(0.16, 0.35, cloak, 0, 1.5, -0.12, body, -0.6, 0, 8); // the hood's pointed tip
+    sph(0.21, dark, 0, 1.18, 0.12, 1, 1.05, 0.7); // the dark inside
+    for (const s of [-1, 1]) eye(0x7ef0ff, 0.045, s * 0.08, 1.24, 0.27);
+    // A cold glow around it.
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(0.7, 14, 10), new THREE.MeshBasicMaterial({ color: 0x7a5aff, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending }));
+    aura.position.y = 0.9;
+    aura.scale.set(1, 1.5, 1);
+    body.add(aura);
     for (const s of [-1, 1]) {
-      const arm = pivot(s * 0.4, 1.1, 0.05, arms);
-      add(0.16, 0.55, 0.18, cloak, 0, -0.55, 0, arm);
-      add(0.08, 0.16, 0.08, 0xd8d0e8, 0, -0.68, 0.04, arm); // bony fingers
+      const arm = pivot(s * 0.32, 1.05, 0.05, arms);
+      cone(0.12, 0.55, cloak, 0, -0.28, 0, arm, Math.PI, 0, 8); // a long sleeve
+      for (let f = -1; f <= 1; f++) cyl(0.012, 0.006, 0.2, 0xd8d0e8, f * 0.04, -0.62, 0.02, arm); // bony fingers
     }
     root.scale.setScalar(0.85);
   }

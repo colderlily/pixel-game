@@ -84,6 +84,20 @@ export class Enemy {
   private flames?: THREE.Group;
   /** True if it burned up in the sun rather than being killed by the player. */
   burnedUp = false;
+  // Smarter fighting: wind up, then lunge (spiders pounce); wraiths blink behind you.
+  private attack: "none" | "windup" | "lunge" = "none";
+  private attackUntil = 0;
+  private nextAttackAt = 0;
+  private lungeDir = { x: 0, z: 0 };
+  private nextBlinkAt = 0;
+  private noticed = false;
+  private alert?: THREE.Sprite;
+  private alertUntil = 0;
+  private eyes: THREE.Mesh[] = [];
+  /** True while it's winding up a big attack (so you know to dodge). */
+  get windingUp() {
+    return this.attack === "windup";
+  }
 
   constructor(x: number, z: number, kind: EnemyKind) {
     this.kind = kind;
@@ -102,7 +116,34 @@ export class Enemy {
     this.body = model.body;
     this.legs = model.legs;
     this.arms = model.arms;
+    this.root.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.name === "eye") this.eyes.push(o);
+    });
     this.root.position.set(x, 0, z);
+  }
+
+  /** A red "!" over its head when it spots you. */
+  private showAlert(now: number) {
+    if (!this.alert) {
+      const c = document.createElement("canvas");
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext("2d")!;
+      g.font = "bold 54px sans-serif";
+      g.textAlign = "center";
+      g.lineWidth = 8;
+      g.strokeStyle = "#ffffff";
+      g.strokeText("!", 32, 52);
+      g.fillStyle = "#ff2a2a";
+      g.fillText("!", 32, 52);
+      this.alert = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+      this.alert.scale.setScalar(0.55);
+      this.alert.renderOrder = 999;
+      this.root.add(this.alert);
+    }
+    this.alert.position.y = this.kind === "spider" ? 1.4 : this.kind === "orc" ? 2.4 : 2.0;
+    this.alert.visible = true;
+    this.alertUntil = now + 800;
   }
 
   /** Skeletons can't stand the sun: daylight sets them on fire, and they burn up. */
@@ -186,7 +227,45 @@ export class Enemy {
     const dx = playerX - this.pos.x;
     const dz = playerZ - this.pos.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < this.chaseRange && dist > 0.01) {
+    const chasing = dist < this.chaseRange && dist > 0.01 && !this.asleep;
+    if (chasing && !this.noticed) {
+      this.noticed = true;
+      this.showAlert(now);
+    } else if (!chasing && dist > this.chaseRange + 3) this.noticed = false;
+    if (this.alert && now >= this.alertUntil) this.alert.visible = false;
+    // Wraiths blink: they vanish and appear on the other side of you.
+    if (chasing && this.kind === "wraith" && dist > 2.2 && now >= this.nextBlinkAt && this.attack === "none") {
+      this.nextBlinkAt = now + 5000 + Math.random() * 3000;
+      const bx = playerX + (dx / dist) * 1.5;
+      const bz = playerZ + (dz / dist) * 1.5;
+      if (this.nextBlinkAt > 0 && !collision.hits(bx, bz, RADIUS)) {
+        this.pos.x = bx;
+        this.pos.z = bz;
+        this.flashUntil = now + 250;
+      }
+    }
+    const fighter = this.kind !== "wraith" && !this.burnStart;
+    if (this.attack === "windup") {
+      // Getting ready: stops, faces you, eyes blazing... then goes for it.
+      this.root.rotation.y = Math.atan2(dx, dz);
+      if (now >= this.attackUntil) {
+        this.attack = "lunge";
+        const l = dist || 1;
+        this.lungeDir = { x: dx / l, z: dz / l };
+        this.attackUntil = now + (this.kind === "spider" ? 430 : 260);
+      }
+    } else if (this.attack === "lunge") {
+      const burst = this.kind === "spider" ? 3.0 : this.kind === "orc" ? 3.6 : 3.3;
+      vx = this.lungeDir.x * this.speed * burst;
+      vz = this.lungeDir.z * this.speed * burst;
+      if (now >= this.attackUntil) {
+        this.attack = "none";
+        this.nextAttackAt = now + (this.kind === "orc" ? 1900 : 1400) + Math.random() * 600;
+      }
+    } else if (chasing && fighter && now >= this.nextAttackAt && dist < (this.kind === "spider" ? 3.6 : 2.0)) {
+      this.attack = "windup";
+      this.attackUntil = now + (this.kind === "orc" ? 600 : this.kind === "spider" ? 380 : 450);
+    } else if (chasing) {
       vx = (dx / dist) * this.speed * burnSlow;
       vz = (dz / dist) * this.speed * burnSlow;
     } else {
@@ -217,12 +296,27 @@ export class Enemy {
     if (moving) this.root.rotation.y = Math.atan2(vx, vz);
     this.phase += dt * (moving ? 9 : 3);
     this.animate(moving, dist < 1.6);
-    this.root.position.set(this.pos.x, 0, this.pos.z);
+    // Eyes blaze during a wind-up; a spider's pounce goes up in an arc.
+    const blaze = this.attack === "windup";
+    for (const e of this.eyes) {
+      (e.material as THREE.MeshStandardMaterial).emissiveIntensity = blaze ? 6 : 2.2;
+      e.scale.setScalar(blaze ? 1.5 : 1);
+    }
+    let hop = 0;
+    if (this.attack === "lunge" && this.kind === "spider") hop = Math.sin((1 - (this.attackUntil - now) / 430) * Math.PI) * 0.9;
+    this.root.position.set(this.pos.x, hop, this.pos.z);
     this.root.visible = this.burnStart > 0 || now >= this.flashUntil || Math.floor(now / 60) % 2 === 0;
   }
 
   private animate(moving: boolean, close: boolean) {
     const swing = Math.sin(this.phase) * (moving ? 0.7 : 0.08);
+    if (this.kind === "spider" && this.attack !== "none") {
+      // Crouching to pounce, then legs out wide in the air.
+      const wind = this.attack === "windup";
+      this.legs.forEach((leg) => (leg.rotation.x = wind ? 0.25 : -0.3));
+      this.body.position.y = wind ? -0.08 : 0;
+      return;
+    }
     if (this.kind === "spider") {
       // Legs scuttle in alternating sets.
       this.legs.forEach((leg, i) => (leg.rotation.x = Math.sin(this.phase * 1.6 + (i % 2) * Math.PI) * (moving ? 0.35 : 0.05)));
@@ -235,9 +329,24 @@ export class Enemy {
       return;
     }
     this.legs.forEach((leg, i) => (leg.rotation.x = i % 2 ? -swing : swing));
-    this.body.position.y = Math.abs(Math.sin(this.phase)) * (moving ? 0.05 : 0.01);
-    // Weapon arm: raised and chopping when near the player, otherwise swinging with the walk.
+    this.body.position.y = Math.abs(Math.sin(this.phase)) * (moving ? 0.05 : 0.01) + Math.sin(this.phase * 0.4) * 0.008;
     const [weapon, off] = this.arms;
+    if (this.attack === "windup") {
+      // Rearing back with the weapon high over its head.
+      this.body.rotation.x = -0.25;
+      if (weapon) weapon.rotation.x = -2.9;
+      if (off) off.rotation.x = -0.8;
+      return;
+    }
+    if (this.attack === "lunge") {
+      // The big swing comes down.
+      this.body.rotation.x = 0.3;
+      if (weapon) weapon.rotation.x = -0.2;
+      if (off) off.rotation.x = 0.4;
+      return;
+    }
+    this.body.rotation.x = 0;
+    // Weapon arm: raised and chopping when near the player, otherwise swinging with the walk.
     if (weapon) weapon.rotation.x = close ? -1.6 + Math.sin(this.phase * 1.4) * 0.9 : -0.3 + swing * 0.6;
     if (off) off.rotation.x = -swing * 0.8;
   }
