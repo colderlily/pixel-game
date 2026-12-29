@@ -65,13 +65,14 @@ export type Species = "human" | "elf" | "dwarf" | "mushroom" | "ember" | "crysta
 
 /** Which folk live on each island (anywhere not listed is human). */
 export const ISLAND_SPECIES: Record<string, Species> = {
-  forest: "elf", aurora: "elf",
-  frost: "dwarf", mithril: "dwarf", glacier: "dwarf",
+  // (The Starfall Isles up north are home to plain people.)
+  forest: "elf",
+  frost: "dwarf",
   marsh: "mushroom",
   volcano: "ember", desert: "ember",
   crystal: "crystal",
   pebble: "stone",
-  skyreach: "sky", cloud: "sky", starfall: "sky", starpeak: "sky", comet: "sky",
+  cloud: "sky",
   moon: "moon",
   reef: "sea", fisher: "sea",
   farm: "gnome", candy: "gnome",

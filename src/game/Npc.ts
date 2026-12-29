@@ -15,7 +15,7 @@ import {
 import type { Collision } from "./collision";
 
 const WALK_SPEED = 1.6;
-const HOME_RADIUS = 5;
+const HOME_RADIUS = 7;
 const POND_SURFACE = -0.16;
 
 interface FishingState {
@@ -54,6 +54,24 @@ export class Npc {
   private tool?: THREE.Object3D;
   private group: THREE.Group;
   private onCatch: (npc: Npc) => void;
+  /** Off visiting somewhere (like the festival) until this time. */
+  private visit?: { x: number; z: number; until: number };
+  /** Fun little moves: a wave, a hop or a twirl. */
+  private emote?: { kind: "wave" | "hop" | "spin"; start: number; until: number };
+  private speed = WALK_SPEED * randomFloat(0.85, 1.3);
+  /** At the festival: cheers and dances more. */
+  festive = false;
+  get canVisit() {
+    return this.activity === "wander" && !this.questId && !this.visit && !this.festive;
+  }
+  get visiting() {
+    return !!this.visit;
+  }
+  /** Walk over to (x, z) and hang around there for a while, then go home. */
+  goVisit(x: number, z: number, until: number) {
+    this.visit = { x, z, until };
+    this.nextMove = 0;
+  }
 
   constructor(def: NpcDef, group: THREE.Group, now: number, onCatch: (npc: Npc) => void) {
     this.group = group;
@@ -165,29 +183,70 @@ export class Npc {
   }
 
   private wander(dt: number, now: number, collision: Collision) {
-    if (now >= this.nextMove) {
-      const fromHome = Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);
-      if (fromHome > HOME_RADIUS) {
-        const a = Math.atan2(this.home.z - this.pos.z, this.home.x - this.pos.x);
-        this.velocity = { x: Math.cos(a) * WALK_SPEED, z: Math.sin(a) * WALK_SPEED };
-      } else if (Math.random() < 0.3) {
+    if (this.visit && now >= this.visit.until) this.visit = undefined;
+    const home = this.visit ?? this.home;
+    const radius = this.visit ? 4 : HOME_RADIUS;
+    let blocked = false;
+    if (now >= this.nextMove && !this.emote) {
+      const fromHome = Math.hypot(this.pos.x - home.x, this.pos.z - home.z);
+      const v = this.speed * (this.visit && fromHome > radius ? 1.25 : 1);
+      if (fromHome > radius) {
+        // Heading back (or off to visit): a little wiggle gets them round things in the way.
+        const a = Math.atan2(home.z - this.pos.z, home.x - this.pos.x) + randomFloat(-0.5, 0.5);
+        this.velocity = { x: Math.cos(a) * v, z: Math.sin(a) * v };
+        this.nextMove = now + randomBetween(500, 1200);
+      } else if (Math.random() < (this.festive || this.visit ? 0.4 : 0.22)) {
+        // Stop for a moment and do something fun.
         this.velocity = { x: 0, z: 0 };
+        const kind = this.festive || this.visit ? randomPick(["hop", "spin", "wave", "hop"] as const) : randomPick(["wave", "hop", "spin", "wave"] as const);
+        const len = kind === "spin" ? 900 : kind === "hop" ? 1400 : 1600;
+        this.emote = { kind, start: now, until: now + len };
+        this.nextMove = now + len + randomBetween(300, 900);
+      } else if (Math.random() < 0.12) {
+        this.velocity = { x: 0, z: 0 };
+        this.nextMove = now + randomBetween(600, 1500);
       } else {
         const a = randomFloat(0, Math.PI * 2);
-        this.velocity = { x: Math.cos(a) * WALK_SPEED, z: Math.sin(a) * WALK_SPEED };
+        this.velocity = { x: Math.cos(a) * v, z: Math.sin(a) * v };
+        this.nextMove = now + randomBetween(900, 2600);
       }
-      this.nextMove = now + randomBetween(900, 2600);
     }
-    const moving = this.velocity.x !== 0 || this.velocity.z !== 0;
+    const moving = !this.emote && (this.velocity.x !== 0 || this.velocity.z !== 0);
     if (moving) {
-      if (collision.move(this.pos, this.velocity.x * dt, this.velocity.z * dt, 0.25)) this.nextMove = Math.min(this.nextMove, now + 200);
+      if (collision.move(this.pos, this.velocity.x * dt, this.velocity.z * dt, 0.25)) {
+        blocked = true;
+        this.nextMove = Math.min(this.nextMove, now + 200);
+      }
       this.rig.root.rotation.y = Math.atan2(this.velocity.x, this.velocity.z);
-      this.walkPhase += dt * 9;
+      this.walkPhase += dt * 9 * (this.speed / WALK_SPEED);
     }
+    if (blocked && this.visit && Math.random() < 0.01) this.visit = undefined; // Can't get there: give up and go home.
     this.walkAmount += ((moving ? 1 : 0) - this.walkAmount) * Math.min(1, dt * 8);
     animateWalk(this.rig, this.walkPhase, this.walkAmount);
     this.rig.armR.rotation.x = Math.sin(this.walkPhase) * 0.7 * this.walkAmount;
+    this.hopY = 0;
+    const e = this.emote;
+    if (e) {
+      const k = (now - e.start) / (e.until - e.start);
+      if (k >= 1) {
+        this.emote = undefined;
+        this.rig.armL.rotation.z = 0;
+        this.rig.armR.rotation.z = 0;
+      } else if (e.kind === "wave") {
+        this.rig.armR.rotation.x = -2.6;
+        this.rig.armR.rotation.z = Math.sin(now / 90) * 0.5;
+      } else if (e.kind === "hop") {
+        this.hopY = Math.abs(Math.sin(k * Math.PI * 3)) * 0.35;
+        this.rig.armR.rotation.x = -2.8;
+        this.rig.armL.rotation.x = -2.8;
+      } else {
+        this.rig.root.rotation.y += dt * 7;
+        this.rig.armR.rotation.z = -1.2;
+        this.rig.armL.rotation.z = 1.2;
+      }
+    }
   }
+  private hopY = 0;
 
   private updateFishing(now: number) {
     const f = this.fishing!;
@@ -249,6 +308,6 @@ export class Npc {
   }
 
   private sync() {
-    this.rig.root.position.set(this.pos.x, 0, this.pos.z);
+    this.rig.root.position.set(this.pos.x, this.hopY, this.pos.z);
   }
 }

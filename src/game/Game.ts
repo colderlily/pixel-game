@@ -1727,6 +1727,7 @@ export class Game {
       if (!this.houseInWater(h.x, h.y)) this.raisePlayerHouse(h.x, h.y, i, h.wood === true);
     });
     for (const def of NPCS) this.npcs.push(new Npc(def, this.worldGroup, 0, (npc) => this.floatText("Caught one!", npc.pos.x, 2.1, npc.pos.z, "#fff6c8", 600)));
+    this.addMorePeople();
     this.spawnEnemies();
     this.placeBirds();
     // Fetch the birds' real photos in the background so their cards show them instantly.
@@ -2913,7 +2914,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29s";
+    const VERSION = "2026-12-29t";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2924,6 +2925,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🧑‍🤝‍🧑 <b>Livelier people!</b> More villagers, and they wave, hop, twirl and walk over to the festival. Starfall folk are now regular people<br>
       🌋 <b>A REAL VOLCANO on Volcano Isle!</b> It smokes and glows... and ERUPTS: dodge the lava bombs, grab the glowing lava gems, beat the fire imps<br>
       ☁️🏰 <b>THE SKY CASTLE!</b> Floating high over the sea near the start. Fly there on your griffin, press E to go in, and beat the ⚡ STORM KNIGHT<br>
       🎪 <b>THE FESTIVAL!</b> Near the Starter Village: Balloon Pop (pop balloons with your sword!) and Ring Race. Press F at a booth to play<br>
@@ -7082,6 +7084,70 @@ export class Game {
     }
   }
 
+  private static readonly EXTRA_NAMES = ["Benny", "Clara", "Otto", "Poppy", "Finn", "Hazel", "Milo", "Rosie", "Theo", "Lily", "Jasper", "Nell", "Ozzy", "Bea", "Felix", "Ivy", "Rufus", "Daisy", "Leo", "Mae", "Archie", "Willow", "Gus", "June", "Toby", "Elsie", "Ned", "Fern", "Ollie", "Penny", "Sam", "Tilly", "Hugo", "Wren", "Max", "Isla"];
+  private static readonly EXTRA_LINES = [
+    ["Lovely day for a walk!", "Have you been to the festival? The balloons are so fun!"],
+    ["I heard there's a castle up in the clouds...", "Only a griffin could get you there!"],
+    ["My grandma says the volcano erupts when it's grumpy.", "Watch out for those lava bombs!"],
+    ["I love living on the islands.", "Every day there's something new to see."],
+    ["Don't go out at night without a sword!", "The monsters got scarier lately."],
+    ["Hi there, hero!", "Everyone in the village is talking about you."],
+  ];
+  private static readonly FESTIVAL_LINES = [
+    ["Wheee! I love the festival!", "Try the Balloon Pop: the gold ones are worth 5!"],
+    ["I did the Ring Race in 30 seconds!", "...well, almost 30."],
+    ["The bunting is so pretty this year!", "Press F at a booth to play a game."],
+    ["Yay! Festival day!", "Can you beat my balloon score?"],
+  ];
+
+  /** More people: a crowd at the festival, and friends walking around with the villagers. */
+  private addMorePeople() {
+    const rng = new Rng("more-people");
+    let n = 0;
+    const looks: Array<"villagerA" | "villagerB" | "girl"> = ["villagerA", "villagerB", "girl"];
+    const free = (x: number, z: number) => isIslandTile(Math.floor(x), Math.floor(z)) && !isWaterTile(Math.floor(x), Math.floor(z)) && !isPondWater(Math.floor(x), Math.floor(z)) && !this.collision.hits(x, z, 0.4);
+    const add = (x: number, z: number, lines: string[]) => {
+      const npc = new Npc({ x, y: z, look: rng.pick(looks), name: Game.EXTRA_NAMES[n % Game.EXTRA_NAMES.length], activity: "wander", lines }, this.worldGroup, 0, () => {});
+      n++;
+      this.npcs.push(npc);
+      return npc;
+    };
+    const f = this.festival;
+    if (f) {
+      for (let i = 0, tries = 0; i < 8 && tries < 80; tries++) {
+        const x = f.x + rng.float(-6, 6);
+        const z = f.z + rng.float(2, 7);
+        if (!free(x, z)) continue;
+        add(x, z, rng.pick(Game.FESTIVAL_LINES)).festive = true;
+        i++;
+      }
+    }
+    // A friend next to some of the villagers who walk around.
+    for (const def of NPCS) {
+      if ((def.activity ?? "wander") !== "wander") continue;
+      for (let tries = 0; tries < 6; tries++) {
+        const x = def.x + rng.float(-2.5, 2.5);
+        const z = def.y + rng.float(-2.5, 2.5);
+        if (!free(x, z)) continue;
+        add(x, z, rng.pick(Game.EXTRA_LINES));
+        break;
+      }
+    }
+  }
+
+  /** Every so often, someone from nearby walks over to the festival for a while. */
+  private nextFestivalTrip = 8000;
+  private sendToFestival() {
+    const f = this.festival;
+    if (!f || this.now < this.nextFestivalTrip) return;
+    this.nextFestivalTrip = this.now + 9000;
+    if (this.npcs.filter((n) => n.visiting).length >= 8) return;
+    const near = this.npcs.filter((n) => n.canVisit && distance(n.pos.x, n.pos.z, f.x, f.z) < 50);
+    if (!near.length) return;
+    const npc = near[Math.floor(Math.random() * near.length)];
+    npc.goVisit(f.x + randomFloat(-5, 5), f.z + randomFloat(3, 6), this.now + 70_000 + Math.random() * 50_000);
+  }
+
   /** A little striped tent with a counter. */
   private buildBooth(x: number, z: number, label: string, color: number) {
     const g = new THREE.Group();
@@ -7123,6 +7189,7 @@ export class Game {
     const p = this.player;
     const now = this.now;
     if (!f) return;
+    this.sendToFestival();
     const g = this.festGame;
     if (!g) {
       this.festHudText(undefined);
