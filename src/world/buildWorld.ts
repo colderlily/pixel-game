@@ -571,6 +571,9 @@ function buildHouse(
   batch.add(gable, mat(style.wall), gm, cx, cz);
   batch.box(w + 0.9, 0.26, 0.4, style.trim, cx, h + 1.65, cz);
   batch.box(0.7, 1.5, 0.7, 0x8c8a86, x1 - 1.6, h + 0.7, cz - 0.6);
+  // A lightning rod on the roof ridge, so storms can't hurt the house.
+  batch.box(0.06, 1.3, 0.06, 0x4a4a52, x0 + 0.9, h + 1.85, cz);
+  batch.box(0.14, 0.14, 0.14, 0xc8a040, x0 + 0.9, h + 3.13, cz);
 
   const doorX = spot.x + BUILDING_DOOR_COL + 0.5;
   if (twoStory) {
@@ -1432,6 +1435,9 @@ function buildLighthouse(group: THREE.Group, batch: Batcher, collision: Collisio
     z,
   );
   batch.box(0.25, 0.25, 0.25, 0xd6a832, x, 11.25, z);
+  // A lightning rod on the very top, so storms can't hurt it.
+  batch.box(0.07, 1.6, 0.07, 0x4a4a52, x, 11.5, z);
+  batch.box(0.16, 0.16, 0.16, 0xc8a040, x, 13.05, z);
   lights.push({ x, y: 9.4, z, color: 0xfff0b0, intensity: 14, range: 18 });
   lights.push({ x, y: 1.6, z: z + 2.2, color: 0xffb060, intensity: 4, range: 6 });
 

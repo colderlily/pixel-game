@@ -6,7 +6,8 @@ import * as THREE from "three";
 
 const BUTTERFLIES = 10;
 const FIREFLIES = 70;
-const RAIN = 600;
+const RAIN = 1500;
+const SPLASHES = 160;
 const RIPPLES = 40;
 const SEA_STARS = 160;
 const POLLEN = 160;
@@ -69,6 +70,9 @@ export class Ambient {
   private fireflies: THREE.Points;
   private fireflyPhase: number[] = [];
   private rain: THREE.LineSegments;
+  private splashes: THREE.Points;
+  private splashAge = new Float32Array(SPLASHES).fill(9);
+  private nextSplash = 0;
   private ripples: THREE.InstancedMesh;
   private rippleAge: number[] = [];
   private rippleAt: Array<{ x: number; z: number }> = [];
@@ -138,10 +142,26 @@ export class Ambient {
     for (let i = 0; i < RAIN; i++) this.placeDrop(rpos, i, 0, 0, Math.random() * 18);
     const rgeo = new THREE.BufferGeometry();
     rgeo.setAttribute("position", new THREE.BufferAttribute(rpos, 3));
-    this.rain = new THREE.LineSegments(rgeo, new THREE.LineBasicMaterial({ color: 0xaac4e8, transparent: true, opacity: 0, depthWrite: false }));
+    // Each streak fades from a bright tip at the bottom to nearly nothing at the top, like a real falling drop.
+    const rcol = new Float32Array(RAIN * 6);
+    for (let i = 0; i < RAIN; i++) {
+      const b = 0.75 + Math.random() * 0.25;
+      rcol.set([0.82 * b, 0.88 * b, 0.96 * b, 0.25, 0.28, 0.34], i * 6);
+    }
+    rgeo.setAttribute("color", new THREE.BufferAttribute(rcol, 3));
+    this.rain = new THREE.LineSegments(rgeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
     this.rain.frustumCulled = false;
     this.rain.visible = false;
     scene.add(this.rain);
+
+    // Little splashes where the drops hit the ground.
+    const splashPos = new Float32Array(SPLASHES * 3).fill(-50);
+    const splashGeo = new THREE.BufferGeometry();
+    splashGeo.setAttribute("position", new THREE.BufferAttribute(splashPos, 3));
+    this.splashes = new THREE.Points(splashGeo, new THREE.PointsMaterial({ color: 0xdfeaff, size: 0.09, transparent: true, opacity: 0, depthWrite: false }));
+    this.splashes.frustumCulled = false;
+    this.splashes.visible = false;
+    scene.add(this.splashes);
 
     // Rain ripples: little rings that spread out on the ground.
     const ring = new THREE.RingGeometry(0.7, 1, 10);
@@ -185,8 +205,8 @@ export class Ambient {
     arr[i * 6] = x;
     arr[i * 6 + 1] = y;
     arr[i * 6 + 2] = z;
-    arr[i * 6 + 3] = x + 0.08;
-    arr[i * 6 + 4] = y + 0.55;
+    arr[i * 6 + 3] = x + 0.16;
+    arr[i * 6 + 4] = y + 1.1;
     arr[i * 6 + 5] = z;
   }
 
@@ -304,24 +324,46 @@ export class Ambient {
     // --- Rain.
     this.rain.visible = this.rainAmount > 0.01;
     if (this.rain.visible) {
-      (this.rain.material as THREE.LineBasicMaterial).opacity = 0.55 * this.rainAmount;
+      (this.rain.material as THREE.LineBasicMaterial).opacity = 0.75 * this.rainAmount;
       const rp = this.rain.geometry.getAttribute("position") as THREE.BufferAttribute;
       const arr = rp.array as Float32Array;
-      const fall = 16 * dt;
+      // Real rain falls fast, and the wind pushes it sideways (harder in a storm).
+      const fall = (this.stormy ? 40 : 32) * dt;
+      const wind = (this.stormy ? 4.5 : 1.6) * dt;
+      const sp = this.splashes.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const sarr = sp.array as Float32Array;
       for (let i = 0; i < RAIN; i++) {
         const y = arr[i * 6 + 1] - fall;
         const x = arr[i * 6];
         const z = arr[i * 6 + 2];
-        if (y < 0 || Math.abs(x - px) > BOX || Math.abs(z - pz) > BOX) this.placeDrop(arr, i, px, pz, y < 0 ? 16 + Math.random() * 2 : Math.random() * 18);
+        if (y < 0 && Math.abs(x - px) < 12 && Math.abs(z - pz) < 12) {
+          // Splash! (Reuse the oldest splash spot.)
+          const k = this.nextSplash;
+          this.nextSplash = (k + 1) % SPLASHES;
+          sarr.set([x, 0.05, z], k * 3);
+          this.splashAge[k] = 0;
+        }
+        if (y < 0 || Math.abs(x - px) > BOX || Math.abs(z - pz) > BOX) this.placeDrop(arr, i, px, pz, y < 0 ? 16 + Math.random() * 3 : Math.random() * 19);
         else {
           arr[i * 6 + 1] = y;
-          arr[i * 6 + 4] = y + 0.55;
-          arr[i * 6] -= 0.6 * dt;
-          arr[i * 6 + 3] -= 0.6 * dt;
+          arr[i * 6 + 4] = y + (this.stormy ? 1.4 : 1.1);
+          arr[i * 6] -= wind;
+          arr[i * 6 + 3] = arr[i * 6] + (this.stormy ? 0.4 : 0.16);
+          arr[i * 6 + 2] = z;
+          arr[i * 6 + 5] = z;
         }
       }
       rp.needsUpdate = true;
-    }
+      for (let k = 0; k < SPLASHES; k++) {
+        if (this.splashAge[k] > 0.25) continue;
+        this.splashAge[k] += dt;
+        sarr[k * 3 + 1] = 0.05 + this.splashAge[k] * 0.6;
+        if (this.splashAge[k] > 0.25) sarr[k * 3 + 1] = -50;
+      }
+      sp.needsUpdate = true;
+      this.splashes.visible = true;
+      (this.splashes.material as THREE.PointsMaterial).opacity = 0.8 * this.rainAmount;
+    } else this.splashes.visible = false;
   }
 
   /** Ripples, sea stars and pollen: called from update(). */
@@ -408,6 +450,7 @@ export class Ambient {
     this.butterflies.visible = false;
     this.fireflies.visible = false;
     this.rain.visible = false;
+    this.splashes.visible = false;
     this.ripples.visible = false;
     this.seaStars.visible = false;
     this.pollen.visible = false;

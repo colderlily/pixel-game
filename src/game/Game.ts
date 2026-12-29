@@ -2330,6 +2330,7 @@ export class Game {
     this.swimOK = this.area === "world" && !this.player.isRiding;
     const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
     this.swimOK = false;
+    this.updateDive();
     if (this.player.swimming) {
       this.updateSwim();
       this.daily("swimSeconds", dt);
@@ -2453,11 +2454,125 @@ export class Game {
   }
 
   /** Splashes and ripples while you swim. */
+  // --- Diving: press Y while swimming to dive down and search the sea floor for treasure ---
+
+  private dive?: { start: number; nextFindAt: number };
+  private nextDiveAt = 0;
+  private diveEl?: HTMLDivElement;
+  private airEl?: HTMLDivElement;
+  private diveSink = 0;
+  /** How long your breath lasts under water. */
+  private static readonly AIR_MS = 12_000;
+  /** Every few seconds you spend searching under water, you find something. */
+  private static readonly FIND_EVERY_MS = 3000;
+
+  private updateDive() {
+    const p = this.player;
+    if (!this.diveEl) {
+      this.diveEl = document.createElement("div");
+      Object.assign(this.diveEl.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "6", opacity: "0", background: "radial-gradient(ellipse at center, rgba(40,120,170,.3), rgba(10,40,80,.85))" });
+      document.body.appendChild(this.diveEl);
+      this.airEl = document.createElement("div");
+      Object.assign(this.airEl.style, {
+        position: "fixed", left: "50%", top: "110px", transform: "translateX(-50%)", zIndex: "30", pointerEvents: "none", display: "none",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#e8f6ff", fontWeight: "900", fontSize: "15px", textAlign: "center", textShadow: "0 0 4px #003",
+      });
+      document.body.appendChild(this.airEl);
+    }
+    const air = this.airEl!;
+    const y = this.input.justPressed("KeyY");
+    if (!this.dive && p.swimming && y) {
+      if (this.now < this.nextDiveAt) this.setMessage("Catch your breath first!", 900);
+      else {
+        this.dive = { start: this.now, nextFindAt: this.now + Game.FIND_EVERY_MS };
+        this.juice.burst(this.worldScene, p.pos.x, -0.2, p.pos.z, [0xffffff, 0xcfeeff], 10, 2, 0.22, 4);
+        playPop();
+        this.setMessage("🤿 You dive under! Swim around to search for treasure. Press Y to come back up.", 2500);
+      }
+    } else if (this.dive && y) {
+      this.surface(false);
+      return;
+    }
+    const d = this.dive;
+    this.diveSink += ((d ? 1 : 0) - this.diveSink) * Math.min(1, 0.12);
+    p.diveDepth = this.diveSink;
+    this.diveEl.style.opacity = String(this.area === "world" ? this.diveSink : 0);
+    if (!d) {
+      air.style.display = "none";
+      return;
+    }
+    if (!p.swimming) {
+      // Swam up onto the shore.
+      this.surface(false);
+      return;
+    }
+    // Your air runs down: shown as bubbles.
+    const left = Math.max(0, 1 - (this.now - d.start) / Game.AIR_MS);
+    const bubbles = Math.ceil(left * 10);
+    air.style.display = "block";
+    air.innerHTML = `AIR<br><span style="font-size:20px;letter-spacing:2px">${"🫧".repeat(bubbles)}<span style="opacity:.25">${"🫧".repeat(10 - bubbles)}</span></span>`;
+    air.style.color = left < 0.3 ? "#ff8a8a" : "#e8f6ff";
+    if (Math.random() < 0.12) this.juice.burst(this.worldScene, p.pos.x, -0.15, p.pos.z, [0xe8f6ff], 1, 0.6, 0.12, -2);
+    // Searching the sea floor as you swim.
+    if (this.now >= d.nextFindAt) {
+      d.nextFindAt = this.now + Game.FIND_EVERY_MS;
+      this.diveFind();
+    }
+    if (left <= 0) this.surface(true);
+  }
+
+  /** Back up to the surface for air. */
+  private surface(outOfAir: boolean) {
+    const p = this.player;
+    this.dive = undefined;
+    this.nextDiveAt = this.now + (outOfAir ? 3000 : 1200);
+    if (this.airEl) this.airEl.style.display = "none";
+    this.juice.burst(this.worldScene, p.pos.x, 0, p.pos.z, [0xffffff, 0xcfeeff], 14, 2.5, 0.24, 5);
+    if (outOfAir) this.setMessage("😮‍💨 Out of air! You swim up, gasping. Wait a moment before diving again.", 3000);
+  }
+
+  /** What you bring up from the bottom: usually something small, sometimes real treasure! */
+  private diveFind() {
+    const p = this.player;
+    const x = p.pos.x;
+    const z = p.pos.z;
+    const roll = Math.random();
+    if (roll < 0.08) {
+      // A sunken treasure chest!
+      const coins = randomBetween(60, 150) * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      const got = this.gainMaterials([["gold", 0.9, 1, 4], ["emerald", 0.6, 1, 2], ["crystal", 0.4, 1, 2], ["diamond", 0.12, 1, 1], ["starShard", 0.08, 1, 1]], x, z);
+      this.floatText(`+${coins} coins`, x, 2, z, "#ffe08a", 0, 22);
+      this.juice.burst(this.worldScene, x, 0.6, z, [0xffe08a, 0xffffff, 0xffc030], 36, 4.5, 0.3);
+      this.juice.shake(0.35);
+      playQuestComplete();
+      this.toast(`💰 SUNKEN TREASURE CHEST! +${coins} coins${got.length ? `, ${got.join(", ")}` : ""}!`, 5000, "#ffe08a");
+    } else if (roll < 0.4) {
+      const coins = randomBetween(8, 30) * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      this.floatText(`+${coins} coins`, x, 1.6, z, "#ffe08a");
+      playPop(true);
+      this.setMessage(`🪙 You found old coins in the sand! +${coins}`, 2500);
+    } else if (roll < 0.62) {
+      const got = this.gainMaterials([["shell", 1, 1, 3]], x, z);
+      this.setMessage(`🐚 You found ${got.join(", ") || "a seashell"} on the sea floor!`, 2500);
+    } else if (roll < 0.78) {
+      this.inventory = addInventoryItem(this.inventory, "fish");
+      this.floatText("+1 fish", x, 1.6, z, "#b9f1f1");
+      this.setMessage("🐟 You grabbed a fish with your hands!", 2500);
+    } else if (roll < 0.9) {
+      const got = this.gainMaterials([["iron", 0.6, 1, 2], ["copper", 0.6, 1, 3], ["gold", 0.2, 1, 1]], x, z);
+      this.setMessage(got.length ? `⚓ Shipwreck junk: ${got.join(", ")}!` : "⚓ Just an old anchor. Too heavy to carry!", 2500);
+    } else {
+      this.setMessage(["👢 An old boot... you throw it back.", "🌿 Just seaweed. Try again!", "🦀 A crab pinched you and ran off!"][Math.floor(Math.random() * 3)], 2500);
+    }
+  }
+
   private updateSwim() {
     const p = this.player;
     if (!this.swimTip) {
       this.swimTip = true;
-      this.toast("🏊 Splash! You're swimming. Swim back to shore any time, or press B to get in your boat.", 4500, "#bfe6ff");
+      this.toast("🏊 Splash! You're swimming. Press Y to DIVE for treasure! Swim back to shore any time, or press B to get in your boat.", 5500, "#bfe6ff");
     }
     if (this.now < this.nextSplashAt || !p.isMovingInWater) return;
     this.nextSplashAt = this.now + 180;
@@ -2525,7 +2640,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29j";
+    const VERSION = "2026-12-29k";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2535,6 +2650,8 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🤿 <b>DIVING!</b> While swimming, press Y to dive and swim around under water for sunken treasure, coins and shells. Watch your air!<br>
+      ⚡ <b>Lightning</b> strikes trees and buildings in thunderstorms (houses and lighthouses have lightning rods, and nothing gets destroyed), and the rain is faster and more real<br>
       🎵 <b>OCARINA!</b> Press I to play music. The Song of Dawn makes it morning and the Song of Dusk makes it night<br>
       🏡 <b>Cozier houses</b>: shutters, flower boxes, doorsteps and plants outside; paintings, clocks, books and plants inside<br>
       🐠 <b>Aquarium</b> in houses you build: press F by the tank to put your fish in<br>
@@ -6954,9 +7071,18 @@ export class Game {
       this.nextBoltAt = this.now + 5000 + Math.random() * 11000;
       // A bolt flickers two or three times.
       this.flicker = [0, 90 + Math.random() * 60, 230 + Math.random() * 120].slice(0, 2 + Math.floor(Math.random() * 2)).map((t) => this.now + t);
-      const far = Math.random();
+      let far = Math.random();
+      // Sometimes the bolt comes right down nearby: onto a tree, or a house or lighthouse's lightning rod.
+      if (Math.random() < 0.55 && this.strikeSomething()) far = 0.05;
       window.setTimeout(() => playThunder(far), 250 + far * 1600);
       if (far < 0.3) this.juice.shake(0.35);
+    }
+    if (this.bolt && this.now > this.bolt.until) {
+      this.worldScene.remove(this.bolt.mesh);
+      this.bolt.mesh.geometry.dispose();
+      this.bolt = undefined;
+    } else if (this.bolt) {
+      (this.bolt.mesh.material as THREE.LineBasicMaterial).opacity = this.lightning > 0.2 ? 1 : 0.35;
     }
     if (this.flicker.length && this.now >= this.flicker[0]) {
       this.flicker.shift();
@@ -6964,6 +7090,58 @@ export class Game {
     }
     this.lightning = Math.max(0, this.lightning - dt * 4.5);
     this.flashEl.style.opacity = String(this.area === "world" ? this.lightning * 0.5 : 0);
+  }
+
+  private bolt?: { mesh: THREE.Line; until: number };
+
+  /**
+   * A lightning bolt hits something near you: a tree (never one with a bird living in it),
+   * or the lightning rod on a house or lighthouse. Nothing ever gets destroyed.
+   */
+  private strikeSomething(): boolean {
+    const p = this.player.pos;
+    const near = (x: number, z: number) => {
+      const d = distance(p.x, p.z, x, z);
+      return d > 5 && d < 30;
+    };
+    const targets: Array<{ x: number; y: number; z: number; kind: "tree" | "house" | "lighthouse" }> = [];
+    for (const t of this.world.trees) if (!t.birdId && t.kind !== "bush" && near(t.x, t.z)) targets.push({ x: t.x, y: t.top, z: t.z, kind: "tree" });
+    for (const d of this.world.doors) {
+      const spot = d.spot;
+      if (spot.variant === "lighthouse") {
+        if (near(spot.x, spot.y)) targets.push({ x: spot.x, y: 13.1, z: spot.y, kind: "lighthouse" });
+      } else if (spot.variant === "wood" || spot.variant === "red" || spot.variant === "stone" || spot.variant === "shop") {
+        const x = spot.x + 0.15 + 0.9;
+        const z = (spot.y + 0.6 + spot.y + BUILDING_DEPTH - 0.02) / 2;
+        const h = isTwoStory(spot) ? 5.7 : 3.1;
+        if (near(x, z)) targets.push({ x, y: h + 3.2, z, kind: "house" });
+      }
+    }
+    if (!targets.length) return false;
+    const t = targets[Math.floor(Math.random() * targets.length)];
+    // A jagged bolt from the clouds down to it.
+    const pts: THREE.Vector3[] = [];
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const k = i / steps;
+      const wob = i === 0 || i === steps ? 0 : 1.4 * (1 - k * 0.6);
+      pts.push(new THREE.Vector3(t.x + (Math.random() - 0.5) * wob * 2, t.y + (1 - k) * 38, t.z + (Math.random() - 0.5) * wob * 2));
+    }
+    if (this.bolt) this.worldScene.remove(this.bolt.mesh);
+    const mesh = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xf4f8ff, transparent: true, opacity: 1, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    mesh.frustumCulled = false;
+    this.worldScene.add(mesh);
+    this.bolt = { mesh, until: this.now + 450 };
+    // Sparks where it lands.
+    this.juice.burst(this.worldScene, t.x, t.y, t.z, [0xffffff, 0xbfd8ff, 0xffe08a], 26, 5, 0.22, 3);
+    if (t.kind === "tree") {
+      // The tree smokes and sizzles a little, but it's fine.
+      this.juice.burst(this.worldScene, t.x, t.y - 0.5, t.z, [0xff8a2a, 0xffc040, 0x5a5a5a], 18, 2, 0.28, -1);
+      this.setMessage("⚡ Lightning struck a tree! (Don't worry, it's okay.)", 2500);
+    } else {
+      this.setMessage(t.kind === "house" ? "⚡ Lightning hit a house, but its lightning rod kept it safe!" : "⚡ Lightning hit the lighthouse's lightning rod. It's safe!", 2500);
+    }
+    return true;
   }
 
   private updateBossBar() {
@@ -7017,6 +7195,7 @@ export class Game {
   private updateOverlays() {
     this.updateBossBar();
     this.updateDailyBox();
+    if (this.diveEl && this.area !== "world") this.diveEl.style.opacity = "0";
     if (this.wishBtn && this.wishBtn.style.display !== "none" && (this.now > this.wishUntil || this.area !== "world")) this.wishBtn.style.display = "none";
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.floats = this.floats.filter((f) => {

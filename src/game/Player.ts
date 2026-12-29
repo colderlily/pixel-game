@@ -94,6 +94,8 @@ export class Player {
   swimming = false;
   /** How far down in the water you are right now (eases in and out as you wade in). */
   private swimSink = 0;
+  /** 0 = at the surface, 1 = all the way under (diving for treasure). */
+  diveDepth = 0;
   private swimMoving = false;
   private rollStart = -Infinity;
   /** When Shift went down (undefined while it's up). */
@@ -811,6 +813,6 @@ export class Player {
     this.rig.root.rotation.y = Math.atan2(this.facing.x, this.facing.z) + spinOffset;
     this.rig.root.rotation.x = a;
     // Low in the water while swimming, bobbing gently (head and shoulders above the waves).
-    if (this.swimSink > 0.01) this.rig.root.position.y -= this.swimSink * (0.78 + Math.sin(performance.now() / 500) * 0.04);
+    if (this.swimSink > 0.01) this.rig.root.position.y -= this.swimSink * (0.78 + Math.sin(performance.now() / 500) * 0.04) + this.diveDepth * 1.9;
   }
 }
