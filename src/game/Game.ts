@@ -90,7 +90,7 @@ import {
   type Inventory,
   type InventoryItemId,
 } from "../inventory";
-import { boxMesh, mat } from "../render/voxel";
+import { boxMesh, mat, textSign } from "../render/voxel";
 import { loadSavedGame, saveGame, savedAt } from "../saveGame";
 import { playSpin, playChestOpen, playDoorOpen, playHeal, playQuestComplete, playSwing } from "../sound";
 import {
@@ -156,7 +156,7 @@ import { hasUpgrade, isTrinketOn, MAX_PETS_OUT, petOut, PETS, petsOut, SHOES, to
 import { addHat, addUpgrade, removeUpgrade, PRICE_UP, HATS, ownsHat, upgradeActive, upgradeCount, UPGRADES, wearHat, wornHat, type HatInfo, type UpgradeInfo } from "../upgrades";
 import { getItemIconUrl, inventoryBarClearance } from "../hud";
 import { playBuild, playPickaxe } from "../sound";
-import { buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
+import { buildEndlessCave, buildPlayerHouse, UPPER_Y } from "../world/buildWorld";
 import { ALL_BUILDINGS, BUILDING_DOOR_COL, BUILDING_DEPTH, BUILDING_WIDTH, getOpenGroundExclusions, getVillagePaths, isIslandTile, isOpenGround, MINES, type BuildingSpot } from "../world/layout";
 
 /** A big rock you can break with the pickaxe. */
@@ -1557,6 +1557,7 @@ export class Game {
     scene.fog = new THREE.Fog(DAY.sky.clone(), 45, 130);
     scene.add(this.worldGroup);
     this.world = buildWorld(this.worldGroup, this.collision);
+    this.placeEndlessCave();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2749,7 +2750,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29k";
+    const VERSION = "2026-12-29l";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2760,6 +2761,7 @@ export class Game {
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
+      🕳 <b>THE ENDLESS CAVE!</b> Near the Starter Village. Beat every monster on a floor, then take the stairs down. It gets harder every floor. How deep can you go?<br>
       ⚡ <b>Lightning</b> strikes trees and buildings in thunderstorms (houses and lighthouses have lightning rods, and nothing gets destroyed), and the rain is faster and more real<br>
       🎵 <b>OCARINA!</b> Press I to play music. The Song of Dawn makes it morning and the Song of Dusk makes it night<br>
       🏡 <b>Cozier houses</b>: shutters, flower boxes, doorsteps and plants outside; paintings, clocks, books and plants inside<br>
@@ -3315,7 +3317,9 @@ export class Game {
     // Dungeons are HARD: lots of monsters, each with three times the health (more as you level up),
     // and they hit harder too.
     const count = Math.min(room.monsterSpots.length - 1, 7 + level * 3);
-    const tough = 3 * (1 + 0.15 * (playerLevel() - 1));
+    // Every floor of the Endless Cave is tougher than the one before.
+    const deeper = this.inEndless ? 1 + 0.3 * (this.endlessFloor - 1) : 1;
+    const tough = 3 * (1 + 0.15 * (playerLevel() - 1)) * deeper;
     const spots = [...room.monsterSpots];
     for (let i = 0; i < count; i++) {
       const at = spots.splice(rng.between(0, spots.length - 1), 1)[0];
@@ -3327,7 +3331,7 @@ export class Game {
     }
     // The boss guards the treasure: a big orc that takes a LOT of hits and hits hard.
     const boss = new Enemy(room.cols / 2, 3.2, "orc");
-    boss.makeBoss(Math.round((20 + level * 15) * (1 + 0.25 * (playerLevel() - 1))));
+    boss.makeBoss(Math.round((20 + level * 15) * (1 + 0.25 * (playerLevel() - 1)) * deeper));
     boss.damage += 1;
     this.dungeonEnemies.push(boss);
     room.group.add(boss.root);
@@ -3813,7 +3817,7 @@ export class Game {
       this.floatText(`+${coins} coins`, enemy.pos.x, 1.8, enemy.pos.z, "#ffe08a");
       if (this.dungeonEnemies.every((m) => m.dead)) {
         playQuestComplete();
-        this.toast("🏆 Dungeon cleared! The treasure chest is open for you.", 4000);
+        this.toast(this.inEndless ? `🏆 Floor ${this.endlessFloor} cleared! Grab the treasure, then take the glowing STAIRS DOWN to go deeper!` : "🏆 Dungeon cleared! The treasure chest is open for you.", 4500);
       }
       return;
     }
@@ -5493,11 +5497,20 @@ export class Game {
       }
       scene.add(this.player.rig.root);
 
-      const level = spot.variant === "dungeon" ? (DUNGEONS.find((d) => `dungeon-${d.id}` === spot.id)?.level ?? 1) : 0;
+      // The Endless Cave: walking in from outside starts at floor 1; the stairs take you one floor deeper.
+      const endless = spot.id === Game.ENDLESS_ID;
+      if (endless && this.area === "world") {
+        this.endlessFloor = 1;
+        this.endlessRun = Date.now();
+      }
+      this.inEndless = endless;
+      const level = endless
+        ? Math.min(4, 1 + Math.floor((this.endlessFloor - 1) / 2))
+        : spot.variant === "dungeon" ? (DUNGEONS.find((d) => `dungeon-${d.id}` === spot.id)?.level ?? 1) : 0;
       // Every chest fills up with new treasure every 3 minutes, so you can come back for more
       // (a house you built just stores your things).
       const ownHouse = spot.id.startsWith("player-house");
-      const chestKey = ownHouse ? spot.id : `${spot.id}-r${Math.floor(Date.now() / CHEST_REFILL_MS)}`;
+      const chestKey = ownHouse ? spot.id : endless ? `endless-${this.endlessRun}-f${this.endlessFloor}` : `${spot.id}-r${Math.floor(Date.now() / CHEST_REFILL_MS)}`;
       const rng = new Rng(chestKey);
       // A random mix in random slots: different things and different amounts every time it refills.
       const loot: ChestSlot[] = Array.from({ length: CHEST_SLOTS }, () => null);
@@ -5557,6 +5570,12 @@ export class Game {
       };
       if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
       this.aquarium = ownHouse ? this.buildAquarium(room) : undefined;
+      this.endlessStairs = endless ? this.buildStairsDown(room) : undefined;
+      if (endless) {
+        const best = Math.max(this.endlessFloor, Number(localStorage.getItem(Game.ENDLESS_BEST_KEY) ?? "0"));
+        localStorage.setItem(Game.ENDLESS_BEST_KEY, String(best));
+        window.setTimeout(() => this.toast(`🕳 ENDLESS CAVE · FLOOR ${this.endlessFloor}  (your deepest: ${best})  Beat every monster and the stairs down appear!`, 4500, "#c8b8ff"), 300);
+      }
       if (claimed) room.chest.lid.rotation.x = -1.2;
       this.area = "interior";
       if (fromBalcony && room.balconyDoor) {
@@ -5631,6 +5650,7 @@ export class Game {
     const { room } = state;
     const p = this.player;
     this.updateAquarium(dt);
+    if (this.updateEndlessStairs()) return;
     if (attacking) {
       if (this.selectedItem === "food") this.eatFood();
       else if (this.selectedItem === "sword" && state.dungeonLevel && hasPerk("jumpSlash") && p.canSlam) p.startSlam(this.now);
@@ -7075,6 +7095,80 @@ export class Game {
       this.dailyShown = html;
       this.dailyEl.innerHTML = html;
     }
+  }
+
+  // --- The Endless Cave: floor after floor, each one harder, as deep as you dare ---
+
+  private static readonly ENDLESS_ID = "dungeon-endless";
+  private static readonly ENDLESS_BEST_KEY = "greenmeadowEndlessBest";
+  private endlessFloor = 0;
+  private endlessRun = 0;
+  private inEndless = false;
+  private endlessStairs?: { mesh: THREE.Group; x: number; z: number; going: boolean };
+
+  /** Find open ground near the Starter Village for the cave's gate (the same place every time). */
+  private placeEndlessCave() {
+    const exclusions = getOpenGroundExclusions();
+    const clear = (cx: number, mz: number) => {
+      for (let tz = Math.floor(mz) - 6; tz <= Math.floor(mz) + 3; tz++) {
+        for (let tx = Math.floor(cx) - 5; tx <= Math.floor(cx) + 5; tx++) if (!isOpenGround(tx, tz, exclusions)) return false;
+      }
+      for (let dz = -6; dz <= 2.5; dz += 1) for (let dx = -5; dx <= 5; dx += 1) if (this.collision.hits(cx + dx, mz + dz, 0.4)) return false;
+      return true;
+    };
+    for (let r = 14; r <= 60; r += 2) {
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const x = Math.floor(DEFAULT_SPAWN.x + Math.cos(a) * r);
+        const z = Math.floor(DEFAULT_SPAWN.y + Math.sin(a) * r);
+        if (!clear(x + 0.5, z + 0.5)) continue;
+        const door = buildEndlessCave(this.worldGroup, this.collision, this.world.lights, x, z, ALL_BUILDINGS.length + 90);
+        door.spot.id = Game.ENDLESS_ID;
+        this.world.dungeonDoors.push(door);
+        return;
+      }
+    }
+  }
+
+  /** Glowing stairs going down, hidden until every monster on the floor is beaten. */
+  private buildStairsDown(room: InteriorRoom): NonNullable<Game["endlessStairs"]> {
+    const g = new THREE.Group();
+    const x = room.cols / 2;
+    const z = 6.6;
+    g.position.set(x, 0, z);
+    g.add(boxMesh(2.2, 0.06, 2.2, 0x050407, 0, 0.01, 0));
+    for (let i = 0; i < 4; i++) g.add(boxMesh(1.8 - i * 0.1, 0.05, 0.4, 0x4a4852, 0, 0.03 - i * 0.002, -0.7 + i * 0.45));
+    const glow = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 1.1, 2.6, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xb88aff, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    glow.position.y = 1.3;
+    glow.name = "glow";
+    g.add(glow);
+    const sign = textSign("▼ STAIRS DOWN ▼", 2.2, 0.4, "#2a1a4a", "#e8d8ff");
+    sign.position.set(0, 2.9, 0);
+    g.add(sign);
+    g.visible = false;
+    room.group.add(g);
+    return { mesh: g, x, z, going: false };
+  }
+
+  /** Returns true while heading down the stairs. */
+  private updateEndlessStairs(): boolean {
+    const st = this.endlessStairs;
+    if (!st || !this.inEndless) return false;
+    const cleared = this.dungeonEnemies.every((m) => m.dead);
+    st.mesh.visible = cleared;
+    if (!cleared) return false;
+    const glow = st.mesh.getObjectByName("glow") as THREE.Mesh | undefined;
+    if (glow) (glow.material as THREE.MeshBasicMaterial).opacity = 0.18 + Math.sin(this.now / 300) * 0.1;
+    const p = this.player;
+    if (st.going || p.isDead || distance(p.pos.x, p.pos.z, st.x, st.z) > 0.9) return st.going;
+    st.going = true;
+    this.endlessFloor++;
+    playDoorOpen();
+    this.enterBuilding(this.interior!.door);
+    return true;
   }
 
   // --- The aquarium: a big fish tank in every house you build. F puts a fish in. ---

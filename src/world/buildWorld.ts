@@ -701,6 +701,16 @@ function buildHouse(
   };
 }
 
+/** The Endless Cave's entrance: like a dungeon gate, built once the game knows where it fits. */
+export function buildEndlessCave(group: THREE.Group, collision: Collision, lights: LightSource[], x: number, z: number, buildingId: number): Door {
+  const batch = new Batcher();
+  batch.beginGroup(group);
+  const door = buildDungeonEntrance(group, batch, collision, new Rng("endless-cave"), lights, { ...DUNGEONS[0], id: "endless", name: "ENDLESS CAVE ∞", x, y: z, level: 0 }, buildingId);
+  batch.endGroup();
+  batch.build(group);
+  return door;
+}
+
 /** A stone cottage the player built: same as the village houses, built while the game runs. */
 export function buildPlayerHouse(group: THREE.Group, collision: Collision, spot: BuildingSpot, buildingId: number, windowMaterial: THREE.MeshStandardMaterial, lights: LightSource[]): Door {
   const batch = new Batcher();
