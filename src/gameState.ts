@@ -374,6 +374,12 @@ export function setTimeOfDay(minutes: number): void {
   clockMinutes = minutes;
 }
 
+/** Put the clock back exactly (after the trailer has played with the time of day). */
+export function restoreClock(day: number, minutes: number): void {
+  clockDay = day;
+  clockMinutes = minutes;
+}
+
 export function formatClock(): string {
   const hours = Math.floor(clockMinutes / 60);
   const minutes = Math.floor(clockMinutes % 60 / 10) * 10;

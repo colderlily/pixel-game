@@ -6,7 +6,7 @@ import { SkyShow } from "../world/skyshow";
 import { Underwater, type CatchKind } from "../world/underwater";
 import { Kraken } from "../world/kraken";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
-import { setTimeOfDay } from "../gameState";
+import { restoreClock, setTimeOfDay } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
 import { POTIONS } from "../inventory";
 import { CAMERA_VIEW_NAMES, nextCameraView, settings } from "../settings";
@@ -1293,6 +1293,8 @@ export class Game {
       <div data-gm-news style="display:none;margin-top:min(4vh,26px);max-width:min(560px,88vw);max-height:30vh;overflow:auto;text-align:left;
         background:rgba(20,30,24,.78);border:2px solid #ffe08a;border-radius:12px;padding:10px 16px;font-size:min(3.4vw,15px);line-height:1.5;color:#fff6d8"></div>
       <div class="gm-start" style="margin-top:min(6vh,40px);font-size:min(4.5vw,26px);font-weight:900;color:#fff;text-shadow:0 2px 8px #000">▶ PRESS ANY KEY TO PLAY ◀</div>
+      <button data-gm-trailer style="margin-top:16px;padding:9px 22px;font-size:min(3.6vw,18px);font-weight:900;cursor:pointer;border-radius:12px;
+        border:2px solid #ffe08a;background:rgba(30,20,10,.7);color:#ffe08a;font-family:inherit">🎬 WATCH THE TRAILER</button>
       <style>.gm-start{animation:gmPulse 1.6s ease-in-out infinite}@keyframes gmPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.96)}}</style>`;
     el.dataset.gmTitle = "1";
     // What's new: shown right here on the title screen (not as a box that covers the game afterwards).
@@ -1311,8 +1313,16 @@ export class Game {
     document.body.appendChild(el);
     this.titleEl = el;
     const start = (e: Event) => {
+      // The trailer button plays the trailer instead of starting the game.
+      if ((e.target as HTMLElement | null)?.closest?.("[data-gm-trailer]")) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.startTrailer();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
+      this.stopTrailer();
       window.removeEventListener("keydown", start, true);
       el.removeEventListener("pointerdown", start, true);
       el.style.opacity = "0";
@@ -1327,6 +1337,104 @@ export class Game {
     };
     window.addEventListener("keydown", start, true);
     el.addEventListener("pointerdown", start, true);
+  }
+
+  // --- The trailer: a little movie of Greenmeadow, flying over the islands ---
+
+  private trailer?: { start: number; el: HTMLDivElement; text: HTMLDivElement; shot: number; clock: { day: number; minutes: number } };
+
+  /** The shots: where the camera flies, the time of day, the weather, and the words on screen. */
+  private trailerShots() {
+    const s = DEFAULT_SPAWN;
+    const isl = (i: number) => ISLANDS[Math.min(ISLANDS.length - 1, i)];
+    const a = isl(3);
+    const b = isl(6);
+    const c = isl(9);
+    const cave = this.world.dungeonDoors.find((d) => d.spot.id === Game.ENDLESS_ID) ?? this.world.dungeonDoors[0];
+    type Shot = { big: string; small: string; mins: number; rain?: boolean; storm?: boolean; from: number[]; to: number[]; look: number[]; lookTo?: number[]; ms: number };
+    const shots: Shot[] = [
+      { big: "", small: "", mins: 6 * 60 + 20, from: [s.x - 30, 26, s.y + 30], to: [s.x + 10, 18, s.y + 24], look: [s.x, 0, s.y], ms: 3500 },
+      { big: "GREENMEADOW", small: "AN ISLAND ADVENTURE", mins: 6 * 60 + 40, from: [s.x + 10, 18, s.y + 24], to: [s.x + 26, 12, s.y - 4], look: [s.x, 1, s.y], ms: 6000 },
+      { big: "A WORLD OF ISLANDS", small: "waiting to be explored", mins: 12 * 60, from: [a.x - a.radiusX * 1.4, 34, a.y + a.radiusY * 1.6], to: [a.x + a.radiusX * 1.4, 30, a.y + a.radiusY * 0.6], look: [a.x, 0, a.y], ms: 6000 },
+      { big: "SAIL THE OPEN SEA", small: "with dolphins at your side", mins: 17 * 60 + 40, from: [b.x + b.radiusX + 22, 3, b.y + 14], to: [b.x + b.radiusX + 4, 2.5, b.y + 2], look: [b.x, 1, b.y], ms: 6000 },
+      { big: "BRAVE THE STORMS", small: "", mins: 15 * 60, rain: true, storm: true, from: [s.x - 12, 7, s.y + 14], to: [s.x + 8, 6, s.y + 12], look: [s.x, 2, s.y], ms: 5500 },
+      { big: "UNDER A SKY FULL OF STARS", small: "make a wish", mins: 23 * 60, from: [c.x, 5, c.y + c.radiusY + 6], to: [c.x + 10, 6, c.y + c.radiusY + 4], look: [c.x, 30, c.y - 60], ms: 6000 },
+      { big: "FIGHT. DIVE. DISCOVER.", small: "how deep can you go?", mins: 10 * 60, from: [cave.x - 9, 6, cave.z + 10], to: [cave.x + 9, 5, cave.z + 8], look: [cave.x, 1.5, cave.z - 1], ms: 6000 },
+      { big: "GREENMEADOW", small: "▶ PRESS ANY KEY TO PLAY", mins: 18 * 60 + 30, from: [s.x + 30, 30, s.y + 30], to: [s.x - 20, 38, s.y + 40], look: [s.x, 0, s.y], ms: 8000 },
+    ];
+    return shots;
+  }
+
+  private startTrailer() {
+    if (this.trailer || !this.titleEl) return;
+    this.titleEl.style.opacity = "0";
+    const el = document.createElement("div");
+    Object.assign(el.style, { position: "fixed", inset: "0", zIndex: "99998", pointerEvents: "none", fontFamily: "'Trebuchet MS', system-ui, sans-serif" });
+    // Black bars top and bottom, like at the movies.
+    el.innerHTML = `<div style="position:absolute;left:0;right:0;top:0;height:11vh;background:#000"></div>
+      <div style="position:absolute;left:0;right:0;bottom:0;height:11vh;background:#000"></div>
+      <div style="position:absolute;right:16px;bottom:3vh;color:#aaa;font-size:13px">press any key to play</div>`;
+    const text = document.createElement("div");
+    Object.assign(text.style, { position: "absolute", left: "0", right: "0", top: "50%", transform: "translateY(-50%)", textAlign: "center", transition: "opacity .8s", opacity: "0" });
+    el.appendChild(text);
+    document.body.appendChild(el);
+    this.trailer = { start: this.now, el, text, shot: -1, clock: getClock() };
+    startMusic();
+  }
+
+  private stopTrailer() {
+    const t = this.trailer;
+    if (!t) return;
+    t.el.remove();
+    restoreClock(t.clock.day, t.clock.minutes);
+    this.ambient.forceWeather(undefined);
+    this.trailer = undefined;
+  }
+
+  private updateTrailer(dt: number) {
+    const t = this.trailer!;
+    const shots = this.trailerShots();
+    let at = this.now - t.start;
+    let i = 0;
+    while (i < shots.length && at > shots[i].ms) at -= shots[i++].ms;
+    if (i >= shots.length) {
+      // The end: back to the title screen.
+      this.stopTrailer();
+      if (this.titleEl) this.titleEl.style.opacity = "1";
+      return;
+    }
+    const shot = shots[i];
+    if (i !== t.shot) {
+      t.shot = i;
+      setTimeOfDay(shot.mins);
+      this.ambient.forceWeather(!!shot.rain, !!shot.storm);
+      t.text.style.opacity = "0";
+      if (shot.big) {
+        window.setTimeout(() => {
+          if (this.trailer !== t) return;
+          const gold = shot.big === "GREENMEADOW";
+          t.text.innerHTML = `<div style="font-size:${gold ? "min(13vw,110px)" : "min(8vw,64px)"};font-weight:900;letter-spacing:4px;line-height:1.05;
+            ${gold ? "background:linear-gradient(180deg,#fff6c8 0%,#ffd86a 45%,#e8902a 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 #5a3214) drop-shadow(0 10px 18px rgba(0,0,0,.6))" : "color:#fff;text-shadow:0 4px 0 #2a1a0a, 0 8px 22px rgba(0,0,0,.8)"}">${shot.big}</div>
+            <div style="margin-top:14px;font-size:min(4vw,24px);letter-spacing:6px;color:#ffe8b0;text-shadow:0 2px 8px #000">${shot.small}</div>`;
+          t.text.style.opacity = "1";
+        }, 700);
+        // Fade the words out before the next shot (the last one stays).
+        if (i < shots.length - 1) window.setTimeout(() => this.trailer === t && t.shot === i && (t.text.style.opacity = "0"), shot.ms - 900);
+      }
+      if (shot.storm) window.setTimeout(() => this.trailer === t && (this.nextBoltAt = 0), 1200);
+    }
+    // Fly the camera smoothly from one spot to the next.
+    const k = at / shot.ms;
+    const e = k * k * (3 - 2 * k);
+    const lerp = (a: number[], b: number[]) => a.map((v, j) => v + (b[j] - v) * e);
+    const [cx, cy, cz] = lerp(shot.from, shot.to);
+    const [lx, ly, lz] = lerp(shot.look, shot.lookTo ?? shot.look);
+    this.camera.position.set(cx, cy, cz);
+    this.camera.lookAt(lx, ly, lz);
+    // The world keeps living: rain, fireflies, stars, lightning.
+    this.ambient.update(dt, this.now, cx, cz, getNightAmount(), true);
+    this.updateLighting();
+    this.updateStorm(dt);
   }
 
   /** While the title is up: circle the camera round the player, high up, looking down at the island. */
@@ -2244,8 +2352,11 @@ export class Game {
 
     if (this.titleEl) {
       // The title screen: the world lives (sky, water, trees) but you don't play yet.
-      this.updateLighting();
-      this.updateTitleCamera(dt);
+      if (this.trailer) this.updateTrailer(dt);
+      else {
+        this.updateLighting();
+        this.updateTitleCamera(dt);
+      }
       this.renderer.render(this.scene, this.camera);
       input.endFrame();
       return;

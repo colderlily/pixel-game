@@ -210,6 +210,20 @@ export class Ambient {
     arr[i * 6 + 5] = z;
   }
 
+  /** For the trailer: make it rain (or stop) right away, and hold the weather there until released. */
+  forceWeather(raining: boolean | undefined, stormy = false) {
+    if (raining === undefined) {
+      this.held = false;
+      this.nextWeatherAt = 0;
+      return;
+    }
+    this.held = true;
+    this.raining = raining;
+    this.stormy = stormy;
+    this.rainAmount = raining ? 1 : 0;
+  }
+  private held = false;
+
   /** Is it raining right now (for messages and sounds)? */
   get isRaining(): boolean {
     return this.raining;
@@ -226,6 +240,7 @@ export class Ambient {
 
     // --- Weather: every couple of minutes it may start or stop raining.
     // The first shower comes soon, so you get to see it.
+    if (this.held) this.nextWeatherAt = now + 60_000;
     if (this.nextWeatherAt === 0) this.nextWeatherAt = now + 25_000;
     if (now >= this.nextWeatherAt) {
       const was = this.raining;
@@ -235,7 +250,7 @@ export class Ambient {
       if (this.raining && !was) this.stormy = Math.random() < 0.4;
       if (was !== this.raining) onWeather?.(this.raining);
     }
-    const target = this.raining && rainAllowed ? 1 : 0;
+    const target = this.raining && (rainAllowed || this.held) ? 1 : 0;
     this.rainAmount += Math.sign(target - this.rainAmount) * Math.min(Math.abs(target - this.rainAmount), dt * 0.25);
 
     // --- Butterflies (daytime, not in the rain).
