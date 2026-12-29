@@ -2503,11 +2503,11 @@ export class Game {
         this.underwater.build(p.pos.x, p.pos.z);
         this.juice.burst(this.worldScene, p.pos.x, -0.2, p.pos.z, [0xffffff, 0xcfeeff], 10, 2, 0.22, 4);
         playPop();
-        this.setMessage("🤿 You dive under! Swim up to the glowing things and press Y to catch them with your net. Space swims back up.", 3500);
+        this.setMessage("🤿 You dive under! Swim up to the glowing things and press Z to catch them with your net. Y or Space swims back up.", 3500);
       }
-    } else if (this.dive && y) {
+    } else if (this.dive && this.input.justPressed("KeyZ")) {
       this.swingNet();
-    } else if (this.dive && this.input.justPressed("Space")) {
+    } else if (this.dive && (y || this.input.justPressed("Space"))) {
       this.surface(false);
       return;
     }
@@ -2535,7 +2535,7 @@ export class Game {
     this.updateNet();
     // Show what's in reach of the net.
     const near = this.underwater?.nearest(p.pos.x, p.pos.z, Game.NET_REACH);
-    if (near && this.now >= this.netUntil + 1800) this.setMessage(`Press Y to catch it with your net! (${Game.CATCH_NAMES[near.kind]})`, 300);
+    if (near && this.now >= this.netUntil + 1800) this.setMessage(`Press Z to catch it with your net! (${Game.CATCH_NAMES[near.kind]})`, 300);
     if (left <= 0) this.surface(true);
   }
 
@@ -2756,7 +2756,7 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
-      🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Y to catch them with your net. Space swims back up. Watch your air!<br>
+      🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       ⚡ <b>Lightning</b> strikes trees and buildings in thunderstorms (houses and lighthouses have lightning rods, and nothing gets destroyed), and the rain is faster and more real<br>
       🎵 <b>OCARINA!</b> Press I to play music. The Song of Dawn makes it morning and the Song of Dusk makes it night<br>
       🏡 <b>Cozier houses</b>: shutters, flower boxes, doorsteps and plants outside; paintings, clocks, books and plants inside<br>
