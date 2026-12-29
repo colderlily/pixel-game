@@ -2289,6 +2289,19 @@ export class Game {
   private update(dt: number) {
     const now = this.now;
     const input = this.input;
+    // With the ocarina out, its letter keys play notes (and don't do their usual thing).
+    if (this.ocarinaEl && this.ocarinaEl.style.display !== "none") {
+      OCARINA_NOTES.forEach((note, i) => {
+        if (!input.justPressed(note.code)) return;
+        input.consume(note.code);
+        this.playOcarina(i);
+        const btn = this.ocarinaEl?.querySelectorAll("[data-notes] button")[i] as HTMLButtonElement | undefined;
+        if (btn) {
+          btn.style.transform = "scale(0.88)";
+          window.setTimeout(() => (btn.style.transform = ""), 140);
+        }
+      });
+    }
     // N turns the music on and off; V switches the camera view.
     if (input.justPressed("KeyN")) this.toast(toggleMusic() ? "🎵 Music on (N to turn off)" : "🔇 Music off (N to turn on)", 1800);
     if (input.justPressed("KeyV")) {
@@ -6812,7 +6825,7 @@ export class Game {
     const open = this.ocarinaEl.style.display === "none";
     this.ocarinaEl.style.display = open ? "block" : "none";
     this.ocarinaPlayed = [];
-    if (open) this.toast("🎵 You take out your ocarina. Tap the notes to play!", 2200, "#e8d8ff");
+    if (open) this.toast("🎵 You take out your ocarina. Press Z X C V B N to play notes!", 2600, "#e8d8ff");
   }
 
   private buildOcarinaPanel(): HTMLDivElement {
@@ -6823,17 +6836,17 @@ export class Game {
       fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#f4ecff", textAlign: "center", boxShadow: "0 0 20px rgba(160,120,255,.5)",
     });
     for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
-    const name = (n: number[]) => n.map((i) => OCARINA_NOTES[i].name).join(" · ");
+    const name = (n: number[]) => n.map((i) => OCARINA_NOTES[i].key).join(" ");
     el.innerHTML = `<div style="font-weight:900;font-size:16px;margin-bottom:6px">🎵 OCARINA</div>
       <div data-notes style="display:flex;gap:6px;justify-content:center"></div>
       <div style="font-size:12px;margin-top:8px;line-height:1.6">☀️ <b>Song of Dawn</b> (makes it morning): ${name(MORNING_SONG)}<br>
       🌙 <b>Song of Dusk</b> (makes it night): ${name(NIGHT_SONG)}</div>
       <div data-played style="font-size:13px;min-height:18px;margin-top:4px;color:#ffe08a"></div>
-      <div style="font-size:11px;opacity:.7">Press I to put it away</div>`;
+      <div style="font-size:11px;opacity:.7">Press the letter keys (or tap the buttons) to play. Press I to put it away</div>`;
     const row = el.querySelector("[data-notes]") as HTMLDivElement;
     OCARINA_NOTES.forEach((note, i) => {
       const b = document.createElement("button");
-      b.textContent = note.name;
+      b.innerHTML = `<div style="font-size:20px;line-height:1">${note.key}</div><div style="font-size:10px;opacity:.75">${note.name}</div>`;
       Object.assign(b.style, {
         width: "52px", height: "52px", borderRadius: "50%", border: "3px solid #fff", cursor: "pointer",
         background: note.color, color: "#201830", fontWeight: "900", fontSize: "15px", boxShadow: "0 3px 0 rgba(0,0,0,.35)",
@@ -6856,7 +6869,7 @@ export class Game {
     this.floatText("♪", p.pos.x + (Math.random() - 0.5) * 0.8, 2.1, p.pos.z, note.color, 0, 20);
     this.ocarinaPlayed = [...this.ocarinaPlayed, i].slice(-6);
     const shown = this.ocarinaEl?.querySelector("[data-played]");
-    if (shown) shown.textContent = this.ocarinaPlayed.map((n) => OCARINA_NOTES[n].name).join(" · ");
+    if (shown) shown.textContent = this.ocarinaPlayed.map((n) => OCARINA_NOTES[n].key).join(" ");
     const same = (song: number[]) => song.length === this.ocarinaPlayed.length && song.every((n, k) => n === this.ocarinaPlayed[k]);
     const morning = same(MORNING_SONG);
     const night = !morning && same(NIGHT_SONG);

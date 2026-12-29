@@ -3,13 +3,14 @@ import { getCtx } from "../sound";
 // The ocarina: a little clay flute. Tap notes to play your own tunes,
 // or play one of the two magic songs to turn night into morning (or day into night).
 
-export const OCARINA_NOTES: Array<{ name: string; freq: number; color: string }> = [
-  { name: "Do", freq: 523.25, color: "#ff6a6a" },
-  { name: "Re", freq: 587.33, color: "#ffa64a" },
-  { name: "Mi", freq: 659.25, color: "#ffe04a" },
-  { name: "So", freq: 783.99, color: "#6ad86a" },
-  { name: "La", freq: 880.0, color: "#5ab0ff" },
-  { name: "Do+", freq: 1046.5, color: "#b07aff" },
+/** Each note has a letter key you press to play it (while the ocarina is out). */
+export const OCARINA_NOTES: Array<{ name: string; key: string; code: string; freq: number; color: string }> = [
+  { name: "Do", key: "Z", code: "KeyZ", freq: 523.25, color: "#ff6a6a" },
+  { name: "Re", key: "X", code: "KeyX", freq: 587.33, color: "#ffa64a" },
+  { name: "Mi", key: "C", code: "KeyC", freq: 659.25, color: "#ffe04a" },
+  { name: "So", key: "V", code: "KeyV", freq: 783.99, color: "#6ad86a" },
+  { name: "La", key: "B", code: "KeyB", freq: 880.0, color: "#5ab0ff" },
+  { name: "Do+", key: "N", code: "KeyN", freq: 1046.5, color: "#b07aff" },
 ];
 
 /** One soft, breathy ocarina note. */
