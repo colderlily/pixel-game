@@ -91,6 +91,15 @@ export class Ambient {
   stormy = false;
   private nextWeatherAt = 0;
   private firstShower = true;
+  /** The weather that's coming next, decided ahead of time so the game can warn you. */
+  private nextRaining = true;
+  private nextStormy = false;
+
+  /** What the weather is about to do (if it's going to change), and how soon. */
+  forecast(now: number): { raining: boolean; stormy: boolean; inMs: number } | undefined {
+    if (this.held || !this.nextWeatherAt || this.nextRaining === this.raining) return undefined;
+    return { raining: this.nextRaining, stormy: this.nextStormy, inMs: Math.max(0, this.nextWeatherAt - now) };
+  }
 
   /** True where the ground is land a butterfly might visit. */
   private isLand: (x: number, z: number) => boolean;
@@ -241,13 +250,20 @@ export class Ambient {
     // --- Weather: every couple of minutes it may start or stop raining.
     // The first shower comes soon, so you get to see it.
     if (this.held) this.nextWeatherAt = now + 60_000;
-    if (this.nextWeatherAt === 0) this.nextWeatherAt = now + 25_000;
+    if (this.nextWeatherAt === 0) {
+      this.nextWeatherAt = now + 25_000;
+      this.nextRaining = this.firstShower ? true : !this.raining;
+      this.nextStormy = Math.random() < 0.4;
+    }
     if (now >= this.nextWeatherAt) {
       const was = this.raining;
-      this.raining = this.firstShower ? true : this.raining ? Math.random() < 0.25 : Math.random() < 0.45;
+      this.raining = this.nextRaining;
+      if (this.raining && !was) this.stormy = this.nextStormy;
       this.nextWeatherAt = now + (this.raining ? 60_000 + Math.random() * 60_000 : 120_000 + Math.random() * 180_000);
       this.firstShower = false;
-      if (this.raining && !was) this.stormy = Math.random() < 0.4;
+      // Decide the next weather now, so it can be forecast.
+      this.nextRaining = this.raining ? Math.random() < 0.25 : Math.random() < 0.45;
+      this.nextStormy = Math.random() < 0.4;
       if (was !== this.raining) onWeather?.(this.raining);
     }
     const target = this.raining && (rainAllowed || this.held) ? 1 : 0;

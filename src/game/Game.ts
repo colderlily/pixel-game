@@ -2157,6 +2157,41 @@ export class Game {
     moon: { what: "moon dust", colors: [0xe8eeff, 0xc8d0ff], size: 0.14, speed: 0.8, drift: 0.4 },
   };
 
+  // --- The weather box at the top of the screen: what's coming, and what's happening now ---
+
+  private weatherEl?: HTMLDivElement;
+
+  private updateWeatherBox() {
+    if (!this.weatherEl) {
+      // The treasure map hunt is gone: clear any old one.
+      localStorage.removeItem(Game.TREASURE_KEY);
+      this.weatherEl = document.createElement("div");
+      Object.assign(this.weatherEl.style, {
+        position: "fixed", left: "50%", top: "8px", transform: "translateX(-50%)", zIndex: "35", pointerEvents: "none", display: "none",
+        background: "rgba(30,50,80,.88)", border: "2px solid #bcd8ff", borderRadius: "12px", padding: "6px 16px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#eaf4ff", fontWeight: "900", fontSize: "16px", textAlign: "center",
+        boxShadow: "0 3px 10px rgba(0,0,0,.35)",
+      });
+      document.body.appendChild(this.weatherEl);
+    }
+    const a = this.ambient;
+    const coming = a.forecast(this.now);
+    const p = this.player;
+    const fall = Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""];
+    let text = "";
+    if (coming && coming.inMs < 25_000) {
+      const secs = Math.ceil(coming.inMs / 1000);
+      text = coming.raining
+        ? coming.stormy ? `⛈️ A THUNDERSTORM is coming in ${secs} seconds!` : `🌧️ Rain is coming in ${secs} seconds!`
+        : `🌤️ The rain will stop in ${secs} seconds`;
+    } else if (a.rainAmount > 0.3) text = a.stormy ? "⛈️ THUNDERSTORM! Lightning and rain!" : "🌧️ It's raining!";
+    else if (getSeason() === "winter" && !fall) text = "❄️ It's snowing!";
+    else if (fall && fall.what === "snow") text = "❄️ It's snowing!";
+    if (this.weatherEl.textContent !== text) this.weatherEl.textContent = text;
+    const show = text ? "block" : "none";
+    if (this.weatherEl.style.display !== show) this.weatherEl.style.display = show;
+  }
+
   // --- Seasons: spring, summer, fall and winter go round every few game days ---
 
   private seasonNow?: SeasonName;
@@ -2972,7 +3007,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30j";
+    const VERSION = "2026-12-30k";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2986,6 +3021,7 @@ export class Game {
       🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
       🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket<br>
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
+      🌦️ <b>Weather boxes!</b> A box at the top of the screen tells you when rain or a storm is coming, and while it's happening<br>
       💬 <b>New talking boxes!</b> Every time someone says something new, the old box slides away and a brand new one pops up. Press B for the next one<br>
       🍎 <b>NEW APPLE CATCH!</b> It's a 2D game now: move your basket with the arrow keys or the mouse, catch 20 apples to win 20 tickets, and watch out for the moldy ones (3 lives!)<br>
       🎟️ <b>CARNIVAL TICKETS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 tickets: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
@@ -3175,10 +3211,9 @@ export class Game {
     this.updateSnow(dt);
     // Butterflies, fireflies and rain showers (no rain where snow or embers already fall).
     const fallsHere = !!Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] || isSeason("christmas") || getSeason() === "winter";
-    this.ambient.update(dt, now, p.pos.x, p.pos.z, getNightAmount(), !fallsHere, (raining) =>
-      this.toast(raining ? (this.ambient.stormy ? "⛈ A thunderstorm is coming! Watch the sky..." : "🌧 It's starting to rain...") : "🌤 The rain stopped. The sun is back!", 2600, "#bcd8ff"),
-    );
+    this.ambient.update(dt, now, p.pos.x, p.pos.z, getNightAmount(), !fallsHere);
     this.updateStorm(dt);
+    this.updateWeatherBox();
     this.updateTreasure();
     this.updateFestival(attacking);
     this.updateSkyCastle();
@@ -3205,7 +3240,12 @@ export class Game {
     if (this.christmasTree) animateChristmasTree(this.christmasTree, now / 1000);
     if (SEASON && !this.seasonGreeted) {
       this.seasonGreeted = true;
-      this.toast(`${SEASON.name} is here! Everyone dressed up for it.${isSeason("christmas") ? " Open a present under the tree in the Starter Village!" : ""}`, 4500, "#ffe08a");
+      // Only once a real day (not every time the game loads).
+      const key = "greenmeadowSeasonHello";
+      if (localStorage.getItem(key) !== todayKey()) {
+        localStorage.setItem(key, todayKey());
+        this.toast(`${SEASON.name} is here! Everyone dressed up for it.${isSeason("christmas") && !this.giftOpenedToday() ? " Open a present under the tree in the Starter Village!" : ""}`, 4500, "#ffe08a");
+      }
     }
 
     // Skeletons burn up in daylight and rise again after dark.
@@ -4821,7 +4861,7 @@ export class Game {
 
     // A message still shows for a moment, but E works right away.
     // While you're chatting, only the talking boxes show (no dark box underneath).
-    const chatting = this.chat?.npc === nearest;
+    const chatting = !!this.chat;
     setHudLine("prompt", chatting ? "" : this.showingMessage ? this.message : `E  Talk to ${nearest.name}`, PROMPT);
     if (e && !chatting) {
       const line = nearest.questId
@@ -4892,6 +4932,9 @@ export class Game {
       if (lines.length < 4) lines.push(pick(Game.CHAT_BYE));
     }
     this.chat?.el.remove();
+    setHudLineVisible("dialogue", false);
+    this.dialogueUntil = 0;
+    this.messageUntil = 0;
     // One talking bar at the bottom of the screen: the words type out, B goes faster, then on to the next.
     const el = document.createElement("div");
     Object.assign(el.style, {
@@ -4905,11 +4948,8 @@ export class Game {
 
   /** A brand new box of words for each thing they say: the old one slides away, the new one pops in. */
   private newChatBox(c: NonNullable<Game["chat"]>, you: boolean) {
-    const old = c.box;
-    if (old) {
-      Object.assign(old.style, { position: "absolute", left: "0", right: "0", bottom: "0", opacity: "0", transform: "translateY(-40px) scale(.95)" });
-      window.setTimeout(() => old.remove(), 260);
-    }
+    // The old box is gone straight away.
+    c.box?.remove();
     const box = document.createElement("div");
     Object.assign(box.style, {
       background: you ? "rgba(225,240,255,.97)" : "rgba(255,250,235,.97)", color: "#2a1a0a", border: `4px solid ${you ? "#3a6ab8" : "#6b4a2a"}`, borderRadius: "14px",
@@ -10025,6 +10065,7 @@ export class Game {
 
   private updateDecor() {
     this.updateMapForPanels();
+    if (this.weatherEl && this.area !== "world") this.weatherEl.style.display = "none";
     const inHouse = this.area === "interior" && !!this.decor && !this.player.isDead;
     if (!inHouse) {
       if (this.decorEl) this.decorEl.style.display = "none";
@@ -10247,7 +10288,8 @@ export class Game {
   private treasure?: { x: number; z: number; island: string };
   private treasureMarker?: HTMLDivElement;
   private treasureBeam?: THREE.Group;
-  private nextTreasureAt = 20_000;
+  /** No more treasure map hunts (a new one never starts). */
+  private nextTreasureAt = Infinity;
   private digging?: { mesh: THREE.Group; x: number; z: number; born: number };
   private static readonly TREASURE_KEY = "greenmeadowTreasure";
 
