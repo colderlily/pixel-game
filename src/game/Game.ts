@@ -2965,7 +2965,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30c";
+    const VERSION = "2026-12-30d";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2981,7 +2981,8 @@ export class Game {
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
       🎟️ <b>CARNIVAL TOKS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 toks: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 toks to play, and you win prizes like golden apples, diamonds and potions<br>
-      🐎 <b>Can't find the horse race?</b> It's on the EAST side of Carnival Isle: follow the signs!<br>
+      🐎 <b>HORSE RACE STAND</b> right by the other carnival games: press F there and you go straight to the start line on a horse!<br>
+      💬 <b>Talking bar!</b> What people say types out in a bar at the bottom. Press B to make them talk faster, and B again for what they say next<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
       😲 <b>People react!</b> Swing your sword near someone and they flinch... keep doing it and they run away screaming<br>
@@ -4806,7 +4807,7 @@ export class Game {
 
     // A message still shows for a moment, but E works right away.
     setHudLine("prompt", this.showingMessage ? this.message : `E  Talk to ${nearest.name}`, PROMPT);
-    if (e) {
+    if (e && this.chat?.npc !== nearest) {
       const line = nearest.questId
         ? this.sideQuestLine(nearest.questId)
         : nearest.name === "Elder Moss"
@@ -4820,10 +4821,13 @@ export class Game {
   // --- Chatting: talking to someone pops up 3 or 4 speech bubbles, one after another ---
 
   private chat?: {
-    npc: Npc; lines: string[]; start: number; shown: number; el: HTMLDivElement;
+    npc: Npc;
+    lines: Array<{ you: boolean; text: string }>;
+    idx: number; typed: number; lastAt: number; doneAt: number; start: number;
+    el: HTMLDivElement; nameEl: HTMLDivElement; textEl: HTMLDivElement; hintEl: HTMLDivElement;
     /** Some people ask you something: you pick your answer from the buttons. */
     question?: { q: string; answers: Array<[string, string]> };
-    optionsShown?: boolean; replyAt?: number; reply?: string; closeAt?: number;
+    optionsEl?: HTMLDivElement; answered?: boolean;
   };
   private static readonly CHAT_HELLO = ["Oh, hi there!", "Hello, traveler!", "Hey! Good to see you!", "Well hello!", "Hi hi hi!", "Oh! You startled me. Hello!"];
   private static readonly CHAT_BYE = ["See you around!", "Take care out there!", "Bye for now!", "Come back and chat again soon!", "Have a great adventure!", "Off you go, hero!"];
@@ -4872,45 +4876,39 @@ export class Game {
       lines.push(pick(Game.CHAT_TIPS));
       if (lines.length < 4) lines.push(pick(Game.CHAT_BYE));
     }
-    let el = this.chat?.el;
-    if (!el) {
-      el = document.createElement("div");
-      Object.assign(el.style, {
-        position: "fixed", left: "50%", bottom: "150px", transform: "translateX(-50%)", zIndex: "40", pointerEvents: "none",
-        display: "flex", flexDirection: "column", gap: "6px", width: "min(92vw, 560px)", fontFamily: "'Trebuchet MS', system-ui, sans-serif",
-      });
-      for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
-      document.body.appendChild(el);
-    }
-    el.replaceChildren();
-    el.style.display = "flex";
-    this.chat = { npc, lines, start: this.now, shown: 0, el, question };
+    this.chat?.el.remove();
+    // One talking bar at the bottom of the screen: the words type out, B goes faster, then on to the next.
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", left: "50%", bottom: "120px", transform: "translateX(-50%)", zIndex: "40", width: "min(92vw, 600px)",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    const box = document.createElement("div");
+    Object.assign(box.style, {
+      background: "rgba(255,250,235,.97)", color: "#2a1a0a", border: "4px solid #6b4a2a", borderRadius: "14px",
+      padding: "10px 16px 8px", boxShadow: "0 4px 14px rgba(0,0,0,.4)", position: "relative", minHeight: "64px",
+    });
+    const nameEl = document.createElement("div");
+    Object.assign(nameEl.style, { fontWeight: "900", fontSize: "15px", marginBottom: "3px" });
+    const textEl = document.createElement("div");
+    Object.assign(textEl.style, { fontSize: "17px", lineHeight: "1.35", minHeight: "24px" });
+    const hintEl = document.createElement("div");
+    Object.assign(hintEl.style, { textAlign: "right", fontSize: "12px", fontWeight: "700", color: "#8a6a4a", marginTop: "4px" });
+    box.append(nameEl, textEl, hintEl);
+    el.appendChild(box);
+    document.body.appendChild(el);
+    this.chat = { npc, lines: lines.map((text) => ({ you: false, text })), idx: 0, typed: 0, lastAt: this.now, doneAt: 0, start: this.now, el, nameEl, textEl, hintEl, question };
   }
 
-  /** One speech bubble: theirs on the left, yours (an answer you picked) on the right in blue. */
-  private chatBubble(c: NonNullable<Game["chat"]>, text: string, you: boolean, name?: string) {
-    const bubble = document.createElement("div");
-    bubble.innerHTML = `${name ? `<b style="color:${you ? "#2a5a9a" : "#b8741a"}">${name}</b><br>` : ""}💬 ${text.replace(/</g, "&lt;")}`;
-    Object.assign(bubble.style, {
-      background: you ? "rgba(225,240,255,.97)" : "rgba(255,250,235,.96)", color: "#2a1a0a", border: `3px solid ${you ? "#3a6ab8" : "#6b4a2a"}`, borderRadius: "14px",
-      padding: "8px 14px", fontSize: "15px", boxShadow: "0 3px 10px rgba(0,0,0,.35)", alignSelf: you ? "flex-end" : "flex-start",
-      maxWidth: "88%", opacity: "0", transform: "translateY(8px)", transition: "opacity .25s, transform .25s",
-    });
-    c.el.appendChild(bubble);
-    requestAnimationFrame(() => {
-      bubble.style.opacity = "1";
-      bubble.style.transform = "none";
-    });
-  }
-
-  /** The answer buttons, under their question. */
+  /** The answer buttons, just above the talking bar. */
   private showChatOptions(c: NonNullable<Game["chat"]>) {
     const q = c.question!;
     const bar = document.createElement("div");
-    Object.assign(bar.style, { display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "flex-end", pointerEvents: "auto" });
+    Object.assign(bar.style, { display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "flex-end", marginBottom: "6px" });
     const hint = document.createElement("div");
-    hint.textContent = "Pick what you want to say:";
-    Object.assign(hint.style, { width: "100%", textAlign: "right", color: "#fff", fontSize: "12px", textShadow: "0 1px 3px #000" });
+    hint.textContent = "Click what you want to say:";
+    Object.assign(hint.style, { width: "100%", textAlign: "right", color: "#fff", fontSize: "13px", fontWeight: "700", textShadow: "0 1px 3px #000" });
     bar.appendChild(hint);
     for (const [say, reply] of q.answers) {
       const b = document.createElement("button");
@@ -4920,46 +4918,65 @@ export class Game {
         fontWeight: "700", fontSize: "14px", cursor: "pointer", fontFamily: "inherit",
       });
       b.addEventListener("click", () => {
-        if (this.chat !== c || c.reply) return;
+        if (this.chat !== c || c.answered) return;
+        c.answered = true;
         bar.remove();
-        this.chatBubble(c, say, true, "You");
-        c.reply = reply;
-        c.replyAt = this.now + 1000;
+        c.optionsEl = undefined;
+        c.lines.push({ you: true, text: say }, { you: false, text: reply });
+        c.idx++;
+        c.typed = say.length; // what you say shows at once
+        c.doneAt = this.now;
         playPop();
       });
       bar.appendChild(b);
     }
-    c.el.appendChild(bar);
+    c.el.prepend(bar);
+    c.optionsEl = bar;
   }
 
-  /** Bubbles appear one by one; the chat closes when you walk away or after a while. */
+  private closeChat() {
+    this.chat?.el.remove();
+    this.chat = undefined;
+  }
+
+  /** Types out what they say. B: show it all at once, and B again for the next thing they say. */
   private updateChat() {
     const c = this.chat;
     if (!c) return;
     const p = this.player;
-    const want = Math.min(c.lines.length, 1 + Math.floor((this.now - c.start) / 1300));
-    while (c.shown < want) {
-      const i = c.shown++;
-      this.chatBubble(c, c.lines[i], false, i === 0 ? c.npc.name : undefined);
-      if (i > 0) playPop();
-    }
-    if (c.question && !c.optionsShown && c.shown >= c.lines.length) {
-      c.optionsShown = true;
-      this.showChatOptions(c);
-    }
-    if (c.replyAt && this.now >= c.replyAt) {
-      c.replyAt = undefined;
-      this.chatBubble(c, c.reply!, false);
-      playPop();
-      c.closeAt = this.now + 4500;
-    }
+    const dt = Math.min(0.1, (this.now - c.lastAt) / 1000);
+    c.lastAt = this.now;
+    const line = c.lines[c.idx];
+    const before = c.typed;
+    if (c.typed < line.text.length) c.typed = Math.min(line.text.length, c.typed + dt * 28);
+    const done = c.typed >= line.text.length;
+    if (done && before < line.text.length) c.doneAt = this.now;
+    const last = c.idx >= c.lines.length - 1;
+    const waiting = last && !!c.question && !c.answered;
+    const next = () => {
+      if (!last) {
+        c.idx++;
+        c.typed = 0;
+        c.doneAt = 0;
+        playPop();
+      } else if (!waiting) this.closeChat();
+    };
+    if (this.input.justPressed("KeyB")) {
+      if (!done) {
+        c.typed = line.text.length;
+        c.doneAt = this.now;
+      } else next();
+    } else if (done && !waiting && this.now - c.doneAt > 5000) next();
+    if (!this.chat) return;
+    if (waiting && done && !c.optionsEl) this.showChatOptions(c);
+    const cur = c.lines[c.idx];
+    c.nameEl.textContent = cur.you ? "You" : c.npc.name;
+    c.nameEl.style.color = cur.you ? "#2a5a9a" : "#b8741a";
+    c.textEl.textContent = cur.text.slice(0, Math.floor(c.typed));
+    c.hintEl.textContent = !done ? "B ▶▶ faster" : waiting ? "Pick an answer ⬆" : c.idx >= c.lines.length - 1 ? "B ✖ done" : "B ▶ next";
     const away = distance(p.pos.x, p.pos.z, c.npc.pos.x, c.npc.pos.z) > 3.2 || this.area !== "world";
-    const timedOut = c.closeAt ? this.now > c.closeAt : c.question ? this.now - c.start > 30_000 : this.now - c.start > 1300 * c.lines.length + 5000;
-    if (away || timedOut) {
-      c.el.style.display = "none";
-      c.el.replaceChildren();
-      this.chat = undefined;
-    } else c.npc.faceTowards(p.pos.x, p.pos.z);
+    if (away || this.now - c.start > 90_000) this.closeChat();
+    else c.npc.faceTowards(p.pos.x, p.pos.z);
   }
 
   // --- The market shop ------------------------------------------------------------
@@ -7223,7 +7240,7 @@ export class Game {
         this.juice.burst(this.worldScene, bx, -0.2, bz, [0xffffff, 0xd8f0ff], 2, 0.9 + pace, 0.24, 3);
       }
     }
-    if (!this.input.justPressed("KeyB") || p.isDead) return;
+    if (!this.input.justPressed("KeyB") || p.isDead || this.chat) return;
     if (p.isFlying) {
       this.toast("Land your griffin first (E over dry land).", 2000);
       return;
@@ -7340,6 +7357,10 @@ export class Game {
     this.worldGroup.add(sign);
     this.festival = { x: fx, z: fz, balloonBooth: { x: left.x, z: left.z + 1.6 }, raceBooth: { x: right.x, z: right.z + 1.6 } };
     this.placeMiniGames(fx, fz);
+    if (isIslandTile(Math.floor(fx + 20), Math.floor(fz)) && !isWaterTile(Math.floor(fx + 20), Math.floor(fz))) {
+      this.buildBooth(fx + 20, fz, "🐎 HORSE RACE", 0x8a5a32);
+      this.raceStand = { x: fx + 20, z: fz + 1.6 };
+    }
     // Signs pointing the way to the horse race track, on the east side of the island.
     for (const [sx, sz] of [[fx + 6, fz + 4.5], [fx + 20, fz + 4.5], [cx - 2, cz + 4]]) {
       if (!isIslandTile(Math.floor(sx), Math.floor(sz)) || this.collision.hits(sx, sz, 0.4)) continue;
@@ -7477,6 +7498,9 @@ export class Game {
     for (let i = 0; i < 3; i++) this.worldGroup.add(boxMesh(6, 0.4 + i * 0.4, 0.8, 0x8a6a4a, x, 0, z - b - width / 2 - 2 - i * 0.8));
   }
 
+  /** A Horse Race stand in the plaza too: F there takes you straight to the start line. */
+  private raceStand?: { x: number; z: number };
+
   private updateHorseRace(): boolean {
     const tr = this.track;
     if (!tr) return false;
@@ -7488,7 +7512,8 @@ export class Game {
     }
     const race = this.horseRace;
     if (!race) {
-      if (this.festGame || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, tr.stable.x, tr.stable.z) > 1.8) return false;
+      const atStand = !!this.raceStand && distance(p.pos.x, p.pos.z, this.raceStand.x, this.raceStand.z) < 1.6;
+      if (this.festGame || this.miniGame || this.tentGame || p.isDead || p.isSailing || p.isFlying || (!atStand && distance(p.pos.x, p.pos.z, tr.stable.x, tr.stable.z) > 1.8)) return false;
       const best = Number(localStorage.getItem(Game.RACE_BEST_KEY) ?? "0");
       this.setMessage(`🐎 HORSE RACE: ride 2 laps round the track, dodging the hay bales, in under ${Game.RACE_LIMIT / 1000} seconds! Press F to race.${best ? ` (Best: ${(best / 1000).toFixed(1)}s)` : ""}`, 300);
       if (!this.input.justPressed("KeyF")) return true;
