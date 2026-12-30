@@ -2972,7 +2972,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30i";
+    const VERSION = "2026-12-30j";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2986,6 +2986,7 @@ export class Game {
       🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
       🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket<br>
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
+      💬 <b>New talking boxes!</b> Every time someone says something new, the old box slides away and a brand new one pops up. Press B for the next one<br>
       🍎 <b>NEW APPLE CATCH!</b> It's a 2D game now: move your basket with the arrow keys or the mouse, catch 20 apples to win 20 tickets, and watch out for the moldy ones (3 lives!)<br>
       🎟️ <b>CARNIVAL TICKETS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 tickets: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 tickets to play, and you win prizes like golden apples, diamonds and potions<br>
@@ -4837,7 +4838,7 @@ export class Game {
     npc: Npc;
     lines: Array<{ you: boolean; text: string }>;
     idx: number; typed: number; lastAt: number; doneAt: number; start: number;
-    el: HTMLDivElement; nameEl: HTMLDivElement; textEl: HTMLDivElement; hintEl: HTMLDivElement;
+    el: HTMLDivElement; box?: HTMLDivElement; boxFor: number; nameEl?: HTMLDivElement; textEl?: HTMLDivElement; hintEl?: HTMLDivElement;
     /** Some people ask you something: you pick your answer from the buttons. */
     question?: { q: string; answers: Array<[string, string]> };
     optionsEl?: HTMLDivElement; answered?: boolean;
@@ -4897,21 +4898,38 @@ export class Game {
       fontFamily: "'Trebuchet MS', system-ui, sans-serif",
     });
     for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    document.body.appendChild(el);
+    this.chat = { npc, lines: lines.map((text) => ({ you: false, text })), idx: 0, typed: 0, lastAt: this.now, doneAt: 0, start: this.now, el, boxFor: -1, question };
+  }
+
+  /** A brand new box of words for each thing they say: the old one slides away, the new one pops in. */
+  private newChatBox(c: NonNullable<Game["chat"]>, you: boolean) {
+    const old = c.box;
+    if (old) {
+      Object.assign(old.style, { position: "absolute", left: "0", right: "0", bottom: "0", opacity: "0", transform: "translateY(-40px) scale(.95)" });
+      window.setTimeout(() => old.remove(), 260);
+    }
     const box = document.createElement("div");
     Object.assign(box.style, {
-      background: "rgba(255,250,235,.97)", color: "#2a1a0a", border: "4px solid #6b4a2a", borderRadius: "14px",
-      padding: "10px 16px 8px", boxShadow: "0 4px 14px rgba(0,0,0,.4)", position: "relative", minHeight: "64px",
+      background: you ? "rgba(225,240,255,.97)" : "rgba(255,250,235,.97)", color: "#2a1a0a", border: `4px solid ${you ? "#3a6ab8" : "#6b4a2a"}`, borderRadius: "14px",
+      padding: "10px 16px 8px", boxShadow: "0 4px 14px rgba(0,0,0,.4)", minHeight: "64px",
+      transition: "opacity .25s, transform .25s", opacity: "0", transform: "translateY(24px) scale(.9)",
+      marginLeft: you ? "60px" : "0", marginRight: you ? "0" : "60px",
     });
     const nameEl = document.createElement("div");
-    Object.assign(nameEl.style, { fontWeight: "900", fontSize: "15px", marginBottom: "3px" });
+    Object.assign(nameEl.style, { fontWeight: "900", fontSize: "15px", marginBottom: "3px", color: you ? "#2a5a9a" : "#b8741a" });
+    nameEl.textContent = you ? "You" : c.npc.name;
     const textEl = document.createElement("div");
     Object.assign(textEl.style, { fontSize: "17px", lineHeight: "1.35", minHeight: "24px" });
     const hintEl = document.createElement("div");
     Object.assign(hintEl.style, { textAlign: "right", fontSize: "12px", fontWeight: "700", color: "#8a6a4a", marginTop: "4px" });
     box.append(nameEl, textEl, hintEl);
-    el.appendChild(box);
-    document.body.appendChild(el);
-    this.chat = { npc, lines: lines.map((text) => ({ you: false, text })), idx: 0, typed: 0, lastAt: this.now, doneAt: 0, start: this.now, el, nameEl, textEl, hintEl, question };
+    c.el.appendChild(box);
+    requestAnimationFrame(() => {
+      box.style.opacity = "1";
+      box.style.transform = "none";
+    });
+    Object.assign(c, { box, nameEl, textEl, hintEl, boxFor: c.idx });
   }
 
   /** The answer buttons, just above the talking bar. */
@@ -4983,10 +5001,9 @@ export class Game {
     if (!this.chat) return;
     if (waiting && done && !c.optionsEl) this.showChatOptions(c);
     const cur = c.lines[c.idx];
-    c.nameEl.textContent = cur.you ? "You" : c.npc.name;
-    c.nameEl.style.color = cur.you ? "#2a5a9a" : "#b8741a";
-    c.textEl.textContent = cur.text.slice(0, Math.floor(c.typed));
-    c.hintEl.textContent = !done ? "B ▶▶ faster" : waiting ? "Pick an answer ⬆" : c.idx >= c.lines.length - 1 ? "B ✖ done" : "B ▶ next";
+    if (c.boxFor !== c.idx) this.newChatBox(c, cur.you);
+    c.textEl!.textContent = cur.text.slice(0, Math.floor(c.typed));
+    c.hintEl!.textContent = !done ? "B ▶▶ faster" : waiting ? "Pick an answer ⬆" : c.idx >= c.lines.length - 1 ? "B ✖ done" : "B ▶ next";
     const away = distance(p.pos.x, p.pos.z, c.npc.pos.x, c.npc.pos.z) > 3.2 || this.area !== "world";
     if (away || this.now - c.start > 90_000) this.closeChat();
     else c.npc.faceTowards(p.pos.x, p.pos.z);
