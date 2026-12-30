@@ -4820,14 +4820,15 @@ export class Game {
     }
 
     // A message still shows for a moment, but E works right away.
-    setHudLine("prompt", this.showingMessage ? this.message : `E  Talk to ${nearest.name}`, PROMPT);
-    if (e && this.chat?.npc !== nearest) {
+    // While you're chatting, only the talking boxes show (no dark box underneath).
+    const chatting = this.chat?.npc === nearest;
+    setHudLine("prompt", chatting ? "" : this.showingMessage ? this.message : `E  Talk to ${nearest.name}`, PROMPT);
+    if (e && !chatting) {
       const line = nearest.questId
         ? this.sideQuestLine(nearest.questId)
         : nearest.name === "Elder Moss"
           ? this.elderLine()
           : nearest.lines[Math.floor(Math.random() * nearest.lines.length)];
-      this.say(`${nearest.name}: ${line}`);
       this.startChat(nearest, line);
     }
   }
@@ -4883,7 +4884,7 @@ export class Game {
     const more = npc.lines.filter((l) => l !== first);
     const lines = [hello, first];
     // About half the people ask you something; the rest just talk.
-    const question = !npc.questId && Math.random() < 0.5 ? pick(Game.CHAT_QUESTIONS) : undefined;
+    const question = !npc.questId && Math.random() < 0.65 ? pick(Game.CHAT_QUESTIONS) : undefined;
     if (question) lines.push(question.q);
     else {
       if (more.length && !npc.questId && Math.random() < 0.6) lines.push(pick(more));
