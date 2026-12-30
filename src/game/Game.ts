@@ -135,7 +135,7 @@ import {
   WORLD_ROWS,
   isTwoStory,
 } from "../world/layout";
-import { drawMinimap } from "./minimap";
+import { drawMapMarks, drawMinimap } from "./minimap";
 import { addTouchControls, TOUCH, type TouchControls } from "../core/touch";
 import { animateChristmasTree, buildChristmasTree, buildPumpkins, type ChristmasTree } from "../world/seasonal";
 import { isSeason, SEASON, todayKey } from "../seasons";
@@ -1267,6 +1267,7 @@ export class Game {
 
     this.minimap = drawMinimap(false);
     this.bigMap = drawMinimap(true);
+    this.markCarnivalOnMaps();
     this.minimapWrap = document.createElement("div");
     Object.assign(this.minimapWrap.style, { position: "fixed", zIndex: "99997", background: "#2a7fa3", border: "2px solid #263b32", borderRadius: "6px", overflow: "hidden", boxShadow: "0 2px 8px rgba(0,0,0,.4)", lineHeight: "0" });
     for (const canvas of [this.minimap, this.bigMap]) {
@@ -1716,6 +1717,7 @@ export class Game {
     this.placeEndlessCave();
     this.placeGriffinPerch();
     this.placeFestival();
+    this.markCarnivalOnMaps();
     this.placeSkyCastle();
     this.placeVolcano();
     this.decorateForSeason();
@@ -2970,7 +2972,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30f";
+    const VERSION = "2026-12-30g";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2986,6 +2988,7 @@ export class Game {
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
       🎟️ <b>CARNIVAL TOKS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 toks: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 toks to play, and you win prizes like golden apples, diamonds and potions<br>
+      🗺️ <b>Carnival games on the map!</b> Press M or O to see every game, the prize counter and the horse race<br>
       🌉 <b>Bridge</b> from Carnival Isle to Derby Downs! Fans now cheer from up on the bleachers, and the hay fences are smaller<br>
       🛋️ <b>WIN FURNITURE!</b> Do REALLY well (get 20 toks) in a carnival game or the horse race and you win a free piece of furniture for your house<br>
       🐎 <b>DERBY DOWNS!</b> The horse race has its OWN island now (warp with J, 🐎 stone)! The track is HUGE, the fences keep you on it, and the 🌾 hay fences slow your horse right down. Go round them!<br>
@@ -7892,6 +7895,35 @@ export class Game {
   }
 
   /** A little striped tent with a counter. */
+  /** Every carnival game marked on the maps (once the maps and the carnival are both built). */
+  private carnivalMarked = false;
+  private markCarnivalOnMaps() {
+    if (this.carnivalMarked || !this.minimap || !this.bigMap || !this.festival) return;
+    this.carnivalMarked = true;
+    const f = this.festival;
+    const split = (label: string) => {
+      const i = label.indexOf(" ");
+      return { emoji: label.slice(0, i), name: label.slice(i + 1) };
+    };
+    const marks: Array<{ emoji: string; name: string; x: number; z: number }> = [
+      { emoji: "🎈", name: "BALLOON POP", x: f.balloonBooth.x, z: f.balloonBooth.z - 1.6 },
+      { emoji: "🏁", name: "RING RACE", x: f.raceBooth.x, z: f.raceBooth.z - 1.6 },
+      ...this.miniBooths.map((b) => ({ ...split(Game.MINI_INFO[b.kind].label), x: b.x, z: b.z - 1.6 })),
+      // The 30 tent games are close together: just their emoji, and one name over them all.
+      ...this.carnivalTents.map((t) => ({ emoji: split(t.label).emoji, name: "", x: t.x, z: t.z - 1.6 })),
+    ];
+    if (this.carnivalTents.length) {
+      const xs = this.carnivalTents.map((t) => t.x);
+      const zs = this.carnivalTents.map((t) => t.z);
+      marks.push({ emoji: "", name: "🎪 TENT GAMES (10 toks)", x: (Math.min(...xs) + Math.max(...xs)) / 2, z: Math.min(...zs) - 6.5 });
+    }
+    if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
+    if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.ferrisWheel) marks.push({ emoji: "🎡", name: "FERRIS WHEEL", x: this.ferrisWheel.parent?.position.x ?? 0, z: this.ferrisWheel.parent?.position.z ?? 0 });
+    drawMapMarks(this.minimap, marks, false);
+    drawMapMarks(this.bigMap, marks, true);
+  }
+
   private buildBooth(x: number, z: number, label: string, color: number) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);

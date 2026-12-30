@@ -242,3 +242,24 @@ export function drawMinimap(labels = false): HTMLCanvasElement {
   }
   return canvas;
 }
+
+/** Put little marks (an emoji, and on the big map its name too) on a map that's already drawn. */
+export function drawMapMarks(canvas: HTMLCanvasElement, marks: Array<{ emoji: string; name: string; x: number; z: number }>, labels: boolean) {
+  const ctx = canvas.getContext("2d")!;
+  ctx.save();
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = "rgba(40,20,10,.9)";
+  for (const m of marks) {
+    ctx.font = labels ? "5px sans-serif" : "6px sans-serif";
+    ctx.fillText(m.emoji, m.x, m.z);
+    if (!labels || !m.name) continue;
+    ctx.font = "bold 3px monospace";
+    ctx.fillStyle = "#ffe08a";
+    ctx.strokeText(m.name, m.x, m.z + 4);
+    ctx.fillText(m.name, m.x, m.z + 4);
+  }
+  ctx.restore();
+}
