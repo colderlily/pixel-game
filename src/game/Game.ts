@@ -6811,9 +6811,9 @@ export class Game {
     });
     // The Starter Village always comes first.
     const middle = destinations.filter((w) => w.village);
-    const villageIds = ["starter", "dragon", "sunset", "starfall"];
+    const villageIds = ["starter", "dragon", "sunset", "starfall", "carnival", "derby"];
     const starter = destinations.filter((w) => villageIds.includes(w.island)).sort((a, b) => villageIds.indexOf(a.island) - villageIds.indexOf(b.island));
-    const near = destinations.filter((w) => !w.village && !far.has(w.island) && !sunsetIsles(w.island) && !starfallIsles(w.island) && w.island !== "starter");
+    const near = destinations.filter((w) => !w.village && !far.has(w.island) && !sunsetIsles(w.island) && !starfallIsles(w.island) && !villageIds.includes(w.island));
     const away = destinations.filter((w) => far.has(w.island) && w.island !== "dragon");
     const west = destinations.filter((w) => sunsetIsles(w.island) && w.island !== "sunset");
     const north = destinations.filter((w) => starfallIsles(w.island) && w.island !== "starfall");
