@@ -2401,6 +2401,12 @@ export class Game {
   }
 
   private setMessage(text: string, ms = 2200) {
+    // Quick hints you're standing next to (like "press F") stay at the bottom.
+    // Everything else is news: it goes to the TOP, so it never covers "E Talk to..." and you never wait.
+    if (ms > 500) {
+      this.toast(text, ms);
+      return;
+    }
     this.message = text;
     this.messageUntil = this.now + ms;
   }
