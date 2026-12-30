@@ -2965,7 +2965,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29y";
+    const VERSION = "2026-12-30a";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2977,7 +2977,8 @@ export class Game {
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
       🌸☀️🍂❄️ <b>SEASONS!</b> Every 2 days the season changes: pink blossoms in spring, orange and red leaves in fall, and SNOW covering everything in winter. Look at the clock to see the season<br>
       🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
-      🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket, win more coins back!<br>
+      🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket<br>
+      🎟️ <b>CARNIVAL TOKENS!</b> Every carnival game (and the horse race) gives you 1, 5, 10 or 20 tokens: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
       😲 <b>People react!</b> Swing your sword near someone and they flinch... keep doing it and they run away screaming<br>
@@ -7265,6 +7266,10 @@ export class Game {
     this.worldGroup.add(sign);
     this.festival = { x: fx, z: fz, balloonBooth: { x: left.x, z: left.z + 1.6 }, raceBooth: { x: right.x, z: right.z + 1.6 } };
     this.placeMiniGames(fx, fz);
+    if (isIslandTile(Math.floor(fx - 12), Math.floor(fz + 9)) && !isWaterTile(Math.floor(fx - 12), Math.floor(fz + 9))) {
+      this.buildBooth(fx - 12, fz + 9, "🎁 PRIZE COUNTER", 0xe8c83a);
+      this.prizeBooth = { x: fx - 12, z: fz + 10.6 };
+    }
     this.buildFerrisWheel(cx - 24, cz - 26);
     this.buildRaceTrack(cx + 26, cz - 2);
   }
@@ -7470,11 +7475,11 @@ export class Game {
     const record = !best || time < best;
     if (record) localStorage.setItem(Game.RACE_BEST_KEY, String(time));
     const medal = time < 35_000 ? "🥇 GOLD" : time < 50_000 ? "🥈 SILVER" : "🥉 BRONZE";
-    const coins = (time < 35_000 ? 150 : time < 50_000 ? 80 : 40) * this.coinBoost();
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    const tokens = time < 35_000 ? 20 : time < 50_000 ? 10 : 5;
+    this.giveTokens(tokens);
     playQuestComplete();
     this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0xff4a4a, 0x4ab8ff, 0x5ad85a], 30, 4, 0.22, 3);
-    this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${coins} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
+    this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TOKENS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
     return true;
   }
 
@@ -7687,12 +7692,12 @@ export class Game {
         const best = Number(localStorage.getItem("greenmeadowBalloonBest") ?? "0");
         const record = g.score > best;
         if (record) localStorage.setItem("greenmeadowBalloonBest", String(g.score));
-        const coins = g.score * 3 * this.coinBoost();
-        this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+        const tokens = Game.tokenTier(g.score, 10, 20, 35);
+        this.giveTokens(tokens);
         this.festGame = undefined;
         this.festHudText(undefined);
         playQuestComplete();
-        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${coins} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${tokens} 🎟️ tokens!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
       }
       return;
     }
@@ -7724,10 +7729,11 @@ export class Game {
       const best = Number(localStorage.getItem("greenmeadowRaceBest") ?? "0");
       const record = !best || ms < best;
       if (record) localStorage.setItem("greenmeadowRaceBest", String(ms));
-      const coins = Math.max(10, Math.round((45 - ms / 1000) * 4)) * this.coinBoost();
-      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      const sec = ms / 1000;
+      const tokens = sec < 20 ? 20 : sec < 28 ? 10 : sec < 36 ? 5 : 1;
+      this.giveTokens(tokens);
       playQuestComplete();
-      this.toast(`🏁 FINISHED in ${(ms / 1000).toFixed(1)} seconds! +${coins} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+      this.toast(`🏁 FINISHED in ${sec.toFixed(1)} seconds! +${tokens} 🎟️ tokens!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
     }
   }
 
@@ -7802,10 +7808,134 @@ export class Game {
     }
   }
 
+  // --- Carnival tokens: won at the carnival games (1, 5, 10 or 20), traded for prizes at the Prize Counter ---
+
+  private static readonly TOKEN_KEY = "greenmeadowTokens";
+  private prizeBooth?: { x: number; z: number };
+  private prizeEl?: HTMLDivElement;
+  private fireworks: Array<{ at: number; x: number; y: number; z: number }> = [];
+
+  private static readonly PRIZES: Array<{ emoji: string; name: string; cost: number; item?: InventoryItemId; coins?: number; fireworks?: boolean }> = [
+    { emoji: "❤️", name: "Heal potion", cost: 3, item: "healPotion" },
+    { emoji: "⚡", name: "Speed potion", cost: 3, item: "speedPotion" },
+    { emoji: "🪙", name: "25 coins", cost: 5, coins: 25 },
+    { emoji: "💪", name: "Strength potion", cost: 5, item: "strengthPotion" },
+    { emoji: "🎆", name: "Fireworks show", cost: 10, fireworks: true },
+    { emoji: "💎", name: "Diamond", cost: 15, item: "diamond" },
+    { emoji: "🍏", name: "Golden apple", cost: 20, item: "goldenApple" },
+    { emoji: "💰", name: "150 coins", cost: 25, coins: 150 },
+  ];
+
+  /** 1, 5, 10 or 20 tokens, depending on how well you did (0 if you didn't score at all). */
+  private static tokenTier(score: number, five: number, ten: number, twenty: number): number {
+    return score >= twenty ? 20 : score >= ten ? 10 : score >= five ? 5 : score > 0 ? 1 : 0;
+  }
+
+  private getTokens(): number {
+    return Math.max(0, Math.floor(Number(localStorage.getItem(Game.TOKEN_KEY) ?? "0") || 0));
+  }
+
+  private giveTokens(n: number) {
+    if (n <= 0) return;
+    localStorage.setItem(Game.TOKEN_KEY, String(this.getTokens() + n));
+    const p = this.player;
+    this.floatText(`+${n} 🎟️`, p.pos.x, 2.8, p.pos.z, n >= 20 ? "#ffd23a" : "#ffe8a8", 2200);
+    if (n >= 10) this.juice.burst(this.worldScene, p.pos.x, 2.4, p.pos.z, [0xffd23a, 0xff8ae8, 0x4ab8ff], n >= 20 ? 28 : 16, 3.5, 0.2, 2);
+    window.setTimeout(() => this.toast(`🎟️ You have ${this.getTokens()} tokens! Trade them at the 🎁 PRIZE COUNTER.`, 3500, "#ffe8a8"), 5200);
+  }
+
+  /** The Prize Counter: F opens a list of prizes you can click to buy with tokens. True while you're there. */
+  private updatePrizeCounter(): boolean {
+    const b = this.prizeBooth;
+    const p = this.player;
+    if (!b) return false;
+    const d = distance(p.pos.x, p.pos.z, b.x, b.z);
+    if (this.prizeEl && this.prizeEl.style.display !== "none" && (d > 3 || p.isDead || this.area !== "world")) this.prizeEl.style.display = "none";
+    if (d >= 1.6 || this.miniGame || p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
+    this.setMessage(`🎁 PRIZE COUNTER: you have ${this.getTokens()} 🎟️ tokens. Press F to see the prizes!`, 300);
+    if (this.input.justPressed("KeyF")) {
+      this.input.consume("KeyF");
+      this.prizeEl ??= this.buildPrizePanel();
+      const open = this.prizeEl.style.display === "none";
+      this.prizeEl.style.display = open ? "block" : "none";
+      if (open) this.refreshPrizePanel();
+    }
+    return true;
+  }
+
+  private buildPrizePanel(): HTMLDivElement {
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", right: "14px", top: "50%", transform: "translateY(-50%)", zIndex: "45", display: "none", width: "250px",
+      background: "rgba(60,20,70,.92)", border: "2px solid #ffe08a", borderRadius: "14px", padding: "10px 12px",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff6d8", textAlign: "center", boxShadow: "0 0 20px rgba(0,0,0,.5)",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    el.innerHTML = `<div style="font-weight:900;font-size:16px">🎁 PRIZE COUNTER</div>
+      <div data-tokens style="font-size:14px;font-weight:700;color:#ffe08a;margin:3px 0 6px"></div>
+      <div data-list style="display:grid;grid-template-columns:1fr 1fr;gap:5px"></div>
+      <div style="font-size:11px;opacity:.75;margin-top:6px">Win tokens at the carnival games! Press F to close</div>`;
+    const list = el.querySelector("[data-list]") as HTMLDivElement;
+    Game.PRIZES.forEach((prize, i) => {
+      const btn = document.createElement("button");
+      btn.dataset.prize = String(i);
+      Object.assign(btn.style, { padding: "5px 2px", borderRadius: "8px", border: "1px solid #ffe08a", background: "#7a2a8a", color: "#fff6d8", cursor: "pointer", fontSize: "12px" });
+      btn.innerHTML = `<span style="font-size:18px">${prize.emoji}</span><br>${prize.name}<br><b style="color:#ffe08a">${prize.cost} 🎟️</b>`;
+      btn.addEventListener("click", () => this.buyPrize(i));
+      list.appendChild(btn);
+    });
+    document.body.appendChild(el);
+    return el;
+  }
+
+  private refreshPrizePanel() {
+    const el = this.prizeEl;
+    if (!el) return;
+    const tokens = this.getTokens();
+    (el.querySelector("[data-tokens]") as HTMLElement).textContent = `You have ${tokens} 🎟️ tokens`;
+    el.querySelectorAll<HTMLButtonElement>("[data-prize]").forEach((b) => {
+      b.style.opacity = tokens >= Game.PRIZES[Number(b.dataset.prize)].cost ? "1" : "0.45";
+    });
+  }
+
+  private buyPrize(i: number) {
+    const prize = Game.PRIZES[i];
+    const tokens = this.getTokens();
+    if (tokens < prize.cost) {
+      this.toast(`You need ${prize.cost} 🎟️ tokens for that (you have ${tokens}). Play the carnival games to win more!`, 2500);
+      return;
+    }
+    localStorage.setItem(Game.TOKEN_KEY, String(tokens - prize.cost));
+    if (prize.item) this.inventory = addInventoryItem(this.inventory, prize.item);
+    if (prize.coins) this.registry.set("coins", changeCoins(this.registry.get("coins"), prize.coins));
+    if (prize.fireworks) {
+      const f = this.festival!;
+      for (let k = 0; k < 14; k++) this.fireworks.push({ at: this.now + 400 + k * 450, x: f.x + (Math.random() - 0.5) * 24, y: 10 + Math.random() * 6, z: f.z - 6 + (Math.random() - 0.5) * 14 });
+    }
+    playPop(true);
+    const p = this.player;
+    this.juice.twinkle(this.worldScene, p.pos.x, 1.6, p.pos.z, 0xffe08a, 12);
+    this.toast(`${prize.emoji} You got: ${prize.name}! (-${prize.cost} 🎟️)`, 2200, "#ffe8a8");
+    this.refreshPrizePanel();
+  }
+
+  private updateFireworks() {
+    if (!this.fireworks.length) return;
+    const colors = [[0xff4a4a, 0xffd23a], [0x4ab8ff, 0xffffff], [0x5ad85a, 0xffe84a], [0xff8ae8, 0xb05aff]];
+    this.fireworks = this.fireworks.filter((fw) => {
+      if (this.now < fw.at) return true;
+      this.juice.burst(this.worldScene, fw.x, fw.y, fw.z, colors[Math.floor(Math.random() * colors.length)], 40, 7, 0.3, 2.2);
+      playPop(true);
+      return false;
+    });
+  }
+
   /** Runs the new carnival games. True while one is going (or you're standing at one of their booths). */
   private updateMiniGames(attacking: boolean): boolean {
     const p = this.player;
     const now = this.now;
+    this.updateFireworks();
+    if (this.updatePrizeCounter()) return true;
     const g = this.miniGame;
     if (!g) {
       if (p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
@@ -7814,7 +7944,7 @@ export class Game {
       const info = Game.MINI_INFO[booth.kind];
       const best = Number(localStorage.getItem(info.best) ?? "0");
       const coins = getCoins(this.registry.get("coins"));
-      this.setMessage(`${info.label}: ${info.what}! ${Game.MINI_PRICE} coins to play, press F (you have ${coins}).${best ? ` Best: ${best}` : ""}`, 300);
+      this.setMessage(`${info.label}: ${info.what}! It costs ${Game.MINI_PRICE} coins. Win 1, 5, 10 or 20 🎟️ tokens (the better you do, the more you get)! Press F (you have ${coins} coins).${best ? ` Best: ${best}` : ""}`, 300);
       if (!this.input.justPressed("KeyF")) return true;
       this.input.consume("KeyF");
       if (coins < Game.MINI_PRICE) {
@@ -7835,17 +7965,16 @@ export class Game {
     return true;
   }
 
-  private finishMiniGame(kind: "moles" | "apples" | "strong", score: number, coins: number, extra = "") {
+  private finishMiniGame(kind: "moles" | "apples" | "strong", score: number, tokens: number, extra = "") {
     const info = Game.MINI_INFO[kind];
     const best = Number(localStorage.getItem(info.best) ?? "0");
     const record = score > best;
     if (record) localStorage.setItem(info.best, String(score));
-    const won = coins * this.coinBoost();
-    if (won > 0) this.registry.set("coins", changeCoins(this.registry.get("coins"), won));
+    this.giveTokens(tokens);
     this.miniGame = undefined;
     this.festHudText(undefined);
     playQuestComplete();
-    this.toast(`${info.label}: ${extra}score ${score}! +${won} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+    this.toast(`${info.label}: ${extra}score ${score}! +${tokens} 🎟️ tokens!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
   }
 
   private updateMoles(g: Extract<NonNullable<Game["miniGame"]>, { kind: "moles" }>, attacking: boolean) {
@@ -7887,7 +8016,7 @@ export class Game {
         h.mole.position.y = -0.5;
         h.mole.visible = false;
       }
-      this.finishMiniGame("moles", g.score, g.score * 2, "");
+      this.finishMiniGame("moles", g.score, Game.tokenTier(g.score, 8, 16, 25));
     }
   }
 
@@ -7934,7 +8063,7 @@ export class Game {
     if (now >= g.until || p.isDead) {
       for (const a of g.apples) this.worldGroup.remove(a.ball, a.ring);
       g.apples = [];
-      this.finishMiniGame("apples", g.score, g.score * 2);
+      this.finishMiniGame("apples", g.score, Game.tokenTier(g.score, 8, 15, 25));
     }
   }
 
@@ -7986,7 +8115,7 @@ export class Game {
     if (g.tries > 0) return;
     const score = Math.round(g.best * 100);
     const rang = g.best > 0.93;
-    this.finishMiniGame("strong", score, rang ? 30 : Math.round(g.best * 14), rang ? "You RANG THE BELL! " : "");
+    this.finishMiniGame("strong", score, rang ? 20 : g.best >= 0.8 ? 10 : g.best >= 0.6 ? 5 : 1, rang ? "You RANG THE BELL! " : "");
   }
 
   /** Lay out 8 rings in a big loop around the festival, on open ground. */
