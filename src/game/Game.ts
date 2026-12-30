@@ -3008,7 +3008,8 @@ export class Game {
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
     const VERSION = "2026-12-30k";
-    if (localStorage.getItem(KEY) === VERSION) return;
+    // Turned off: no big list of news pops up when you start the game.
+    if (VERSION || localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
       position: "fixed", left: "50%", top: "46%", transform: "translate(-50%,-50%)", zIndex: "99998",
