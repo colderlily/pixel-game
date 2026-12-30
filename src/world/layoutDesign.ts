@@ -200,6 +200,7 @@ function moved<T extends { x: number; y: number; width?: number; height?: number
 export const PIER: TileRect = { x: 252, y: 131, width: 13, height: 3 };
 
 export const BRIDGES: TileRect[] = [
+  { x: 130, y: 440, width: 3, height: 32 }, // Derby Downs: south across the sea to Carnival Isle
   { x: 82, y: 62, width: 37, height: 3 }, // Hearth Isle: west from the village road...
   { x: 82, y: 56, width: 3, height: 9 }, // ...then up onto the island
   { x: 194, y: 60, width: 42, height: 3 }, // North Light: east from the village road...

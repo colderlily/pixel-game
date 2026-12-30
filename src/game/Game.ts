@@ -2970,7 +2970,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30e";
+    const VERSION = "2026-12-30f";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2986,6 +2986,8 @@ export class Game {
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
       🎟️ <b>CARNIVAL TOKS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 toks: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 toks to play, and you win prizes like golden apples, diamonds and potions<br>
+      🌉 <b>Bridge</b> from Carnival Isle to Derby Downs! Fans now cheer from up on the bleachers, and the hay fences are smaller<br>
+      🛋️ <b>WIN FURNITURE!</b> Do REALLY well (get 20 toks) in a carnival game or the horse race and you win a free piece of furniture for your house<br>
       🐎 <b>DERBY DOWNS!</b> The horse race has its OWN island now (warp with J, 🐎 stone)! The track is HUGE, the fences keep you on it, and the 🌾 hay fences slow your horse right down. Go round them!<br>
       💬 <b>Talking bar!</b> What people say types out in a bar at the bottom. Press B to make them talk faster, and B again for what they say next<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
@@ -7512,14 +7514,14 @@ export class Game {
       nz /= l;
       // Bales from the edge of the track to just past the middle.
       for (let k = 0; k < 4; k++) {
-        const off = side * (width / 2 - 0.5 - k * 1.05);
-        const bale = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 0.9), hay);
-        bale.position.set(cx + nx * off, 0.4, cz + nz * off);
+        const off = side * (width / 2 - 0.4 - k * 0.78);
+        const bale = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.5, 0.55), hay);
+        bale.position.set(cx + nx * off, 0.25, cz + nz * off);
         bale.rotation.y = Math.atan2(nx, nz);
         bale.castShadow = true;
         this.worldGroup.add(bale);
-        const band = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.1, 0.92), stripe);
-        band.position.set(bale.position.x, 0.45, bale.position.z);
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.77, 0.07, 0.57), stripe);
+        band.position.set(bale.position.x, 0.28, bale.position.z);
         band.rotation.y = bale.rotation.y;
         this.worldGroup.add(band);
       }
@@ -7552,6 +7554,7 @@ export class Game {
       for (const c of this.ferrisWheel.children) if (c.name === "cart") c.rotation.z = -this.ferrisWheel.rotation.z;
     }
     const race = this.horseRace;
+    for (const fan of this.raceFans) fan.cheering = !!race;
     if (!race) {
       p.mud = 1;
       if (this.festGame || this.miniGame || this.tentGame || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, tr.stable.x, tr.stable.z) > 1.8) return false;
@@ -7609,7 +7612,7 @@ export class Game {
       const inHay = tr.fences.some((f) => {
         let d = Math.abs(at.th - f.th) % (Math.PI * 2);
         if (d > Math.PI) d = Math.PI * 2 - d;
-        return d * speedHere < 0.85 && at.off * f.side > -0.9;
+        return d * speedHere < 0.55 && at.off * f.side > 0.55;
       });
       p.mud = inHay ? 0.3 : 1;
       if (inHay && now >= race.bonkUntil) {
@@ -7798,6 +7801,14 @@ export class Game {
     return el;
   }
 
+  private static readonly FAN_LINES = [
+    ["Go, go, GO! Look at that horse run!", "Go to the stable at the south and press F to race!"],
+    ["WOOOO! Faster, faster!", "Watch out for the hay fences, they slow you right down!"],
+    ["I've got the best seat in the house!", "Get a gold medal and you might win some furniture!"],
+    ["Hold Shift to make your horse gallop!", "Go round the hay, not through it!"],
+  ];
+  /** The fans on the bleachers: they cheer and jump when you're racing. */
+  private raceFans: Npc[] = [];
   private static readonly EXTRA_NAMES = ["Benny", "Clara", "Otto", "Poppy", "Finn", "Hazel", "Milo", "Rosie", "Theo", "Lily", "Jasper", "Nell", "Ozzy", "Bea", "Felix", "Ivy", "Rufus", "Daisy", "Leo", "Mae", "Archie", "Willow", "Gus", "June", "Toby", "Elsie", "Ned", "Fern", "Ollie", "Penny", "Sam", "Tilly", "Hugo", "Wren", "Max", "Isla"];
   private static readonly EXTRA_LINES = [
     ["Lovely day for a walk!", "Have you been to the festival? The balloons are so fun!"],
@@ -7839,12 +7850,17 @@ export class Game {
       // Fans watching the horse race from by the track.
       const tr = this.track;
       if (tr) {
-        for (let i = 0, tries = 0; i < 8 && tries < 80; tries++) {
-          const x = tr.x + rng.float(-11, 11);
-          const z = tr.standsZ + 1.3 + rng.float(0, 1);
-          if (!free(x, z)) continue;
-          add(x, z, ["Go, go, GO! Look at that horse run!", "Go to the stable at the south and press F to race!"]);
-          i++;
+        // Up on the bleachers: they stay in their seats and never walk onto the track.
+        for (let i = 0; i < 16; i++) {
+          const tier = 1 + (i % 3);
+          const x = tr.x - 10.5 + Math.floor(i / 3) * 3.8 + (i % 3) * 1.1 + rng.float(-0.3, 0.3);
+          const z = tr.standsZ - tier * 0.9;
+          const npc = new Npc({ x, y: z, look: rng.pick(looks), name: Game.EXTRA_NAMES[n % Game.EXTRA_NAMES.length], activity: "idle", lines: rng.pick(Game.FAN_LINES) }, this.worldGroup, 0, () => {});
+          n++;
+          npc.seatY = 0.4 + tier * 0.4;
+          npc.faceTowards(tr.x, tr.z);
+          this.npcs.push(npc);
+          this.raceFans.push(npc);
         }
       }
     }
@@ -8129,6 +8145,7 @@ export class Game {
 
   private giveTokens(n: number) {
     if (n <= 0) return;
+    if (n >= 20) this.giveFurniture();
     localStorage.setItem(Game.TOKEN_KEY, String(this.getTokens() + n));
     const p = this.player;
     this.floatText(`+${n} 🎟️`, p.pos.x, 2.8, p.pos.z, n >= 20 ? "#ffd23a" : "#ffe8a8", 2200);
@@ -9440,10 +9457,34 @@ export class Game {
 
   private static readonly DECOR_KEY = "greenmeadowDecor";
   private static readonly DECOR_MAX = 40;
-  private decor?: { houseId: string; room: InteriorRoom; items: Array<{ id: DecorId; x: number; z: number; rot: number; group: THREE.Group; solid?: Solid }> };
+  private decor?: { houseId: string; room: InteriorRoom; items: Array<{ id: DecorId; x: number; z: number; rot: number; group: THREE.Group; solid?: Solid; free?: boolean }> };
+  /** Furniture you won (at the carnival and the horse race), waiting to be put in a house: how many of each. */
+  private static readonly FREE_DECOR_KEY = "greenmeadowFreeDecor";
+
+  private freeDecor(): Partial<Record<DecorId, number>> {
+    try {
+      const v = JSON.parse(localStorage.getItem(Game.FREE_DECOR_KEY) ?? "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private changeFreeDecor(id: DecorId, by: number) {
+    const all = this.freeDecor();
+    all[id] = Math.max(0, (all[id] ?? 0) + by);
+    localStorage.setItem(Game.FREE_DECOR_KEY, JSON.stringify(all));
+  }
+
+  /** A prize for doing really well: a piece of furniture for your house! */
+  private giveFurniture() {
+    const info = DECOR[Math.floor(Math.random() * DECOR.length)];
+    this.changeFreeDecor(info.id, 1);
+    window.setTimeout(() => this.toast(`🛋️ WOW! You also won a FREE ${info.emoji} ${info.name} for your house! Go inside a house you built and press U to put it down.`, 5500, "#ffe8c8"), 2600);
+  }
   private decorEl?: HTMLDivElement;
 
-  private readDecor(): Record<string, Array<{ id: DecorId; x: number; z: number; rot: number }>> {
+  private readDecor(): Record<string, Array<{ id: DecorId; x: number; z: number; rot: number; free?: boolean }>> {
     try {
       const value = JSON.parse(localStorage.getItem(Game.DECOR_KEY) ?? "{}");
       return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -9456,7 +9497,7 @@ export class Game {
     const d = this.decor;
     if (!d) return;
     const all = this.readDecor();
-    all[d.houseId] = d.items.map(({ id, x, z, rot }) => ({ id, x, z, rot }));
+    all[d.houseId] = d.items.map(({ id, x, z, rot, free }) => ({ id, x, z, rot, free }));
     localStorage.setItem(Game.DECOR_KEY, JSON.stringify(all));
   }
 
@@ -9465,13 +9506,13 @@ export class Game {
     const saved = this.readDecor()[houseId];
     if (Array.isArray(saved)) {
       for (const it of saved) {
-        if (it && DECOR.some((d) => d.id === it.id) && Number.isFinite(it.x) && Number.isFinite(it.z)) this.placeDecor(state, it.id, it.x, it.z, Number(it.rot) || 0);
+        if (it && DECOR.some((d) => d.id === it.id) && Number.isFinite(it.x) && Number.isFinite(it.z)) this.placeDecor(state, it.id, it.x, it.z, Number(it.rot) || 0, it.free === true);
       }
     }
     return state;
   }
 
-  private placeDecor(state: NonNullable<Game["decor"]>, id: DecorId, x: number, z: number, rot: number) {
+  private placeDecor(state: NonNullable<Game["decor"]>, id: DecorId, x: number, z: number, rot: number, free = false) {
     const info = DECOR.find((d) => d.id === id)!;
     const group = buildDecor(id);
     group.position.set(x, 0, z);
@@ -9479,7 +9520,7 @@ export class Game {
     state.room.group.add(group);
     const turned = Math.abs(Math.sin(rot)) > 0.5;
     const solid = info.w ? state.room.collision.add(x, z, turned ? info.d : info.w, turned ? info.w : info.d) : undefined;
-    state.items.push({ id, x, z, rot, group, solid });
+    state.items.push({ id, x, z, rot, group, solid, free });
   }
 
   private buyDecor(id: DecorId) {
@@ -9489,7 +9530,8 @@ export class Game {
     const info = DECOR.find((x) => x.id === id)!;
     const coins = getCoins(this.registry.get("coins"));
     if (p.elevation > 0.5) return this.toast("Go downstairs to put furniture down.", 2000);
-    if (coins < info.price) return this.toast(`You need ${info.price} coins for the ${info.name} (you have ${coins}).`, 2200);
+    const free = (this.freeDecor()[id] ?? 0) > 0;
+    if (!free && coins < info.price) return this.toast(`You need ${info.price} coins for the ${info.name} (you have ${coins}).`, 2200);
     if (d.items.length >= Game.DECOR_MAX) return this.toast("Your house is full of furniture! Pick something up first.", 2200);
     const { room } = d;
     const reach = 0.45 + Math.max(info.w, info.d, 0.6) / 2 + 0.3;
@@ -9502,12 +9544,13 @@ export class Game {
     if (info.w && room.collision.hits(x, z, Math.min(info.w, info.d) / 2 - 0.05)) return this.toast("Something is already there. Try another spot!", 2000);
     // Turn it to face you, in quarter turns.
     const rot = Math.round(Math.atan2(p.pos.x - x, p.pos.z - z) / (Math.PI / 2)) * (Math.PI / 2);
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), -info.price));
-    this.placeDecor(d, id, x, z, rot);
+    if (free) this.changeFreeDecor(id, -1);
+    else this.registry.set("coins", changeCoins(this.registry.get("coins"), -info.price));
+    this.placeDecor(d, id, x, z, rot, free);
     this.saveDecor();
     playPop();
     this.juice.twinkle(this.scene, x, 0.8, z, 0xffe08a, 10);
-    this.toast(`${info.emoji} You put down a ${info.name}! (-${info.price} coins)`, 1800, "#fff2c8");
+    this.toast(`${info.emoji} You put down a ${info.name}! ${free ? "(one you WON, so it's free!)" : `(-${info.price} coins)`}`, 1800, "#fff2c8");
     this.refreshDecorPanel();
   }
 
@@ -9523,10 +9566,11 @@ export class Game {
     best.group.removeFromParent();
     if (best.solid) best.solid.enabled = false;
     d.items = d.items.filter((it) => it !== best);
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), info.price));
+    if (best.free) this.changeFreeDecor(best.id, 1);
+    else this.registry.set("coins", changeCoins(this.registry.get("coins"), info.price));
     this.saveDecor();
     playPop();
-    this.toast(`${info.emoji} You picked up the ${info.name} (+${info.price} coins back).`, 1800, "#fff2c8");
+    this.toast(best.free ? `${info.emoji} You picked up the ${info.name}. It's saved for you to put down again!` : `${info.emoji} You picked up the ${info.name} (+${info.price} coins back).`, 1800, "#fff2c8");
     this.refreshDecorPanel();
   }
 
@@ -9535,9 +9579,13 @@ export class Game {
     if (!el) return;
     const coins = getCoins(this.registry.get("coins"));
     (el.querySelector("[data-coins]") as HTMLElement).textContent = `You have ${coins} coins · ${this.decor?.items.length ?? 0}/${Game.DECOR_MAX} things in your house`;
+    const won = this.freeDecor();
     el.querySelectorAll<HTMLButtonElement>("[data-decor]").forEach((b) => {
       const info = DECOR.find((x) => x.id === b.dataset.decor)!;
-      b.style.opacity = coins >= info.price ? "1" : "0.45";
+      const have = won[info.id] ?? 0;
+      b.style.opacity = have > 0 || coins >= info.price ? "1" : "0.45";
+      b.style.background = have > 0 ? "#2a7a3a" : "#5a3a24";
+      (b.querySelector("[data-price]") as HTMLElement).innerHTML = have > 0 ? `<span style="color:#aaffaa">FREE (won ×${have})</span>` : `${info.price} 🪙`;
     });
   }
 
@@ -9560,7 +9608,7 @@ export class Game {
       const b = document.createElement("button");
       b.dataset.decor = info.id;
       Object.assign(b.style, { padding: "5px 2px", borderRadius: "8px", border: "1px solid #e8c07a", background: "#5a3a24", color: "#fff4e0", cursor: "pointer", fontSize: "12px" });
-      b.innerHTML = `<span style="font-size:18px">${info.emoji}</span><br>${info.name}<br><b style="color:#ffe08a">${info.price} 🪙</b>`;
+      b.innerHTML = `<span style="font-size:18px">${info.emoji}</span><br>${info.name}<br><b data-price style="color:#ffe08a">${info.price} 🪙</b>`;
       b.addEventListener("click", () => this.buyDecor(info.id));
       list.appendChild(b);
     }

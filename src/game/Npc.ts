@@ -243,6 +243,16 @@ export class Npc {
     else if (this.activity === "chopping") {
       const k = Math.max(0, Math.sin(now / 240));
       this.rig.armR.rotation.x = -0.4 - k * 2.2;
+    } else if (this.cheering) {
+      // A fan on the bleachers: jumping up and down with both arms in the air.
+      const k = (now + this.speed * 997) / 260;
+      this.hopY = Math.abs(Math.sin(k)) * 0.3;
+      this.rig.armR.rotation.x = -2.8 + Math.sin(k * 2) * 0.3;
+      this.rig.armL.rotation.x = -2.8 - Math.sin(k * 2) * 0.3;
+    } else if (this.activity === "idle" && this.seatY) {
+      this.hopY = 0;
+      this.rig.armR.rotation.x = 0;
+      this.rig.armL.rotation.x = 0;
     } else if (this.tool) {
       // Miner Dell taps the rock with his pickaxe now and then.
       const k = Math.max(0, Math.sin(now / 420));
@@ -317,6 +327,10 @@ export class Npc {
     }
   }
   private hopY = 0;
+  /** How high they stand (fans sitting up on the bleachers). */
+  seatY = 0;
+  /** Fans cheer (jump and wave) while you're racing. */
+  cheering = false;
 
   private updateFishing(now: number) {
     const f = this.fishing!;
@@ -378,6 +392,6 @@ export class Npc {
   }
 
   private sync() {
-    this.rig.root.position.set(this.pos.x, this.hopY, this.pos.z);
+    this.rig.root.position.set(this.pos.x, this.seatY + this.hopY, this.pos.z);
   }
 }
