@@ -2965,7 +2965,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30a";
+    const VERSION = "2026-12-30b";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2978,6 +2978,7 @@ export class Game {
       🌸☀️🍂❄️ <b>SEASONS!</b> Every 2 days the season changes: pink blossoms in spring, orange and red leaves in fall, and SNOW covering everything in winter. Look at the clock to see the season<br>
       🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
       🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket<br>
+      🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
       🎟️ <b>CARNIVAL TOKENS!</b> Every carnival game (and the horse race) gives you 1, 5, 10 or 20 tokens: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
@@ -4816,7 +4817,12 @@ export class Game {
 
   // --- Chatting: talking to someone pops up 3 or 4 speech bubbles, one after another ---
 
-  private chat?: { npc: Npc; lines: string[]; start: number; shown: number; el: HTMLDivElement };
+  private chat?: {
+    npc: Npc; lines: string[]; start: number; shown: number; el: HTMLDivElement;
+    /** Some people ask you something: you pick your answer from the buttons. */
+    question?: { q: string; answers: Array<[string, string]> };
+    optionsShown?: boolean; replyAt?: number; reply?: string; closeAt?: number;
+  };
   private static readonly CHAT_HELLO = ["Oh, hi there!", "Hello, traveler!", "Hey! Good to see you!", "Well hello!", "Hi hi hi!", "Oh! You startled me. Hello!"];
   private static readonly CHAT_BYE = ["See you around!", "Take care out there!", "Bye for now!", "Come back and chat again soon!", "Have a great adventure!", "Off you go, hero!"];
   private static readonly CHAT_TIPS = [
@@ -4834,15 +4840,36 @@ export class Game {
     "Chests have a TAKE EVERYTHING button now. So handy!",
   ];
 
+  /** Questions people ask you. Each answer is [what you say, what they say back]. */
+  private static readonly CHAT_QUESTIONS: Array<{ q: string; answers: Array<[string, string]> }> = [
+    { q: "Do you like living on the islands?", answers: [["I love it here!", "Me too! There's nowhere better."], ["It's okay.", "Just okay? Go explore more, you'll love it!"], ["I miss home sometimes.", "Aww. Well, you have friends here now!"]] },
+    { q: "Have you fought any monsters today?", answers: [["Yes, LOTS!", "Wow! You're so brave!"], ["Not yet.", "Be careful when you do. Bring potions!"], ["I run away from them!", "Ha ha! Smart. Rolling with Q helps too!"]] },
+    { q: "What's your favorite thing to do?", answers: [["Fishing 🎣", "Fishing is so relaxing. Try putting fish in an aquarium!"], ["Exploring 🗺", "There are SO many islands. Have you found them all?"], ["Fighting ⚔️", "A real warrior! The Endless Cave is the place for you."]] },
+    { q: "Have you been to Carnival Isle?", answers: [["Yes, it's awesome!", "I know! Did you ring the Strongman bell?"], ["Not yet.", "You have to go! Press J to warp there."], ["What's that?", "A whole island of games and treats! Press J to warp there."]] },
+    { q: "Want to hear a joke?", answers: [["Yes please!", "Why did the skeleton not fight the goblin? He didn't have the GUTS! Ha ha!"], ["Sure!", "What do you call a sleeping dinosaur? A dino-SNORE! Hee hee!"], ["No thanks.", "Okay, okay. Maybe next time!"]] },
+    { q: "Which season do you like best?", answers: [["Spring 🌸", "Me too! The pink trees are so pretty."], ["Summer ☀️", "Sunny days are the best!"], ["Fall 🍂", "The orange leaves are lovely."], ["Winter ❄️", "I love the snow! Brrr!"]] },
+    { q: "Are you a real hero?", answers: [["Yes, I am!", "I knew it! Everyone's talking about you."], ["I'm trying to be!", "Keep going, you're doing great!"], ["Maybe...", "Well, I think you are!"]] },
+    { q: "What should I have for dinner?", answers: [["Pizza 🍕", "Ooh, good idea! The carnival has some."], ["Fish 🐟", "Fresh from the sea! Yum."], ["Golden apples 🍏", "Ha! Those are too fancy for dinner!"]] },
+    { q: "Do you like my outfit?", answers: [["It looks great!", "Aww, thank you! You're so kind."], ["So colorful!", "Thanks! Colorful is my favorite."], ["I like mine better.", "Ha ha, yours IS pretty cool."]] },
+    { q: "Is it scary out at night?", answers: [["Not for me!", "Wow, you're so brave!"], ["A little bit.", "Me too. Stay near the lights!"], ["I play the ocarina to make it morning!", "Ooh, clever! I wish I could do that."]] },
+    { q: "Have you ever flown on the griffin?", answers: [["Yes! It's amazing!", "I'm too scared to try. You're so cool!"], ["Not yet.", "Its perch is near the Starter Village. Press E by it!"], ["There's a griffin?!", "Yes! Near the Starter Village. Go find it!"]] },
+    { q: "What's your favorite animal?", answers: [["Horses 🐎", "Horses are great! Try the horse race!"], ["Fish 🐠", "So pretty! Did you know you can dive with Y?"], ["Dragons 🐉", "Dragons?! I hope I never meet one!"]] },
+  ];
+
   private startChat(npc: Npc, first: string) {
     const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
     const night = getNightAmount() > 0.5;
     const hello = `${pick(Game.CHAT_HELLO)} ${night ? "It's dark out... be careful, monsters are about." : "What a lovely day, isn't it?"}`;
     const more = npc.lines.filter((l) => l !== first);
     const lines = [hello, first];
-    if (more.length && !npc.questId && Math.random() < 0.6) lines.push(pick(more));
-    lines.push(pick(Game.CHAT_TIPS));
-    if (lines.length < 4) lines.push(pick(Game.CHAT_BYE));
+    // About half the people ask you something; the rest just talk.
+    const question = !npc.questId && Math.random() < 0.5 ? pick(Game.CHAT_QUESTIONS) : undefined;
+    if (question) lines.push(question.q);
+    else {
+      if (more.length && !npc.questId && Math.random() < 0.6) lines.push(pick(more));
+      lines.push(pick(Game.CHAT_TIPS));
+      if (lines.length < 4) lines.push(pick(Game.CHAT_BYE));
+    }
     let el = this.chat?.el;
     if (!el) {
       el = document.createElement("div");
@@ -4850,11 +4877,57 @@ export class Game {
         position: "fixed", left: "50%", bottom: "150px", transform: "translateX(-50%)", zIndex: "40", pointerEvents: "none",
         display: "flex", flexDirection: "column", gap: "6px", width: "min(92vw, 560px)", fontFamily: "'Trebuchet MS', system-ui, sans-serif",
       });
+      for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
       document.body.appendChild(el);
     }
     el.replaceChildren();
     el.style.display = "flex";
-    this.chat = { npc, lines, start: this.now, shown: 0, el };
+    this.chat = { npc, lines, start: this.now, shown: 0, el, question };
+  }
+
+  /** One speech bubble: theirs on the left, yours (an answer you picked) on the right in blue. */
+  private chatBubble(c: NonNullable<Game["chat"]>, text: string, you: boolean, name?: string) {
+    const bubble = document.createElement("div");
+    bubble.innerHTML = `${name ? `<b style="color:${you ? "#2a5a9a" : "#b8741a"}">${name}</b><br>` : ""}💬 ${text.replace(/</g, "&lt;")}`;
+    Object.assign(bubble.style, {
+      background: you ? "rgba(225,240,255,.97)" : "rgba(255,250,235,.96)", color: "#2a1a0a", border: `3px solid ${you ? "#3a6ab8" : "#6b4a2a"}`, borderRadius: "14px",
+      padding: "8px 14px", fontSize: "15px", boxShadow: "0 3px 10px rgba(0,0,0,.35)", alignSelf: you ? "flex-end" : "flex-start",
+      maxWidth: "88%", opacity: "0", transform: "translateY(8px)", transition: "opacity .25s, transform .25s",
+    });
+    c.el.appendChild(bubble);
+    requestAnimationFrame(() => {
+      bubble.style.opacity = "1";
+      bubble.style.transform = "none";
+    });
+  }
+
+  /** The answer buttons, under their question. */
+  private showChatOptions(c: NonNullable<Game["chat"]>) {
+    const q = c.question!;
+    const bar = document.createElement("div");
+    Object.assign(bar.style, { display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "flex-end", pointerEvents: "auto" });
+    const hint = document.createElement("div");
+    hint.textContent = "Pick what you want to say:";
+    Object.assign(hint.style, { width: "100%", textAlign: "right", color: "#fff", fontSize: "12px", textShadow: "0 1px 3px #000" });
+    bar.appendChild(hint);
+    for (const [say, reply] of q.answers) {
+      const b = document.createElement("button");
+      b.textContent = say;
+      Object.assign(b.style, {
+        padding: "7px 12px", borderRadius: "12px", border: "2px solid #3a6ab8", background: "#e1f0ff", color: "#1a2a4a",
+        fontWeight: "700", fontSize: "14px", cursor: "pointer", fontFamily: "inherit",
+      });
+      b.addEventListener("click", () => {
+        if (this.chat !== c || c.reply) return;
+        bar.remove();
+        this.chatBubble(c, say, true, "You");
+        c.reply = reply;
+        c.replyAt = this.now + 1000;
+        playPop();
+      });
+      bar.appendChild(b);
+    }
+    c.el.appendChild(bar);
   }
 
   /** Bubbles appear one by one; the chat closes when you walk away or after a while. */
@@ -4865,23 +4938,22 @@ export class Game {
     const want = Math.min(c.lines.length, 1 + Math.floor((this.now - c.start) / 1300));
     while (c.shown < want) {
       const i = c.shown++;
-      const bubble = document.createElement("div");
-      const name = i === 0 ? `<b style="color:#ffd27a">${c.npc.name}</b><br>` : "";
-      bubble.innerHTML = `${name}💬 ${c.lines[i].replace(/</g, "&lt;")}`;
-      Object.assign(bubble.style, {
-        background: "rgba(255,250,235,.96)", color: "#2a1a0a", border: "3px solid #6b4a2a", borderRadius: "14px",
-        padding: "8px 14px", fontSize: "15px", boxShadow: "0 3px 10px rgba(0,0,0,.35)", alignSelf: i % 2 ? "flex-end" : "flex-start",
-        maxWidth: "88%", opacity: "0", transform: "translateY(8px)", transition: "opacity .25s, transform .25s",
-      });
-      c.el.appendChild(bubble);
-      requestAnimationFrame(() => {
-        bubble.style.opacity = "1";
-        bubble.style.transform = "none";
-      });
+      this.chatBubble(c, c.lines[i], false, i === 0 ? c.npc.name : undefined);
       if (i > 0) playPop();
     }
+    if (c.question && !c.optionsShown && c.shown >= c.lines.length) {
+      c.optionsShown = true;
+      this.showChatOptions(c);
+    }
+    if (c.replyAt && this.now >= c.replyAt) {
+      c.replyAt = undefined;
+      this.chatBubble(c, c.reply!, false);
+      playPop();
+      c.closeAt = this.now + 4500;
+    }
     const away = distance(p.pos.x, p.pos.z, c.npc.pos.x, c.npc.pos.z) > 3.2 || this.area !== "world";
-    if (away || this.now - c.start > 1300 * c.lines.length + 5000) {
+    const timedOut = c.closeAt ? this.now > c.closeAt : c.question ? this.now - c.start > 30_000 : this.now - c.start > 1300 * c.lines.length + 5000;
+    if (away || timedOut) {
       c.el.style.display = "none";
       c.el.replaceChildren();
       this.chat = undefined;
