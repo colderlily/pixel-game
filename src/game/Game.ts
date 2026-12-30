@@ -2965,7 +2965,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-29x";
+    const VERSION = "2026-12-29y";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2975,6 +2975,9 @@ export class Game {
       boxShadow: "0 10px 40px rgba(0,0,0,.6)", maxWidth: "min(560px,90vw)", maxHeight: "78vh", overflow: "auto", textAlign: "left",
     });
     card.innerHTML = `<div style="font-size:26px;font-weight:900;color:#ffe08a;text-align:center">🎉 NEW UPDATE! 🎉</div>
+      🌸☀️🍂❄️ <b>SEASONS!</b> Every 2 days the season changes: pink blossoms in spring, orange and red leaves in fall, and SNOW covering everything in winter. Look at the clock to see the season<br>
+      🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
+      🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket, win more coins back!<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
       😲 <b>People react!</b> Swing your sword near someone and they flinch... keep doing it and they run away screaming<br>
@@ -7261,6 +7264,7 @@ export class Game {
     sign.position.set(fx, 3.4, fz + 0.6);
     this.worldGroup.add(sign);
     this.festival = { x: fx, z: fz, balloonBooth: { x: left.x, z: left.z + 1.6 }, raceBooth: { x: right.x, z: right.z + 1.6 } };
+    this.placeMiniGames(fx, fz);
     this.buildFerrisWheel(cx - 24, cz - 26);
     this.buildRaceTrack(cx + 26, cz - 2);
   }
@@ -7618,6 +7622,7 @@ export class Game {
     this.sendToFestival();
     if (this.updateHorseRace()) return;
     this.updateTents();
+    if (!this.festGame && this.updateMiniGames(attacking)) return;
     const g = this.festGame;
     if (!g) {
       this.festHudText(undefined);
@@ -7724,6 +7729,264 @@ export class Game {
       playQuestComplete();
       this.toast(`🏁 FINISHED in ${(ms / 1000).toFixed(1)} seconds! +${coins} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
     }
+  }
+
+  // --- More carnival games: Whack-a-Mole, Apple Catch and the Strongman bell (5 coins a ticket) ---
+
+  private static readonly MINI_PRICE = 5;
+  private miniBooths: Array<{ kind: "moles" | "apples" | "strong"; x: number; z: number }> = [];
+  private moleHoles: Array<{ x: number; z: number; mole: THREE.Group }> = [];
+  private strongTower?: { x: number; z: number; puck: THREE.Mesh; bell: THREE.Mesh };
+  private miniGame?:
+    | { kind: "moles"; until: number; score: number; up: Map<number, { until: number; gold: boolean }>; nextAt: number }
+    | { kind: "apples"; until: number; score: number; nextAt: number; apples: Array<{ ball: THREE.Mesh; ring: THREE.Mesh; x: number; z: number; start: number; type: "red" | "gold" | "rotten" }> }
+    | { kind: "strong"; tries: number; best: number; aimStart: number; flyStart: number; power: number; dinged: boolean };
+
+  private static readonly MINI_INFO = {
+    moles: { label: "🐹 WHACK-A-MOLE", color: 0x8a5a32, best: "greenmeadowMoleBest", what: "whack the moles with your sword (SPACE) for 30 seconds" },
+    apples: { label: "🍎 APPLE CATCH", color: 0xd8302a, best: "greenmeadowAppleBest", what: "walk under the falling apples to catch them (not the brown rotten ones!)" },
+    strong: { label: "🔔 STRONGMAN", color: 0xc84a2a, best: "greenmeadowStrongBest", what: "press F when the power bar is FULL to ring the bell (3 tries)" },
+  } as const;
+
+  private placeMiniGames(fx: number, fz: number) {
+    const spots: Array<["moles" | "apples" | "strong", number, number]> = [["moles", fx - 12, fz], ["apples", fx + 12, fz], ["strong", fx, fz + 9]];
+    for (const [kind, x, z] of spots) {
+      if (!isIslandTile(Math.floor(x), Math.floor(z)) || isWaterTile(Math.floor(x), Math.floor(z))) continue;
+      const info = Game.MINI_INFO[kind];
+      this.buildBooth(x, z, info.label, info.color);
+      this.miniBooths.push({ kind, x, z: z + 1.6 });
+      if (kind === "moles") {
+        // 9 holes in front of the booth, each with a mole hiding inside.
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+          const hx = x + (c - 1) * 1.4;
+          const hz = z + 3.4 + r * 1.4;
+          const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.06, 16), mat(0x2a1a0e));
+          hole.position.set(hx, 0.03, hz);
+          this.worldGroup.add(hole);
+          const dirt = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.08, 6, 16), mat(0x6b4a2e));
+          dirt.rotation.x = Math.PI / 2;
+          dirt.position.set(hx, 0.05, hz);
+          this.worldGroup.add(dirt);
+          const mole = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), mat(0x7a5236));
+          body.scale.y = 1.3;
+          mole.add(body);
+          const nose = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), mat(0xff8aa0));
+          nose.position.set(0, 0.12, 0.28);
+          mole.add(nose);
+          for (const ex of [-0.1, 0.1]) {
+            const eye = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), mat(0x111111));
+            eye.position.set(ex, 0.24, 0.25);
+            mole.add(eye);
+          }
+          mole.position.set(hx, -0.5, hz);
+          mole.visible = false;
+          this.worldGroup.add(mole);
+          this.moleHoles.push({ x: hx, z: hz, mole });
+        }
+      } else if (kind === "strong") {
+        // A tall tower with a bell on top, and a puck that flies up it.
+        const tx = x + 2.1;
+        const tz = z + 0.9;
+        this.worldGroup.add(Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.2, 0.9), mat(0x6b4226)), tx, 0.1, tz));
+        this.worldGroup.add(Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.28, 5, 0.18), mat(0xf4f0e8)), tx, 2.6, tz));
+        const marks = [0x5ad85a, 0x9ae84a, 0xe8d83a, 0xffa83a, 0xff4a3a];
+        marks.forEach((c, i) => this.worldGroup.add(Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.9, 0.04), mat(c)), tx, 0.7 + i * 0.95, tz + 0.1)));
+        const bell = Game.placed(new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 10, 0, Math.PI * 2, 0, Math.PI / 1.6), mat(0xffc83a, { metalness: 0.7, roughness: 0.3 })), tx, 5.45, tz);
+        this.worldGroup.add(bell);
+        const puck = Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.3), mat(0xe8302a)), tx, 0.35, tz + 0.14);
+        this.worldGroup.add(puck);
+        this.collision.add(tx, tz, 0.9, 0.9);
+        this.strongTower = { x: tx, z: tz, puck, bell };
+      }
+    }
+  }
+
+  /** Runs the new carnival games. True while one is going (or you're standing at one of their booths). */
+  private updateMiniGames(attacking: boolean): boolean {
+    const p = this.player;
+    const now = this.now;
+    const g = this.miniGame;
+    if (!g) {
+      if (p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
+      const booth = this.miniBooths.find((b) => distance(p.pos.x, p.pos.z, b.x, b.z) < 1.6);
+      if (!booth) return false;
+      const info = Game.MINI_INFO[booth.kind];
+      const best = Number(localStorage.getItem(info.best) ?? "0");
+      const coins = getCoins(this.registry.get("coins"));
+      this.setMessage(`${info.label}: ${info.what}! ${Game.MINI_PRICE} coins to play, press F (you have ${coins}).${best ? ` Best: ${best}` : ""}`, 300);
+      if (!this.input.justPressed("KeyF")) return true;
+      this.input.consume("KeyF");
+      if (coins < Game.MINI_PRICE) {
+        this.setMessage(`You need ${Game.MINI_PRICE} coins to play.`, 2000);
+        return true;
+      }
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.MINI_PRICE));
+      playQuestComplete();
+      if (booth.kind === "moles") this.miniGame = { kind: "moles", until: now + 30_000, score: 0, up: new Map(), nextAt: now + 800 };
+      else if (booth.kind === "apples") this.miniGame = { kind: "apples", until: now + 30_000, score: 0, nextAt: now + 600, apples: [] };
+      else this.miniGame = { kind: "strong", tries: 3, best: 0, aimStart: now, flyStart: 0, power: 0, dinged: false };
+      this.toast(booth.kind === "moles" ? "🐹 GO! Whack the moles when they pop up!" : booth.kind === "apples" ? "🍎 GO! Catch the apples! Gold ones are worth 3!" : "🔔 Watch the power bar and press F when it's FULL!", 2500, "#ffe08a");
+      return true;
+    }
+    if (g.kind === "moles") this.updateMoles(g, attacking);
+    else if (g.kind === "apples") this.updateApples(g);
+    else this.updateStrongman(g);
+    return true;
+  }
+
+  private finishMiniGame(kind: "moles" | "apples" | "strong", score: number, coins: number, extra = "") {
+    const info = Game.MINI_INFO[kind];
+    const best = Number(localStorage.getItem(info.best) ?? "0");
+    const record = score > best;
+    if (record) localStorage.setItem(info.best, String(score));
+    const won = coins * this.coinBoost();
+    if (won > 0) this.registry.set("coins", changeCoins(this.registry.get("coins"), won));
+    this.miniGame = undefined;
+    this.festHudText(undefined);
+    playQuestComplete();
+    this.toast(`${info.label}: ${extra}score ${score}! +${won} coins!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+  }
+
+  private updateMoles(g: Extract<NonNullable<Game["miniGame"]>, { kind: "moles" }>, attacking: boolean) {
+    const now = this.now;
+    const p = this.player;
+    // Pop a new mole up in an empty hole every so often (faster near the end).
+    if (now >= g.nextAt) {
+      g.nextAt = now + (g.until - now < 10_000 ? 420 : 620);
+      const free = this.moleHoles.map((_, i) => i).filter((i) => !g.up.has(i));
+      if (free.length) g.up.set(free[Math.floor(Math.random() * free.length)], { until: now + 800 + Math.random() * 400, gold: Math.random() < 0.12 });
+    }
+    this.moleHoles.forEach((h, i) => {
+      const up = g.up.get(i);
+      if (up && now > up.until) g.up.delete(i);
+      const target = g.up.has(i) ? 0.1 : -0.5;
+      h.mole.position.y += (target - h.mole.position.y) * 0.35;
+      h.mole.visible = h.mole.position.y > -0.45;
+      const body = h.mole.children[0] as THREE.Mesh;
+      body.material = mat(up?.gold ? 0xffd23a : 0x7a5236, up?.gold ? { emissive: 0x806010 } : {});
+    });
+    if (attacking) {
+      const hx = p.pos.x + p.facing.x * 0.8;
+      const hz = p.pos.z + p.facing.z * 0.8;
+      for (const [i, up] of [...g.up]) {
+        const h = this.moleHoles[i];
+        if (distance(hx, hz, h.x, h.z) > 1.0) continue;
+        g.up.delete(i);
+        g.score += up.gold ? 3 : 1;
+        this.juice.burst(this.worldScene, h.x, 0.5, h.z, up.gold ? [0xffd23a, 0xffffff] : [0x7a5236, 0xffffff], 10, 2.5, 0.18, 2);
+        this.floatText(up.gold ? "+3!" : "BONK! +1", h.x, 1.4, h.z, up.gold ? "#ffe08a" : "#ffffff");
+        playHit();
+      }
+    }
+    const left = Math.max(0, Math.ceil((g.until - now) / 1000));
+    this.festHudText(`🐹 WHACK-A-MOLE · ⏱ ${left}s · Score: ${g.score}`);
+    if (now >= g.until || p.isDead) {
+      g.up.clear();
+      for (const h of this.moleHoles) {
+        h.mole.position.y = -0.5;
+        h.mole.visible = false;
+      }
+      this.finishMiniGame("moles", g.score, g.score * 2, "");
+    }
+  }
+
+  private updateApples(g: Extract<NonNullable<Game["miniGame"]>, { kind: "apples" }>) {
+    const now = this.now;
+    const p = this.player;
+    const booth = this.miniBooths.find((b) => b.kind === "apples")!;
+    const cx = booth.x;
+    const cz = booth.z + 3.8;
+    const FALL = 1500;
+    if (now >= g.nextAt && now < g.until - FALL) {
+      g.nextAt = now + (g.until - now < 12_000 ? 380 : 520);
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 4;
+      const x = cx + Math.cos(a) * r;
+      const z = cz + Math.sin(a) * r;
+      const roll = Math.random();
+      const type = roll < 0.12 ? "gold" : roll < 0.3 ? "rotten" : "red";
+      const color = type === "gold" ? 0xffd23a : type === "rotten" ? 0x6a4a2a : 0xe8302a;
+      const ball = Game.placed(new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), mat(color, type === "gold" ? { emissive: 0x806010 } : {})), x, 9, z);
+      const ring = Game.placed(new THREE.Mesh(new THREE.RingGeometry(0.4, 0.55, 20), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false })), x, 0.06, z);
+      ring.rotation.x = -Math.PI / 2;
+      this.worldGroup.add(ball, ring);
+      g.apples.push({ ball, ring, x, z, start: now, type });
+    }
+    g.apples = g.apples.filter((a) => {
+      const t = (now - a.start) / FALL;
+      a.ball.position.y = 9 * (1 - t * t) + 0.2;
+      a.ring.scale.setScalar(1.4 - t * 0.6);
+      if (t < 1) return true;
+      this.worldGroup.remove(a.ball, a.ring);
+      if (distance(p.pos.x, p.pos.z, a.x, a.z) < 0.95) {
+        const pts = a.type === "gold" ? 3 : a.type === "rotten" ? -2 : 1;
+        g.score = Math.max(0, g.score + pts);
+        this.floatText(pts > 0 ? `+${pts}` : "Yuck! -2", a.x, 2, a.z, pts > 0 ? "#ffe08a" : "#c89a6a");
+        if (pts > 0) playPop(a.type === "gold");
+        else playHit();
+        this.juice.burst(this.worldScene, a.x, 1, a.z, pts > 0 ? [0xe8302a, 0xffffff] : [0x6a4a2a], 8, 2, 0.15, 2);
+      }
+      return false;
+    });
+    const left = Math.max(0, Math.ceil((g.until - now) / 1000));
+    this.festHudText(`🍎 APPLE CATCH · ⏱ ${left}s · Score: ${g.score}`);
+    if (now >= g.until || p.isDead) {
+      for (const a of g.apples) this.worldGroup.remove(a.ball, a.ring);
+      g.apples = [];
+      this.finishMiniGame("apples", g.score, g.score * 2);
+    }
+  }
+
+  private updateStrongman(g: Extract<NonNullable<Game["miniGame"]>, { kind: "strong" }>) {
+    const now = this.now;
+    const tower = this.strongTower;
+    if (!tower) {
+      this.miniGame = undefined;
+      return;
+    }
+    const TOP = 5.0;
+    if (!g.flyStart) {
+      // The power bar goes up and down: press F at the top!
+      const t = ((now - g.aimStart) / 900) % 2;
+      const power = t < 1 ? t : 2 - t;
+      const bars = Math.round(power * 20);
+      const color = power > 0.93 ? "#ff4a3a" : power > 0.7 ? "#ffa83a" : "#5ad85a";
+      this.festHudText(`🔔 STRONGMAN · Tries left: ${g.tries} · Best: ${Math.round(g.best * 100)}<br><span style="color:${color};letter-spacing:-1px">${"█".repeat(bars)}</span><span style="opacity:.3">${"█".repeat(20 - bars)}</span><br><span style="font-size:12px">Press F when it's FULL!</span>`);
+      if (this.input.justPressed("KeyF")) {
+        this.input.consume("KeyF");
+        g.power = power;
+        g.flyStart = now;
+        g.dinged = false;
+        playHit();
+      }
+      return;
+    }
+    // The puck flies up the tower, then slides back down.
+    const height = g.power * TOP;
+    const t = (now - g.flyStart) / 1000;
+    const up = Math.min(1, t / 0.55);
+    const y = t < 0.85 ? height * (1 - (1 - up) * (1 - up)) : height * Math.max(0, 1 - (t - 0.85) / 0.6);
+    tower.puck.position.y = 0.35 + y;
+    if (t >= 0.55 && !g.dinged) {
+      g.dinged = true;
+      if (g.power > 0.93) {
+        playQuestComplete();
+        this.juice.burst(this.worldScene, tower.x, 5.6, tower.z, [0xffd23a, 0xffffff, 0xff4a3a], 20, 4, 0.22, 2);
+        this.floatText("🔔 DING DING!", tower.x, 6.3, tower.z, "#ffe08a", 1500);
+      } else this.floatText(`${Math.round(g.power * 100)}!`, tower.x, 0.6 + height, tower.z, "#ffffff");
+    }
+    tower.bell.rotation.z = g.power > 0.93 && t > 0.55 && t < 1.5 ? Math.sin(t * 30) * 0.3 : 0;
+    if (t < 1.5) return;
+    g.best = Math.max(g.best, g.power);
+    g.tries--;
+    g.flyStart = 0;
+    g.aimStart = now;
+    tower.puck.position.y = 0.35;
+    if (g.tries > 0) return;
+    const score = Math.round(g.best * 100);
+    const rang = g.best > 0.93;
+    this.finishMiniGame("strong", score, rang ? 30 : Math.round(g.best * 14), rang ? "You RANG THE BELL! " : "");
   }
 
   /** Lay out 8 rings in a big loop around the festival, on open ground. */
