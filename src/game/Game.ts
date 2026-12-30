@@ -2474,7 +2474,7 @@ export class Game {
     // A big hit freezes the action for a split second (the sparks and camera keep going).
     const frozen = this.juice.frozen(dt * 1000);
     if (frozen) this.player.clearAttackRequest();
-    else if (!this.busy && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
+    else if (!this.busy && !this.updateAppleArcade(dt) && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.juice.update(dt);
@@ -2972,7 +2972,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30h";
+    const VERSION = "2026-12-30i";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2986,13 +2986,14 @@ export class Game {
       🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
       🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket<br>
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
-      🎟️ <b>CARNIVAL TOKS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 toks: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
-      🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 toks to play, and you win prizes like golden apples, diamonds and potions<br>
+      🍎 <b>NEW APPLE CATCH!</b> It's a 2D game now: move your basket with the arrow keys or the mouse, catch 20 apples to win 20 tickets, and watch out for the moldy ones (3 lives!)<br>
+      🎟️ <b>CARNIVAL TICKETS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 tickets: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
+      🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 tickets to play, and you win prizes like golden apples, diamonds and potions<br>
       🎪 <b>Carnival in the MIDDLE of the island</b>, and every tent says its game on the front. NEW tent games: 🧠 Memory Game (copy the colors) and ⚡ Quick Draw (press F when the light turns green)!<br>
       🎁 <b>LOTS more prizes</b> at the Prize Counter: gems, star shards, mithril, mystery furniture and MEGA fireworks. The mini map hides while you shop<br>
       🗺️ <b>Carnival games on the map!</b> Press M or O to see every game, the prize counter and the horse race<br>
       🌉 <b>Bridge</b> from Carnival Isle to Derby Downs! Fans now cheer from up on the bleachers, and the hay fences are smaller<br>
-      🛋️ <b>WIN FURNITURE!</b> Do REALLY well (get 20 toks) in a carnival game or the horse race and you win a free piece of furniture for your house<br>
+      🛋️ <b>WIN FURNITURE!</b> Do REALLY well (get 20 tickets) in a carnival game or the horse race and you win a free piece of furniture for your house<br>
       🐎 <b>DERBY DOWNS!</b> The horse race has its OWN island now (warp with J, 🐎 stone)! The track is HUGE, the fences keep you on it, and the 🌾 hay fences slow your horse right down. Go round them!<br>
       💬 <b>Talking bar!</b> What people say types out in a bar at the bottom. Press B to make them talk faster, and B again for what they say next<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
@@ -4854,7 +4855,7 @@ export class Game {
     "When a monster's eyes start glowing, it's about to LUNGE. Roll away with Q!",
     "Make a wish when you see a shooting star!",
     "The Endless Cave goes down, and down, and down... how deep can you go?",
-    "Every carnival tent has a game! 10 toks to play, and you win a prize!",
+    "Every carnival tent has a game! 10 tickets to play, and you win a prize!",
     "Chests have a TAKE EVERYTHING button now. So handy!",
   ];
 
@@ -7658,11 +7659,11 @@ export class Game {
     this.giveTokens(tokens);
     playQuestComplete();
     this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0xff4a4a, 0x4ab8ff, 0x5ad85a], 30, 4, 0.22, 3);
-    this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TOKS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
+    this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TICKETS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
     return true;
   }
 
-  // --- Tent games: every carnival tent is a little game. 10 toks to play, and you win a prize ---
+  // --- Tent games: every carnival tent is a little game. 10 tickets to play, and you win a prize ---
 
   private static readonly TENT_PRICE = 10;
   private tentGame?: {
@@ -7818,11 +7819,11 @@ export class Game {
     const kind = Game.tentKind(tent.label);
     const toks = this.getTokens();
     const what = kind === "mash" ? "EATING CONTEST: press F super fast" : kind === "pick" ? "PICK A BOX: one has a big prize" : kind === "simon" ? "MEMORY GAME: copy the colors in order" : kind === "quick" ? "QUICK DRAW: press F the moment the light turns green" : "AIM: press F when the marker is in the middle";
-    this.setMessage(`${tent.label} · ${what}! ${Game.TENT_PRICE} 🎟️ toks to play, win a prize! Press F (you have ${toks} toks).`, 300);
+    this.setMessage(`${tent.label} · ${what}! ${Game.TENT_PRICE} 🎟️ tickets to play, win a prize! Press F (you have ${toks} tickets).`, 300);
     if (!this.input.justPressed("KeyF")) return true;
     this.input.consume("KeyF");
     if (toks < Game.TENT_PRICE) {
-      this.setMessage(`You need ${Game.TENT_PRICE} 🎟️ toks to play. Win toks at the Balloon Pop, Ring Race, Whack-a-Mole, Apple Catch, Strongman and Horse Race!`, 3500);
+      this.setMessage(`You need ${Game.TENT_PRICE} 🎟️ tickets to play. Win tickets at the Balloon Pop, Ring Race, Whack-a-Mole, Apple Catch, Strongman and Horse Race!`, 3500);
       return true;
     }
     localStorage.setItem(Game.TOKEN_KEY, String(toks - Game.TENT_PRICE));
@@ -8030,7 +8031,7 @@ export class Game {
     if (this.carnivalTents.length) {
       const xs = this.carnivalTents.map((t) => t.x);
       const zs = this.carnivalTents.map((t) => t.z);
-      marks.push({ emoji: "", name: "🎪 TENT GAMES (10 toks)", x: (Math.min(...xs) + Math.max(...xs)) / 2, z: Math.min(...zs) - 6.5 });
+      marks.push({ emoji: "", name: "🎪 TENT GAMES (10 tickets)", x: (Math.min(...xs) + Math.max(...xs)) / 2, z: Math.min(...zs) - 6.5 });
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
@@ -8152,7 +8153,7 @@ export class Game {
         this.festGame = undefined;
         this.festHudText(undefined);
         playQuestComplete();
-        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${tokens} 🎟️ toks!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${tokens} 🎟️ tickets!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
       }
       return;
     }
@@ -8188,7 +8189,7 @@ export class Game {
       const tokens = sec < 20 ? 20 : sec < 28 ? 10 : sec < 36 ? 5 : 1;
       this.giveTokens(tokens);
       playQuestComplete();
-      this.toast(`🏁 FINISHED in ${sec.toFixed(1)} seconds! +${tokens} 🎟️ toks!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+      this.toast(`🏁 FINISHED in ${sec.toFixed(1)} seconds! +${tokens} 🎟️ tickets!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
     }
   }
 
@@ -8205,7 +8206,7 @@ export class Game {
 
   private static readonly MINI_INFO = {
     moles: { label: "🐹 WHACK-A-MOLE", color: 0x8a5a32, best: "greenmeadowMoleBest", what: "whack the moles with your sword (SPACE) for 30 seconds" },
-    apples: { label: "🍎 APPLE CATCH", color: 0xd8302a, best: "greenmeadowAppleBest", what: "walk under the falling apples to catch them (not the brown rotten ones!)" },
+    apples: { label: "🍎 APPLE CATCH", color: 0xd8302a, best: "greenmeadowAppleBest", what: "hold the basket and catch 20 falling apples. You have 3 lives, and moldy apples take one away" },
     strong: { label: "🔔 STRONGMAN", color: 0xc84a2a, best: "greenmeadowStrongBest", what: "press F when the power bar is FULL to ring the bell (3 tries)" },
   } as const;
 
@@ -8309,7 +8310,7 @@ export class Game {
     const p = this.player;
     this.floatText(`+${n} 🎟️`, p.pos.x, 2.8, p.pos.z, n >= 20 ? "#ffd23a" : "#ffe8a8", 2200);
     if (n >= 10) this.juice.burst(this.worldScene, p.pos.x, 2.4, p.pos.z, [0xffd23a, 0xff8ae8, 0x4ab8ff], n >= 20 ? 28 : 16, 3.5, 0.2, 2);
-    window.setTimeout(() => this.toast(`🎟️ You have ${this.getTokens()} toks! Trade them at the 🎁 PRIZE COUNTER.`, 3500, "#ffe8a8"), 5200);
+    window.setTimeout(() => this.toast(`🎟️ You have ${this.getTokens()} tickets! Trade them at the 🎁 PRIZE COUNTER.`, 3500, "#ffe8a8"), 5200);
   }
 
   /** The Prize Counter: F opens a list of prizes you can click to buy with tokens. True while you're there. */
@@ -8320,7 +8321,7 @@ export class Game {
     const d = distance(p.pos.x, p.pos.z, b.x, b.z);
     if (this.prizeEl && this.prizeEl.style.display !== "none" && (d > 3 || p.isDead || this.area !== "world")) this.prizeEl.style.display = "none";
     if (d >= 1.6 || this.miniGame || p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
-    this.setMessage(`🎁 PRIZE COUNTER: you have ${this.getTokens()} 🎟️ toks. Press F to see the prizes!`, 300);
+    this.setMessage(`🎁 PRIZE COUNTER: you have ${this.getTokens()} 🎟️ tickets. Press F to see the prizes!`, 300);
     if (this.input.justPressed("KeyF")) {
       this.input.consume("KeyF");
       this.prizeEl ??= this.buildPrizePanel();
@@ -8342,7 +8343,7 @@ export class Game {
     el.innerHTML = `<div style="font-weight:900;font-size:16px">🎁 PRIZE COUNTER</div>
       <div data-tokens style="font-size:14px;font-weight:700;color:#ffe08a;margin:3px 0 6px"></div>
       <div data-list style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px"></div>
-      <div style="font-size:11px;opacity:.75;margin-top:6px">Win toks at the carnival games! Press F to close</div>`;
+      <div style="font-size:11px;opacity:.75;margin-top:6px">Win tickets at the carnival games! Press F to close</div>`;
     const list = el.querySelector("[data-list]") as HTMLDivElement;
     Game.PRIZES.forEach((prize, i) => {
       const btn = document.createElement("button");
@@ -8360,7 +8361,7 @@ export class Game {
     const el = this.prizeEl;
     if (!el) return;
     const tokens = this.getTokens();
-    (el.querySelector("[data-tokens]") as HTMLElement).textContent = `You have ${tokens} 🎟️ toks`;
+    (el.querySelector("[data-tokens]") as HTMLElement).textContent = `You have ${tokens} 🎟️ tickets`;
     el.querySelectorAll<HTMLButtonElement>("[data-prize]").forEach((b) => {
       b.style.opacity = tokens >= Game.PRIZES[Number(b.dataset.prize)].cost ? "1" : "0.45";
     });
@@ -8370,7 +8371,7 @@ export class Game {
     const prize = Game.PRIZES[i];
     const tokens = this.getTokens();
     if (tokens < prize.cost) {
-      this.toast(`You need ${prize.cost} 🎟️ toks for that (you have ${tokens}). Play the carnival games to win more!`, 2500);
+      this.toast(`You need ${prize.cost} 🎟️ tickets for that (you have ${tokens}). Play the carnival games to win more!`, 2500);
       return;
     }
     localStorage.setItem(Game.TOKEN_KEY, String(tokens - prize.cost));
@@ -8399,6 +8400,220 @@ export class Game {
     });
   }
 
+  // --- Apple Catch is a 2D game: you hold a basket at the bottom of the screen and catch the falling apples ---
+
+  private static readonly ARCADE_GOAL = 20;
+  private arcade?: {
+    canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
+    basketX: number; mouseX?: number; lives: number; caught: number;
+    apples: Array<{ x: number; y: number; speed: number; type: "red" | "gold" | "moldy"; spin: number }>;
+    nextAt: number; start: number; endAt?: number; won?: boolean; flash: number; flashText: string; hurtAt: number;
+  };
+
+  private startAppleArcade() {
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", zIndex: "100000", cursor: "none" });
+    canvas.width = Math.round(window.innerWidth * Math.min(2, window.devicePixelRatio || 1));
+    canvas.height = Math.round(window.innerHeight * Math.min(2, window.devicePixelRatio || 1));
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) canvas.addEventListener(ev, (e) => e.stopPropagation());
+    const onMove = (e: PointerEvent) => {
+      if (this.arcade) this.arcade.mouseX = e.clientX / window.innerWidth;
+    };
+    canvas.addEventListener("pointermove", onMove);
+    document.body.appendChild(canvas);
+    this.arcade = { canvas, ctx: canvas.getContext("2d")!, basketX: 0.5, lives: 3, caught: 0, apples: [], nextAt: this.now + 1200, start: this.now, flash: 0, flashText: "", hurtAt: 0 };
+    this.player.clearAttackRequest();
+    playQuestComplete();
+  }
+
+  /** Runs the 2D Apple Catch while it's on (the rest of the game waits). */
+  private updateAppleArcade(dt: number): boolean {
+    const g = this.arcade;
+    if (!g) return false;
+    const now = this.now;
+    const input = this.input;
+    const { canvas, ctx } = g;
+    const W = canvas.width;
+    const H = canvas.height;
+    const playing = !g.endAt;
+    if (playing) {
+      // Move the basket: arrow keys or A/D, or the mouse.
+      const keys = (input.isDown("ArrowRight", "KeyD") ? 1 : 0) - (input.isDown("ArrowLeft", "KeyA") ? 1 : 0);
+      if (keys) {
+        g.basketX += keys * dt * 0.75;
+        g.mouseX = undefined;
+      } else if (g.mouseX !== undefined) g.basketX += (g.mouseX - g.basketX) * Math.min(1, dt * 14);
+      g.basketX = clamp(g.basketX, 0.07, 0.93);
+      if (input.justPressed("Escape")) {
+        g.lives = 0;
+        g.endAt = now + 1500;
+        g.won = false;
+      }
+      // New apples: slow at first, a little faster as you catch more.
+      if (now >= g.nextAt) {
+        g.nextAt = now + Math.max(650, 1300 - g.caught * 30);
+        const roll = Math.random();
+        const type = roll < 0.25 ? "moldy" : roll < 0.33 ? "gold" : "red";
+        g.apples.push({ x: 0.06 + Math.random() * 0.88, y: -0.05, speed: 0.13 + g.caught * 0.004 + Math.random() * 0.03, type, spin: Math.random() * 6 });
+      }
+      const basketTop = 0.86;
+      g.apples = g.apples.filter((a) => {
+        a.y += a.speed * dt;
+        a.spin += dt * 2;
+        if (a.y >= basketTop && a.y < basketTop + 0.05 && Math.abs(a.x - g.basketX) < 0.075) {
+          if (a.type === "moldy") {
+            g.lives--;
+            g.hurtAt = now;
+            g.flashText = "🤢 YUCK! A moldy apple!";
+            playHit();
+          } else {
+            g.caught = Math.min(Game.ARCADE_GOAL, g.caught + (a.type === "gold" ? 2 : 1));
+            g.flashText = a.type === "gold" ? "✨ GOLDEN APPLE! +2" : "";
+            playPop(a.type === "gold");
+          }
+          g.flash = now;
+          return false;
+        }
+        return a.y < 1.05;
+      });
+      if (g.lives <= 0 && !g.endAt) {
+        g.endAt = now + 2200;
+        g.won = false;
+      } else if (g.caught >= Game.ARCADE_GOAL && !g.endAt) {
+        g.endAt = now + 2200;
+        g.won = true;
+        playQuestComplete();
+      }
+    }
+
+    // Draw it: sky, an orchard of trees, grass, the apples, and your basket.
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#7ec8f0");
+    sky.addColorStop(1, "#d8f0ff");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(255,255,255,.8)";
+    for (let i = 0; i < 4; i++) {
+      const cx = ((i * 0.31 + now / 90000) % 1.2) * W - 0.1 * W;
+      const cy = (0.1 + (i % 2) * 0.08) * H;
+      for (const [dx, r] of [[0, 0.05], [0.05, 0.04], [-0.05, 0.035]]) {
+        ctx.beginPath();
+        ctx.arc(cx + dx * W, cy, r * H, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      const tx = (i + 0.5) / 6 * W;
+      ctx.fillStyle = "#7a5230";
+      ctx.fillRect(tx - 0.012 * W, 0.62 * H, 0.024 * W, 0.3 * H);
+      ctx.fillStyle = i % 2 ? "#3f9a45" : "#4aaa4e";
+      ctx.beginPath();
+      ctx.arc(tx, 0.6 * H, 0.09 * H, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#5ab84a";
+    ctx.fillRect(0, 0.9 * H, W, 0.1 * H);
+    const r = Math.min(W, H) * 0.028;
+    for (const a of g.apples) {
+      const x = a.x * W;
+      const y = a.y * H;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(a.spin) * 0.3);
+      ctx.fillStyle = a.type === "moldy" ? "#7a8a3a" : a.type === "gold" ? "#ffd23a" : "#e8302a";
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (a.type === "moldy") {
+        ctx.fillStyle = "#4a5a2a";
+        for (const [sx, sy, sr] of [[-0.4, -0.2, 0.25], [0.35, 0.3, 0.2], [0.1, -0.5, 0.15]]) {
+          ctx.beginPath();
+          ctx.arc(sx * r, sy * r, sr * r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = "rgba(255,255,255,.45)";
+        ctx.beginPath();
+        ctx.arc(-0.35 * r, -0.35 * r, 0.28 * r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#5a3a1a";
+      ctx.fillRect(-0.08 * r, -1.35 * r, 0.16 * r, 0.5 * r);
+      ctx.fillStyle = "#4ab84a";
+      ctx.beginPath();
+      ctx.ellipse(0.3 * r, -1.1 * r, 0.35 * r, 0.16 * r, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // The basket (you're holding it, just off the bottom of the screen).
+    const bx = g.basketX * W;
+    const bw = 0.15 * W;
+    const by = 0.86 * H;
+    const bh = 0.08 * H;
+    const shake = now - g.hurtAt < 300 ? Math.sin(now / 20) * 6 : 0;
+    ctx.save();
+    ctx.translate(bx + shake, by);
+    ctx.fillStyle = "#b8793a";
+    ctx.beginPath();
+    ctx.moveTo(-bw / 2, 0);
+    ctx.lineTo(bw / 2, 0);
+    ctx.lineTo(bw * 0.4, bh);
+    ctx.lineTo(-bw * 0.4, bh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#8a5426";
+    ctx.lineWidth = Math.max(2, H * 0.004);
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-bw / 2 + (bw * 0.1 * i) / 4, (bh * i) / 4);
+      ctx.lineTo(bw / 2 - (bw * 0.1 * i) / 4, (bh * i) / 4);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#d8a05a";
+    ctx.fillRect(-bw / 2 - 4, -H * 0.008, bw + 8, H * 0.016);
+    ctx.restore();
+    // Lives, apples caught, and messages.
+    const font = (px: number) => `900 ${Math.round(px)}px 'Trebuchet MS', system-ui, sans-serif`;
+    ctx.textBaseline = "top";
+    ctx.font = font(H * 0.05);
+    ctx.textAlign = "left";
+    ctx.fillText("❤️".repeat(Math.max(0, g.lives)) + "🖤".repeat(3 - Math.max(0, g.lives)), W * 0.02, H * 0.02);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#2a1a0a";
+    ctx.fillText(`🍎 ${g.caught} / ${Game.ARCADE_GOAL}`, W * 0.98, H * 0.02);
+    ctx.textAlign = "center";
+    ctx.font = font(H * 0.03);
+    ctx.fillStyle = "#2a3a4a";
+    ctx.fillText(playing ? "Catch the apples! Don't catch the 🤢 moldy ones! (← → or A D or the mouse · Esc to quit)" : "", W / 2, H * 0.03);
+    if (g.flashText && now - g.flash < 1100) {
+      ctx.font = font(H * 0.05);
+      ctx.fillStyle = g.flashText.startsWith("🤢") ? "#c8302a" : "#c89a1a";
+      ctx.fillText(g.flashText, W / 2, H * 0.4);
+    }
+    if (now - g.start < 2000 && playing) {
+      ctx.font = font(H * 0.08);
+      ctx.fillStyle = "#c8302a";
+      ctx.fillText("🍎 APPLE CATCH! 🍎", W / 2, H * 0.3);
+    }
+    if (g.endAt) {
+      ctx.fillStyle = "rgba(0,0,0,.45)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.font = font(H * 0.1);
+      ctx.fillStyle = g.won ? "#ffe08a" : "#ffffff";
+      ctx.fillText(g.won ? "🏆 YOU WIN! 🏆" : "💔 GAME OVER", W / 2, H * 0.35);
+      ctx.font = font(H * 0.045);
+      ctx.fillText(g.won ? "+20 🎟️ TICKETS!" : `You caught ${g.caught} apples`, W / 2, H * 0.5);
+      if (now >= g.endAt) {
+        canvas.remove();
+        this.arcade = undefined;
+        const tickets = g.won ? 20 : g.caught >= 14 ? 10 : g.caught >= 8 ? 5 : g.caught >= 3 ? 1 : 0;
+        this.finishMiniGame("apples", g.caught, tickets, g.won ? "YOU WON! " : "Game over! ");
+      }
+    }
+    this.player.clearAttackRequest();
+    return true;
+  }
+
   /** Runs the new carnival games. True while one is going (or you're standing at one of their booths). */
   private updateMiniGames(attacking: boolean): boolean {
     const p = this.player;
@@ -8413,7 +8628,7 @@ export class Game {
       const info = Game.MINI_INFO[booth.kind];
       const best = Number(localStorage.getItem(info.best) ?? "0");
       const coins = getCoins(this.registry.get("coins"));
-      this.setMessage(`${info.label}: ${info.what}! It costs ${Game.MINI_PRICE} coins. Win 1, 5, 10 or 20 🎟️ toks (the better you do, the more you get)! Press F (you have ${coins} coins).${best ? ` Best: ${best}` : ""}`, 300);
+      this.setMessage(`${info.label}: ${info.what}! It costs ${Game.MINI_PRICE} coins. Win 1, 5, 10 or 20 🎟️ tickets (the better you do, the more you get)! Press F (you have ${coins} coins).${best ? ` Best: ${best}` : ""}`, 300);
       if (!this.input.justPressed("KeyF")) return true;
       this.input.consume("KeyF");
       if (coins < Game.MINI_PRICE) {
@@ -8423,9 +8638,12 @@ export class Game {
       this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.MINI_PRICE));
       playQuestComplete();
       if (booth.kind === "moles") this.miniGame = { kind: "moles", until: now + 30_000, score: 0, up: new Map(), nextAt: now + 800 };
-      else if (booth.kind === "apples") this.miniGame = { kind: "apples", until: now + 30_000, score: 0, nextAt: now + 600, apples: [] };
+      else if (booth.kind === "apples") {
+        this.startAppleArcade();
+        return true;
+      }
       else this.miniGame = { kind: "strong", tries: 3, best: 0, aimStart: now, flyStart: 0, power: 0, dinged: false };
-      this.toast(booth.kind === "moles" ? "🐹 GO! Whack the moles when they pop up!" : booth.kind === "apples" ? "🍎 GO! Catch the apples! Gold ones are worth 3!" : "🔔 Watch the power bar and press F when it's FULL!", 2500, "#ffe08a");
+      this.toast(booth.kind === "moles" ? "🐹 GO! Whack the moles when they pop up!" : "🔔 Watch the power bar and press F when it's FULL!", 2500, "#ffe08a");
       return true;
     }
     if (g.kind === "moles") this.updateMoles(g, attacking);
@@ -8443,7 +8661,7 @@ export class Game {
     this.miniGame = undefined;
     this.festHudText(undefined);
     playQuestComplete();
-    this.toast(`${info.label}: ${extra}score ${score}! +${tokens} 🎟️ toks!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+    this.toast(`${info.label}: ${extra}score ${score}! +${tokens} 🎟️ tickets!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
   }
 
   private updateMoles(g: Extract<NonNullable<Game["miniGame"]>, { kind: "moles" }>, attacking: boolean) {
