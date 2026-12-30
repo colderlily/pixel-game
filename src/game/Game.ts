@@ -4990,8 +4990,10 @@ export class Game {
       lines.push(pick(Game.CHAT_TIPS));
       if (lines.length < 4) lines.push(pick(Game.CHAT_BYE));
     }
+    if (this.chat) this.chat.npc.talking = false;
     this.chat?.el.remove();
     setHudLineVisible("dialogue", false);
+    npc.talking = true;
     this.dialogueUntil = 0;
     this.messageUntil = 0;
     // One talking bar at the bottom of the screen: the words type out, B goes faster, then on to the next.
@@ -5208,6 +5210,7 @@ export class Game {
   }
 
   private closeChat() {
+    if (this.chat) this.chat.npc.talking = false;
     this.chat?.el.remove();
     this.chat = undefined;
   }

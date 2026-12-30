@@ -137,6 +137,8 @@ export class Npc {
   /** Walk over to (x, z) and hang around there for a while, then go home. */
   /** A friend hanging out with you: walk after this spot (set every frame), or undefined to go home. */
   follow?: { x: number; z: number; speed: number };
+  /** Talking with you: they stand still and look at you. */
+  talking = false;
 
   goVisit(x: number, z: number, until: number) {
     this.visit = { x, z, until };
@@ -280,6 +282,11 @@ export class Npc {
       const d = Math.hypot(dx, dz);
       const v = Math.min(this.follow.speed, d * 2.5);
       this.velocity = d > 1.8 ? { x: (dx / d) * v, z: (dz / d) * v } : { x: 0, z: 0 };
+      this.emote = undefined;
+      this.nextMove = now + 250;
+    }
+    if (this.talking) {
+      this.velocity = { x: 0, z: 0 };
       this.emote = undefined;
       this.nextMove = now + 250;
     }
