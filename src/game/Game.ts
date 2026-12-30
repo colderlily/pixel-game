@@ -3077,7 +3077,7 @@ export class Game {
       💬 <b>New talking boxes!</b> Every time someone says something new, the old box slides away and a brand new one pops up. Press B for the next one<br>
       🍎 <b>NEW APPLE CATCH!</b> It's a 2D game now: move your basket with the arrow keys or the mouse, catch 20 apples to win 20 tickets, and watch out for the moldy ones (3 lives!)<br>
       🎟️ <b>CARNIVAL TICKETS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 tickets: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
-      🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 tickets to play, and you win prizes like golden apples, diamonds and potions<br>
+      🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: bowling, hoops, ring toss, tug of war, dance off, quick draw, golden egg hunt and lots more. 10 tickets to play, and you win prizes like golden apples, diamonds and potions<br>
       🎪 <b>Carnival in the MIDDLE of the island</b>, and every tent says its game on the front. NEW tent games: 🧠 Memory Game (copy the colors) and ⚡ Quick Draw (press F when the light turns green)!<br>
       🎁 <b>LOTS more prizes</b> at the Prize Counter: gems, star shards, mithril, mystery furniture and MEGA fireworks. The mini map hides while you shop<br>
       🗺️ <b>Carnival games on the map!</b> Press M or O to see every game, the prize counter and the horse race<br>
@@ -7577,13 +7577,14 @@ export class Game {
     | { kind: "race"; until: number; start: number; rings: Array<{ mesh: THREE.Mesh; x: number; z: number }>; next: number };
   private festHud?: HTMLDivElement;
 
-  private static readonly TENT_NAMES: Array<[string, number]> = [
-    ["🍿 POPCORN", 0xe8403a], ["🍭 CANDY", 0xff8ae8], ["🎯 DARTS", 0x3a7ae8], ["🧸 TEDDY PRIZES", 0xb05aff], ["🍦 ICE CREAM", 0x5ad8d8],
-    ["🔮 FORTUNE TELLER", 0x7a2a8a], ["🎨 FACE PAINT", 0xffa83a], ["🥨 PRETZELS", 0xc8843a], ["🎩 MAGIC SHOW", 0x2a2a6a], ["🤹 JUGGLERS", 0xe8d83a],
-    ["🍎 CANDY APPLES", 0xd8302a], ["🐠 FISH PRIZES", 0x3ab8e8], ["🎪 BIG TOP", 0xe8403a], ["🥤 LEMONADE", 0xf8e85a], ["🧁 CUPCAKES", 0xff9ac8],
-    ["🎲 LUCKY DICE", 0x4a4ad8], ["🏹 ARCHERY", 0x5aa84a], ["🔔 STRONGMAN", 0xc84a2a], ["🎵 MUSIC", 0x8a5ad8], ["🍕 PIZZA", 0xe8843a],
-    ["🌭 HOT DOGS", 0xd85a3a], ["🎁 MYSTERY BOX", 0xe8c83a], ["🦄 RIDES", 0xd88ae8], ["🐸 FROG HOP", 0x5ad85a], ["🥥 COCONUT SHY", 0x8a6a3a],
-    ["🍩 DONUTS", 0xff8a9a], ["🪁 KITES", 0x3ad8a8], ["🎭 PUPPETS", 0xa83a5a], ["🧃 JUICE", 0xffa83a], ["🍫 CHOCOLATE", 0x6a3a1a],
+  /** The 30 tent games: name, tent color, and which kind of game it is. Only one is an eating game! */
+  private static readonly TENT_NAMES: Array<[string, number, "aim" | "mash" | "pick" | "simon" | "quick"]> = [
+    ["🎯 DARTS", 0x3a7ae8, "aim"], ["💪 TUG OF WAR", 0xc84a2a, "mash"], ["🔮 FORTUNE TELLER", 0x7a2a8a, "pick"], ["🎵 MUSIC MEMORY", 0x8a5ad8, "simon"], ["🤠 QUICK DRAW", 0xc8843a, "quick"],
+    ["🏹 ARCHERY", 0x5aa84a, "aim"], ["🎈 BALLOON PUMP", 0xff8ae8, "mash"], ["🎲 LUCKY DICE", 0x4a4ad8, "pick"], ["💃 DANCE OFF", 0xff5ab0, "simon"], ["🐸 FROG HOP", 0x5ad85a, "quick"],
+    ["🥥 COCONUT SHY", 0x8a6a3a, "aim"], ["🚴 BIKE RACE", 0x3ab8e8, "mash"], ["🎁 MYSTERY BOX", 0xe8c83a, "pick"], ["🥁 DRUMS", 0xa83a5a, "simon"], ["🐟 FISH GRAB", 0x3a9ae8, "quick"],
+    ["🎳 BOWLING", 0x2a2a6a, "aim"], ["🍕 PIZZA EATING", 0xe8843a, "mash"], ["🎩 MAGIC SHOW", 0x3a2a5a, "pick"], ["🎹 PIANO", 0x6a6a7a, "simon"], ["🏁 RACE START", 0xe8403a, "quick"],
+    ["🏀 HOOPS", 0xe8783a, "aim"], ["🔨 HAMMER SMASH", 0x8a5a32, "mash"], ["🥚 GOLDEN EGG HUNT", 0xf0d050, "pick"], ["🎨 COLOR MATCH", 0xffa83a, "simon"], ["⚡ LIGHTNING TAP", 0xe8d83a, "quick"],
+    ["⚽ PENALTY KICK", 0x4ab84a, "aim"], ["🪃 RING TOSS", 0xd88ae8, "aim"], ["🥏 FRISBEE THROW", 0x3ad8a8, "aim"], ["🧠 BRAIN GAME", 0xb05aff, "simon"], ["🐇 BUNNY CATCH", 0xf4b0c8, "quick"],
   ];
 
   /** The carnival is on its own island: Carnival Isle (warp there with the 🎡 stone). */
@@ -7604,15 +7605,14 @@ export class Game {
         // In the middle of the island, with a wide path down the center (where the bridge comes in).
         const x = col < 5 ? cx - 25.3 + col * 4.6 : cx + 6.9 + (col - 5) * 4.6;
         const z = cz - 18 + row * 7;
-        const [label, color] = Game.TENT_NAMES[k++ % Game.TENT_NAMES.length];
+        const [label, color, kind] = Game.TENT_NAMES[k++ % Game.TENT_NAMES.length];
         if (!roomFor(x, z)) continue;
         this.buildBooth(x, z, label, color);
         // What game it is, on the front of the counter.
-        const kind = Game.tentKind(label);
         const what = textSign(Game.TENT_GAME_NAMES[kind], 1.9, 0.3, "#ffe08a", "#2a1a0a");
         what.position.set(x, 0.55, z + 0.79);
         this.worldGroup.add(what);
-        this.carnivalTents.push({ x, z: z + 1.6, label });
+        this.carnivalTents.push({ x, z: z + 1.6, label, kind });
       }
     }
     // The plaza: Balloon Pop and Ring Race.
@@ -7680,7 +7680,7 @@ export class Game {
 
   // --- The Horse Race on Carnival Isle: 2 laps round a track full of hay bales, against the clock ---
 
-  private carnivalTents: Array<{ x: number; z: number; label: string }> = [];
+  private carnivalTents: Array<{ x: number; z: number; label: string; kind: "aim" | "mash" | "pick" | "simon" | "quick" }> = [];
   private track?: {
     x: number; z: number; a: number; b: number; width: number; stable: { x: number; z: number }; standsZ: number;
     /** Hay fences across part of the track: where they are round the oval (angle), and which side they block. */
@@ -7926,7 +7926,7 @@ export class Game {
 
   private static readonly TENT_PRICE = 10;
   private tentGame?: {
-    tent: { x: number; z: number; label: string };
+    tent: { x: number; z: number; label: string; kind: "aim" | "mash" | "pick" | "simon" | "quick" };
     kind: "aim" | "mash" | "pick" | "simon" | "quick";
     start: number;
     /** simon: the colors to copy, how many you've copied, and which round. quick: when the light goes green, and your best time. */
@@ -7938,15 +7938,8 @@ export class Game {
     el?: HTMLDivElement;
   };
 
-  /** Which kind of game a tent has: eating contests at food tents, pick-a-box at the luck tents, aim-and-throw at the rest. */
-  private static tentKind(label: string): "aim" | "mash" | "pick" | "simon" | "quick" {
-    if (/🍿|🍭|🍦|🥨|🍎|🥤|🧁|🍕|🌭|🍩|🧃|🍫/u.test(label)) return "mash";
-    if (/🎲|🎁|🔮|🎩/u.test(label)) return "pick";
-    if (/🎵|🎨|🎭/u.test(label)) return "simon";
-    if (/🐸|🦄|🪁|🤹/u.test(label)) return "quick";
-    return "aim";
-  }
-  private static readonly TENT_GAME_NAMES = { aim: "🎯 AIM GAME", mash: "😋 EATING CONTEST", pick: "🎁 PICK A BOX", simon: "🧠 MEMORY GAME", quick: "⚡ QUICK DRAW" } as const;
+  /** What each kind of tent game is called (shown on the front of the counter). */
+  private static readonly TENT_GAME_NAMES = { aim: "🎯 AIM GAME", mash: "💪 TAP FAST", pick: "🎁 PICK A BOX", simon: "🧠 MEMORY GAME", quick: "⚡ QUICK DRAW" } as const;
   private static readonly SIMON_COLORS = [["🟥", "#e8403a"], ["🟦", "#3a7ae8"], ["🟩", "#3aa85a"], ["🟨", "#e8c83a"]] as const;
 
   private static readonly TENT_PRIZES: Record<"great" | "good" | "ok" | "none", Array<{ name: string; item?: InventoryItemId; coins?: number }>> = {
@@ -8016,9 +8009,9 @@ export class Game {
         return true;
       }
       if (g.kind === "mash") {
-        // Eating contest: press F as fast as you can for 5 seconds!
+        // Tap fast (tug of war, balloon pump...): press F as fast as you can for 5 seconds!
         if (now < g.start) {
-          this.festHudText(`${g.tent.label} EATING CONTEST<br>Get ready... ${Math.ceil((g.start - now) / 1000)}`);
+          this.festHudText(`${g.tent.label}: tap F as fast as you can!<br>Get ready... ${Math.ceil((g.start - now) / 1000)}`);
           return true;
         }
         if (f) {
@@ -8026,7 +8019,7 @@ export class Game {
           if (g.presses % 3 === 0) playPop();
         }
         const left = Math.max(0, 5 - (now - g.start) / 1000);
-        this.festHudText(`${g.tent.label} EATING CONTEST · ⏱ ${left.toFixed(1)}s<br>😋 Bites: ${g.presses}<br><span style="font-size:12px">Press F as FAST as you can!</span>`);
+        this.festHudText(`${g.tent.label} · ⏱ ${left.toFixed(1)}s<br>💪 Taps: ${g.presses}<br><span style="font-size:12px">Press F as FAST as you can!</span>`);
         if (left <= 0) this.tentPrize(g.presses >= 32 ? "great" : g.presses >= 22 ? "good" : g.presses >= 10 ? "ok" : "none");
         return true;
       }
@@ -8075,9 +8068,9 @@ export class Game {
     if (this.festGame || this.horseRace || this.miniGame || p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
     const tent = this.carnivalTents.find((t) => distance(p.pos.x, p.pos.z, t.x, t.z) < 1.5);
     if (!tent) return false;
-    const kind = Game.tentKind(tent.label);
+    const kind = tent.kind;
     const toks = this.getTokens();
-    const what = kind === "mash" ? "EATING CONTEST: press F super fast" : kind === "pick" ? "PICK A BOX: one has a big prize" : kind === "simon" ? "MEMORY GAME: copy the colors in order" : kind === "quick" ? "QUICK DRAW: press F the moment the light turns green" : "AIM: press F when the marker is in the middle";
+    const what = kind === "mash" ? "TAP FAST: press F super fast" : kind === "pick" ? "PICK A BOX: one has a big prize" : kind === "simon" ? "MEMORY GAME: copy the colors in order" : kind === "quick" ? "QUICK DRAW: press F the moment the light turns green" : "AIM: press F when the marker is in the middle";
     this.setMessage(`${tent.label} · ${what}! ${Game.TENT_PRICE} 🎟️ tickets to play, win a prize! Press F (you have ${toks} tickets).`, 300);
     if (!this.input.justPressed("KeyF")) return true;
     this.input.consume("KeyF");
