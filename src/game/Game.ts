@@ -3267,6 +3267,7 @@ export class Game {
     this.updateStorm(dt);
     this.updateTreasure();
     this.updateFestival(attacking);
+    this.updateFollower();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -4932,7 +4933,7 @@ export class Game {
     idx: number; typed: number; lastAt: number; doneAt: number; start: number;
     el: HTMLDivElement; box?: HTMLDivElement; boxFor: number; nameEl?: HTMLDivElement; textEl?: HTMLDivElement; hintEl?: HTMLDivElement;
     /** Some people ask you something: you pick your answer from the buttons. */
-    question?: { q: string; answers: Array<[string, string]> };
+    question?: { q: string; answers: Array<[string, string, (() => void)?]> };
     optionsEl?: HTMLDivElement; answered?: boolean;
   };
   private static readonly CHAT_HELLO = ["Oh, hi there!", "Hello, traveler!", "Hey! Good to see you!", "Well hello!", "Hi hi hi!", "Oh! You startled me. Hello!"];
@@ -4974,8 +4975,15 @@ export class Game {
     const hello = `${pick(Game.CHAT_HELLO)} ${night ? "It's dark out... be careful, monsters are about." : "What a lovely day, isn't it?"}`;
     const more = npc.lines.filter((l) => l !== first);
     const lines = [hello, first];
-    // About half the people ask you something; the rest just talk.
-    const question = !npc.questId && Math.random() < 0.65 ? pick(Game.CHAT_QUESTIONS) : undefined;
+    // Friends can hang out with you; most other people ask you something; the rest just talk.
+    this.makeFriends(npc, 1);
+    const canHang = npc.activity === "wander" && !npc.festive && this.friendHearts(npc) >= 3;
+    let question: NonNullable<Game["chat"]>["question"] = !npc.questId && Math.random() < 0.65 ? pick(Game.CHAT_QUESTIONS) : undefined;
+    if (canHang && this.follower === npc) {
+      question = { q: "This is fun! Should I go home now?", answers: [["Yes, see you later!", "Okay! Bye, friend! That was fun!", () => this.stopHangingOut()], ["No, stay with me!", "Yay! Let's keep going!"]] };
+    } else if (canHang && Math.random() < 0.6) {
+      question = { q: "Hey friend! Want to hang out? I'll come with you!", answers: [["Yes! Come with me!", "Yay! Let's go on an adventure!", () => this.startHangingOut(npc)], ["Not right now.", "Okay, maybe later!"]] };
+    }
     if (question) lines.push(question.q);
     else {
       if (more.length && !npc.questId && Math.random() < 0.6) lines.push(pick(more));
@@ -4997,6 +5005,146 @@ export class Game {
     this.chat = { npc, lines: lines.map((text) => ({ you: false, text })), idx: 0, typed: 0, lastAt: this.now, doneAt: 0, start: this.now, el, boxFor: -1, question };
   }
 
+  // --- Friends: talk to people and answer their questions to fill up their friendship hearts ---
+
+  private static readonly FRIENDS_KEY = "greenmeadowFriends";
+  /** 2 points make a heart; 5 hearts is best friends. */
+  private static readonly FRIEND_MAX = 10;
+  private friendCooldown = new Map<string, number>();
+  private follower?: Npc;
+  private friendsBtn?: HTMLButtonElement;
+  private friendsEl?: HTMLDivElement;
+
+  private friendPoints(): Record<string, number> {
+    try {
+      const v = JSON.parse(localStorage.getItem(Game.FRIENDS_KEY) ?? "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private friendHearts(npc: Npc): number {
+    return Math.floor((this.friendPoints()[npc.id] ?? 0) / 2);
+  }
+
+  private heartsText(npc: Npc): string {
+    const h = this.friendHearts(npc);
+    return "💖".repeat(h) + "🤍".repeat(5 - h);
+  }
+
+  /** A little more friendly. Chatting counts once a minute per person; answering their question always counts. */
+  private makeFriends(npc: Npc, by: number, answered = false) {
+    if (!answered) {
+      const last = this.friendCooldown.get(npc.id) ?? -Infinity;
+      if (this.now - last < 60_000) return;
+      this.friendCooldown.set(npc.id, this.now);
+    }
+    const all = this.friendPoints();
+    const before = Math.floor((all[npc.id] ?? 0) / 2);
+    all[npc.id] = Math.min(Game.FRIEND_MAX, (all[npc.id] ?? 0) + by);
+    localStorage.setItem(Game.FRIENDS_KEY, JSON.stringify(all));
+    const after = Math.floor(all[npc.id] / 2);
+    if (after <= before) return;
+    playPop(true);
+    this.juice.twinkle(this.worldScene, npc.pos.x, 2.2, npc.pos.z, 0xff8ac8, 12);
+    this.floatText("💖", npc.pos.x, 2.6, npc.pos.z, "#ff8ac8", 1500);
+    if (after === 5) this.toast(`💖 You and ${npc.name} are now BEST FRIENDS! 💖💖💖💖💖`, 5000, "#ffc8e8");
+    else if (after === 3) this.toast(`👫 You and ${npc.name} are now FRIENDS! Talk to them and ask them to hang out!`, 5000, "#ffc8e8");
+    else this.toast(`💖 ${npc.name} likes you more! ${this.heartsText(npc)}`, 2600, "#ffd8ec");
+    this.refreshFriendsButton();
+  }
+
+  private startHangingOut(npc: Npc) {
+    if (this.follower && this.follower !== npc) this.stopHangingOut(false);
+    this.follower = npc;
+    this.toast(`👫 ${npc.name} is hanging out with you! Talk to them again when you want them to go home.`, 4000, "#ffc8e8");
+  }
+
+  private stopHangingOut(say = true) {
+    const npc = this.follower;
+    if (!npc) return;
+    npc.follow = undefined;
+    this.follower = undefined;
+    if (say) this.toast(`👋 ${npc.name} went home.`, 2500, "#ffd8ec");
+  }
+
+  /** Your friend walks along with you (and catches up if you get far ahead, like after a warp). */
+  private updateFollower() {
+    const npc = this.follower;
+    const p = this.player;
+    this.friendsBtn ??= this.buildFriendsButton();
+    if (!npc) return;
+    if (p.isSailing || p.isFlying || p.isDead) {
+      npc.follow = undefined;
+      return;
+    }
+    const behind = { x: p.pos.x - p.facing.x * 1.6, z: p.pos.z - p.facing.z * 1.6 };
+    if (distance(npc.pos.x, npc.pos.z, p.pos.x, p.pos.z) > 18 && !this.collision.hits(behind.x, behind.z, 0.3) && !isWaterTile(Math.floor(behind.x), Math.floor(behind.z))) {
+      npc.pos.x = behind.x;
+      npc.pos.z = behind.z;
+    }
+    npc.follow = { x: behind.x, z: behind.z, speed: Math.max(3, p.speed * p.sprint * 1.05) };
+  }
+
+  private buildFriendsButton(): HTMLButtonElement {
+    const b = document.createElement("button");
+    Object.assign(b.style, {
+      position: "fixed", left: "8px", top: "50%", zIndex: "30", padding: "6px 10px", borderRadius: "12px", border: "2px solid #ff8ac8",
+      background: "rgba(80,30,60,.85)", color: "#ffe8f4", fontWeight: "900", fontSize: "14px", cursor: "pointer", fontFamily: "'Trebuchet MS', system-ui, sans-serif",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "pointerup"]) b.addEventListener(ev, (e) => e.stopPropagation());
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleFriendsList();
+    });
+    document.body.appendChild(b);
+    this.friendsBtn = b;
+    this.refreshFriendsButton();
+    return b;
+  }
+
+  private refreshFriendsButton() {
+    if (!this.friendsBtn) return;
+    const all = this.friendPoints();
+    const friends = Object.values(all).filter((v) => v >= 6).length;
+    this.friendsBtn.textContent = `👫 Friends: ${friends}`;
+    if (this.friendsEl && this.friendsEl.style.display !== "none") this.fillFriendsList();
+  }
+
+  private toggleFriendsList() {
+    if (!this.friendsEl) {
+      const el = document.createElement("div");
+      Object.assign(el.style, {
+        position: "fixed", left: "8px", top: "calc(50% + 40px)", zIndex: "30", display: "none", width: "260px", maxHeight: "40vh", overflowY: "auto",
+        background: "rgba(80,30,60,.92)", border: "2px solid #ff8ac8", borderRadius: "12px", padding: "8px 10px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#ffe8f4", fontSize: "13px",
+      });
+      for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+      document.body.appendChild(el);
+      this.friendsEl = el;
+    }
+    const open = this.friendsEl.style.display === "none";
+    this.friendsEl.style.display = open ? "block" : "none";
+    if (open) this.fillFriendsList();
+  }
+
+  private fillFriendsList() {
+    const el = this.friendsEl!;
+    const all = this.friendPoints();
+    const people = this.npcs
+      .filter((n) => (all[n.id] ?? 0) >= 2)
+      .sort((a, b) => (all[b.id] ?? 0) - (all[a.id] ?? 0));
+    const row = (n: Npc) => {
+      const h = Math.floor((all[n.id] ?? 0) / 2);
+      const tag = h >= 5 ? "BEST FRIEND" : h >= 3 ? "Friend" : "Getting to know";
+      const where = islandAt(n.pos.x, n.pos.z)?.name ?? "";
+      return `<div style="padding:3px 0;border-bottom:1px solid rgba(255,255,255,.15)"><b>${n.name}</b>${this.follower === n ? " 🚶 (with you)" : ""}<br>${"💖".repeat(h)}${"🤍".repeat(5 - h)} <span style="opacity:.8">${tag}${where ? ` · ${where}` : ""}</span></div>`;
+    };
+    el.innerHTML = `<div style="font-weight:900;font-size:15px;margin-bottom:4px">👫 YOUR FRIENDS</div>` +
+      (people.length ? people.map(row).join("") : `<div style="opacity:.85">No friends yet! Talk to people (E) and answer their questions to fill their 💖 hearts. 3 hearts = friends!</div>`);
+  }
+
   /** A brand new box of words for each thing they say: the old one slides away, the new one pops in. */
   private newChatBox(c: NonNullable<Game["chat"]>, you: boolean) {
     // The old box is gone straight away.
@@ -5010,7 +5158,7 @@ export class Game {
     });
     const nameEl = document.createElement("div");
     Object.assign(nameEl.style, { fontWeight: "900", fontSize: "15px", marginBottom: "3px", color: you ? "#2a5a9a" : "#b8741a" });
-    nameEl.textContent = you ? "You" : c.npc.name;
+    nameEl.textContent = you ? "You" : `${c.npc.name}  ${this.heartsText(c.npc)}`;
     const textEl = document.createElement("div");
     Object.assign(textEl.style, { fontSize: "17px", lineHeight: "1.35", minHeight: "24px" });
     const hintEl = document.createElement("div");
@@ -5033,7 +5181,7 @@ export class Game {
     hint.textContent = "Click what you want to say:";
     Object.assign(hint.style, { width: "100%", textAlign: "right", color: "#fff", fontSize: "13px", fontWeight: "700", textShadow: "0 1px 3px #000" });
     bar.appendChild(hint);
-    for (const [say, reply] of q.answers) {
+    for (const [say, reply, action] of q.answers) {
       const b = document.createElement("button");
       b.textContent = say;
       Object.assign(b.style, {
@@ -5046,6 +5194,8 @@ export class Game {
         bar.remove();
         c.optionsEl = undefined;
         c.lines.push({ you: true, text: say }, { you: false, text: reply });
+        this.makeFriends(c.npc, 1, true);
+        action?.();
         c.idx++;
         c.typed = say.length; // what you say shows at once
         c.doneAt = this.now;

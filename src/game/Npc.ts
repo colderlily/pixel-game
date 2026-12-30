@@ -39,6 +39,8 @@ interface FlyingFish {
 export class Npc {
   readonly rig: PersonRig;
   readonly name: string;
+  /** Who they are, for remembering how good friends you are (names can repeat). */
+  readonly id: string;
   readonly lines: string[];
   readonly activity: NpcActivity;
   readonly questId?: SideQuestKey;
@@ -133,6 +135,9 @@ export class Npc {
     return !!this.visit;
   }
   /** Walk over to (x, z) and hang around there for a while, then go home. */
+  /** A friend hanging out with you: walk after this spot (set every frame), or undefined to go home. */
+  follow?: { x: number; z: number; speed: number };
+
   goVisit(x: number, z: number, until: number) {
     this.visit = { x, z, until };
     this.nextMove = 0;
@@ -161,6 +166,7 @@ export class Npc {
     // Everyone has something to say about the season.
     if (SEASON) this.lines = [...this.lines, SEASON.hello];
     this.pos = { x: def.x, z: def.y };
+    this.id = `${def.name}@${Math.round(def.x)},${Math.round(def.y)}`;
     this.home = { x: def.x, z: def.y };
     this.nextMove = this.activity === "wander" ? now + randomBetween(500, 2500) : Infinity;
     group.add(this.rig.root);
@@ -267,6 +273,16 @@ export class Npc {
     const home = this.visit ?? this.home;
     const radius = this.visit ? 4 : HOME_RADIUS;
     let blocked = false;
+    if (this.follow) {
+      // Hanging out with you: keep up, and stop close by.
+      const dx = this.follow.x - this.pos.x;
+      const dz = this.follow.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      const v = Math.min(this.follow.speed, d * 2.5);
+      this.velocity = d > 1.8 ? { x: (dx / d) * v, z: (dz / d) * v } : { x: 0, z: 0 };
+      this.emote = undefined;
+      this.nextMove = now + 250;
+    }
     if (now >= this.nextMove && !this.emote) {
       const fromHome = Math.hypot(this.pos.x - home.x, this.pos.z - home.z);
       const v = this.speed * (this.visit && fromHome > radius ? 1.25 : 1);
