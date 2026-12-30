@@ -2965,7 +2965,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30b";
+    const VERSION = "2026-12-30c";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2979,7 +2979,9 @@ export class Game {
       🏠 <b>DECORATE YOUR HOUSE!</b> Go inside a house you built and press U: buy chairs, sofas, lamps, a TV, rugs, a teddy bear and more, and put them anywhere<br>
       🎪 <b>NEW CARNIVAL GAMES!</b> 🐹 Whack-a-Mole, 🍎 Apple Catch and the 🔔 Strongman bell. 5 coins a ticket<br>
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
-      🎟️ <b>CARNIVAL TOKENS!</b> Every carnival game (and the horse race) gives you 1, 5, 10 or 20 tokens: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
+      🎟️ <b>CARNIVAL TOKS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 toks: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
+      🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 toks to play, and you win prizes like golden apples, diamonds and potions<br>
+      🐎 <b>Can't find the horse race?</b> It's on the EAST side of Carnival Isle: follow the signs!<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
       😲 <b>People react!</b> Swing your sword near someone and they flinch... keep doing it and they run away screaming<br>
@@ -4836,7 +4838,7 @@ export class Game {
     "When a monster's eyes start glowing, it's about to LUNGE. Roll away with Q!",
     "Make a wish when you see a shooting star!",
     "The Endless Cave goes down, and down, and down... how deep can you go?",
-    "The carnival tents sell yummy treats. Press F to buy one!",
+    "Every carnival tent has a game! 10 toks to play, and you win a prize!",
     "Chests have a TAKE EVERYTHING button now. So handy!",
   ];
 
@@ -7338,6 +7340,15 @@ export class Game {
     this.worldGroup.add(sign);
     this.festival = { x: fx, z: fz, balloonBooth: { x: left.x, z: left.z + 1.6 }, raceBooth: { x: right.x, z: right.z + 1.6 } };
     this.placeMiniGames(fx, fz);
+    // Signs pointing the way to the horse race track, on the east side of the island.
+    for (const [sx, sz] of [[fx + 6, fz + 4.5], [fx + 20, fz + 4.5], [cx - 2, cz + 4]]) {
+      if (!isIslandTile(Math.floor(sx), Math.floor(sz)) || this.collision.hits(sx, sz, 0.4)) continue;
+      const post = Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.12), mat(0x6b4226)), sx, 1.1, sz);
+      this.worldGroup.add(post);
+      const arrow = textSign("🐎 HORSE RACE ➡", 2.2, 0.5, "#8a5a32", "#ffffff");
+      arrow.position.set(sx, 2.1, sz + 0.08);
+      this.worldGroup.add(arrow);
+    }
     if (isIslandTile(Math.floor(fx - 12), Math.floor(fz + 9)) && !isWaterTile(Math.floor(fx - 12), Math.floor(fz + 9))) {
       this.buildBooth(fx - 12, fz + 9, "🎁 PRIZE COUNTER", 0xe8c83a);
       this.prizeBooth = { x: fx - 12, z: fz + 10.6 };
@@ -7551,31 +7562,158 @@ export class Game {
     this.giveTokens(tokens);
     playQuestComplete();
     this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0xff4a4a, 0x4ab8ff, 0x5ad85a], 30, 4, 0.22, 3);
-    this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TOKENS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
+    this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TOKS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
     return true;
   }
 
-  /** The other tents sell carnival treats: F to buy one (nothing is free). */
-  private updateTents() {
+  // --- Tent games: every carnival tent is a little game. 10 toks to play, and you win a prize ---
+
+  private static readonly TENT_PRICE = 10;
+  private tentGame?: {
+    tent: { x: number; z: number; label: string };
+    kind: "aim" | "mash" | "pick";
+    start: number;
+    /** aim: throws left, points, and when this throw's marker started moving. */
+    throws: number; points: number; throwStart: number; flash: string;
+    /** mash: how many times you pressed F. */
+    presses: number;
+    el?: HTMLDivElement;
+  };
+
+  /** Which kind of game a tent has: eating contests at food tents, pick-a-box at the luck tents, aim-and-throw at the rest. */
+  private static tentKind(label: string): "aim" | "mash" | "pick" {
+    if (/🍿|🍭|🍦|🥨|🍎|🥤|🧁|🍕|🌭|🍩|🧃|🍫/u.test(label)) return "mash";
+    if (/🎲|🎁|🔮|🎩|🎭/u.test(label)) return "pick";
+    return "aim";
+  }
+
+  private static readonly TENT_PRIZES: Record<"great" | "good" | "ok" | "none", Array<{ name: string; item?: InventoryItemId; coins?: number }>> = {
+    great: [{ name: "a GOLDEN APPLE 🍏", item: "goldenApple" }, { name: "a DIAMOND 💎", item: "diamond" }, { name: "a bag of 40 coins 💰", coins: 40 }, { name: "a STRENGTH POTION 💪", item: "strengthPotion" }],
+    good: [{ name: "a heal potion ❤️", item: "healPotion" }, { name: "a speed potion ⚡", item: "speedPotion" }, { name: "20 coins 🪙", coins: 20 }],
+    ok: [{ name: "a yummy treat 🍬", item: "food" }, { name: "a candy apple 🍎", item: "apple" }, { name: "8 coins 🪙", coins: 8 }],
+    none: [{ name: "a little lollipop 🍭 (better luck next time!)", item: "food" }],
+  };
+
+  private tentPrize(tier: "great" | "good" | "ok" | "none") {
+    const list = Game.TENT_PRIZES[tier];
+    const prize = list[Math.floor(Math.random() * list.length)];
+    if (prize.item) this.inventory = addInventoryItem(this.inventory, prize.item);
+    if (prize.coins) this.registry.set("coins", changeCoins(this.registry.get("coins"), prize.coins));
     const p = this.player;
-    if (this.festGame || this.horseRace || p.isDead) return;
-    const tent = this.carnivalTents.find((t) => distance(p.pos.x, p.pos.z, t.x, t.z) < 1.5);
-    if (!tent) return;
-    const price = 12;
-    const coins = getCoins(this.registry.get("coins"));
-    this.setMessage(`${tent.label}: press F to buy a carnival treat for ${price} coins (you have ${coins}).`, 300);
-    if (!this.input.justPressed("KeyF")) return;
-    this.input.consume("KeyF");
-    if (coins < price) {
-      this.setMessage(`You need ${price} coins for that. Win some at the games!`, 2000);
-      return;
+    if (tier === "great") {
+      playQuestComplete();
+      this.juice.burst(this.worldScene, p.pos.x, 2.4, p.pos.z, [0xffd23a, 0xff8ae8, 0x4ab8ff], 28, 4, 0.22, 2);
+    } else playPop(tier === "good");
+    const title = tier === "great" ? "🏆 AMAZING!" : tier === "good" ? "⭐ Nice job!" : tier === "ok" ? "🙂 Not bad!" : "😅 Oops!";
+    this.toast(`${title} You won ${prize.name}!`, 4000, "#ffe08a");
+    this.tentGame?.el?.remove();
+    this.tentGame = undefined;
+    this.festHudText(undefined);
+  }
+
+  /** The tents: F to pay 10 toks and play. True while a tent game is going (or you're at a tent). */
+  private updateTents(): boolean {
+    const p = this.player;
+    const now = this.now;
+    const g = this.tentGame;
+    if (g) {
+      if (distance(p.pos.x, p.pos.z, g.tent.x, g.tent.z) > 3.5 || p.isDead || this.area !== "world") {
+        g.el?.remove();
+        this.tentGame = undefined;
+        this.festHudText(undefined);
+        this.toast("You walked away from the tent game. Game over!", 2500);
+        return false;
+      }
+      const f = this.input.justPressed("KeyF");
+      if (f) this.input.consume("KeyF");
+      if (g.kind === "aim") {
+        // A marker slides back and forth: press F when it's in the middle. 3 throws, faster each time.
+        const speed = 1 + (3 - g.throws) * 0.35;
+        const t = (((now - g.throwStart) / 1000) * speed) % 2;
+        const pos = t < 1 ? t : 2 - t;
+        const cells = 25;
+        const at = Math.min(cells - 1, Math.floor(pos * cells));
+        let bar = "";
+        for (let i = 0; i < cells; i++) {
+          const mid = Math.abs(i - 12);
+          const color = mid === 0 ? "#ff4a3a" : mid <= 3 ? "#ffd23a" : "#5a8a5a";
+          bar += `<span style="color:${i === at ? "#ffffff" : color}">${i === at ? "▼" : "█"}</span>`;
+        }
+        this.festHudText(`${g.tent.label} · Throws left: ${g.throws} · Points: ${g.points}<br><span style="letter-spacing:-1px">${bar}</span><br><span style="font-size:12px">${g.flash || "Press F when the ▼ is on the RED middle!"}</span>`);
+        if (f) {
+          const off = Math.abs(at - 12);
+          const pts = off === 0 ? 2 : off <= 3 ? 1 : 0;
+          g.points += pts;
+          g.flash = pts === 2 ? "🎯 BULLSEYE! +2" : pts === 1 ? "👍 Close! +1" : "❌ Missed!";
+          if (pts) playPop(pts === 2);
+          else playHit();
+          g.throws--;
+          g.throwStart = now;
+          if (g.throws <= 0) this.tentPrize(g.points >= 5 ? "great" : g.points >= 3 ? "good" : g.points >= 1 ? "ok" : "none");
+        }
+        return true;
+      }
+      if (g.kind === "mash") {
+        // Eating contest: press F as fast as you can for 5 seconds!
+        if (now < g.start) {
+          this.festHudText(`${g.tent.label} EATING CONTEST<br>Get ready... ${Math.ceil((g.start - now) / 1000)}`);
+          return true;
+        }
+        if (f) {
+          g.presses++;
+          if (g.presses % 3 === 0) playPop();
+        }
+        const left = Math.max(0, 5 - (now - g.start) / 1000);
+        this.festHudText(`${g.tent.label} EATING CONTEST · ⏱ ${left.toFixed(1)}s<br>😋 Bites: ${g.presses}<br><span style="font-size:12px">Press F as FAST as you can!</span>`);
+        if (left <= 0) this.tentPrize(g.presses >= 32 ? "great" : g.presses >= 22 ? "good" : g.presses >= 10 ? "ok" : "none");
+        return true;
+      }
+      return true; // pick: the buttons do the work
     }
-    const treats: Array<[InventoryItemId, string]> = [["food", "a yummy treat"], ["apple", "a candy apple"], ["healPotion", "a heal potion"], ["speedPotion", "a speed potion"]];
-    const [id, label] = treats[Math.floor(Math.random() * treats.length)];
-    this.registry.set("coins", changeCoins(this.registry.get("coins"), -price));
-    this.inventory = addInventoryItem(this.inventory, id);
+    if (this.festGame || this.horseRace || this.miniGame || p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
+    const tent = this.carnivalTents.find((t) => distance(p.pos.x, p.pos.z, t.x, t.z) < 1.5);
+    if (!tent) return false;
+    const kind = Game.tentKind(tent.label);
+    const toks = this.getTokens();
+    const what = kind === "mash" ? "EATING CONTEST: press F super fast" : kind === "pick" ? "PICK A BOX: one has a big prize" : "AIM: press F when the marker is in the middle";
+    this.setMessage(`${tent.label} · ${what}! ${Game.TENT_PRICE} 🎟️ toks to play, win a prize! Press F (you have ${toks} toks).`, 300);
+    if (!this.input.justPressed("KeyF")) return true;
+    this.input.consume("KeyF");
+    if (toks < Game.TENT_PRICE) {
+      this.setMessage(`You need ${Game.TENT_PRICE} 🎟️ toks to play. Win toks at the Balloon Pop, Ring Race, Whack-a-Mole, Apple Catch, Strongman and Horse Race!`, 3500);
+      return true;
+    }
+    localStorage.setItem(Game.TOKEN_KEY, String(toks - Game.TENT_PRICE));
     playPop(true);
-    this.floatText(`🛍 Bought ${label}!`, p.pos.x, 2.4, p.pos.z, "#ffe08a");
+    this.tentGame = { tent, kind, start: now + (kind === "mash" ? 2000 : 0), throws: 3, points: 0, throwStart: now, flash: "", presses: 0 };
+    if (kind === "pick") this.tentGame.el = this.buildPickBoxes();
+    return true;
+  }
+
+  /** Pick-a-box: three boxes, one big prize, one small, one tiny. Click one! */
+  private buildPickBoxes(): HTMLDivElement {
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", left: "50%", top: "40%", transform: "translate(-50%,-50%)", zIndex: "45",
+      background: "rgba(60,20,70,.92)", border: "3px solid #ffe08a", borderRadius: "16px", padding: "14px 18px",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff6d8", textAlign: "center",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    el.innerHTML = `<div style="font-weight:900;font-size:18px;margin-bottom:8px">🎁 PICK A BOX!</div><div data-row style="display:flex;gap:12px;justify-content:center"></div>`;
+    const tiers: Array<"great" | "good" | "ok"> = ["great", "good", "ok"].sort(() => Math.random() - 0.5) as Array<"great" | "good" | "ok">;
+    const row = el.querySelector("[data-row]") as HTMLDivElement;
+    tiers.forEach((tier, i) => {
+      const b = document.createElement("button");
+      b.innerHTML = `<span style="font-size:40px">🎁</span><br>Box ${i + 1}`;
+      Object.assign(b.style, { padding: "8px 14px", borderRadius: "12px", border: "2px solid #ffe08a", background: ["#d8403a", "#3a7ae8", "#3aa85a"][i], color: "#fff", fontWeight: "900", cursor: "pointer", fontSize: "14px" });
+      b.addEventListener("click", () => {
+        if (!this.tentGame || this.tentGame.el !== el) return;
+        this.tentPrize(tier);
+      });
+      row.appendChild(b);
+    });
+    document.body.appendChild(el);
+    return el;
   }
 
   private static readonly EXTRA_NAMES = ["Benny", "Clara", "Otto", "Poppy", "Finn", "Hazel", "Milo", "Rosie", "Theo", "Lily", "Jasper", "Nell", "Ozzy", "Bea", "Felix", "Ivy", "Rufus", "Daisy", "Leo", "Mae", "Archie", "Willow", "Gus", "June", "Toby", "Elsie", "Ned", "Fern", "Ollie", "Penny", "Sam", "Tilly", "Hugo", "Wren", "Max", "Isla"];
@@ -7698,7 +7836,7 @@ export class Game {
     if (!f) return;
     this.sendToFestival();
     if (this.updateHorseRace()) return;
-    this.updateTents();
+    if (this.updateTents()) return;
     if (!this.festGame && this.updateMiniGames(attacking)) return;
     const g = this.festGame;
     if (!g) {
@@ -7769,7 +7907,7 @@ export class Game {
         this.festGame = undefined;
         this.festHudText(undefined);
         playQuestComplete();
-        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${tokens} 🎟️ tokens!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+        this.toast(`🎈 Time's up! You popped ${g.score} points of balloons: +${tokens} 🎟️ toks!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
       }
       return;
     }
@@ -7805,7 +7943,7 @@ export class Game {
       const tokens = sec < 20 ? 20 : sec < 28 ? 10 : sec < 36 ? 5 : 1;
       this.giveTokens(tokens);
       playQuestComplete();
-      this.toast(`🏁 FINISHED in ${sec.toFixed(1)} seconds! +${tokens} 🎟️ tokens!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+      this.toast(`🏁 FINISHED in ${sec.toFixed(1)} seconds! +${tokens} 🎟️ toks!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
     }
   }
 
@@ -7913,7 +8051,7 @@ export class Game {
     const p = this.player;
     this.floatText(`+${n} 🎟️`, p.pos.x, 2.8, p.pos.z, n >= 20 ? "#ffd23a" : "#ffe8a8", 2200);
     if (n >= 10) this.juice.burst(this.worldScene, p.pos.x, 2.4, p.pos.z, [0xffd23a, 0xff8ae8, 0x4ab8ff], n >= 20 ? 28 : 16, 3.5, 0.2, 2);
-    window.setTimeout(() => this.toast(`🎟️ You have ${this.getTokens()} tokens! Trade them at the 🎁 PRIZE COUNTER.`, 3500, "#ffe8a8"), 5200);
+    window.setTimeout(() => this.toast(`🎟️ You have ${this.getTokens()} toks! Trade them at the 🎁 PRIZE COUNTER.`, 3500, "#ffe8a8"), 5200);
   }
 
   /** The Prize Counter: F opens a list of prizes you can click to buy with tokens. True while you're there. */
@@ -7924,7 +8062,7 @@ export class Game {
     const d = distance(p.pos.x, p.pos.z, b.x, b.z);
     if (this.prizeEl && this.prizeEl.style.display !== "none" && (d > 3 || p.isDead || this.area !== "world")) this.prizeEl.style.display = "none";
     if (d >= 1.6 || this.miniGame || p.isDead || p.isSailing || p.isFlying || p.isRiding) return false;
-    this.setMessage(`🎁 PRIZE COUNTER: you have ${this.getTokens()} 🎟️ tokens. Press F to see the prizes!`, 300);
+    this.setMessage(`🎁 PRIZE COUNTER: you have ${this.getTokens()} 🎟️ toks. Press F to see the prizes!`, 300);
     if (this.input.justPressed("KeyF")) {
       this.input.consume("KeyF");
       this.prizeEl ??= this.buildPrizePanel();
@@ -7946,7 +8084,7 @@ export class Game {
     el.innerHTML = `<div style="font-weight:900;font-size:16px">🎁 PRIZE COUNTER</div>
       <div data-tokens style="font-size:14px;font-weight:700;color:#ffe08a;margin:3px 0 6px"></div>
       <div data-list style="display:grid;grid-template-columns:1fr 1fr;gap:5px"></div>
-      <div style="font-size:11px;opacity:.75;margin-top:6px">Win tokens at the carnival games! Press F to close</div>`;
+      <div style="font-size:11px;opacity:.75;margin-top:6px">Win toks at the carnival games! Press F to close</div>`;
     const list = el.querySelector("[data-list]") as HTMLDivElement;
     Game.PRIZES.forEach((prize, i) => {
       const btn = document.createElement("button");
@@ -7964,7 +8102,7 @@ export class Game {
     const el = this.prizeEl;
     if (!el) return;
     const tokens = this.getTokens();
-    (el.querySelector("[data-tokens]") as HTMLElement).textContent = `You have ${tokens} 🎟️ tokens`;
+    (el.querySelector("[data-tokens]") as HTMLElement).textContent = `You have ${tokens} 🎟️ toks`;
     el.querySelectorAll<HTMLButtonElement>("[data-prize]").forEach((b) => {
       b.style.opacity = tokens >= Game.PRIZES[Number(b.dataset.prize)].cost ? "1" : "0.45";
     });
@@ -7974,7 +8112,7 @@ export class Game {
     const prize = Game.PRIZES[i];
     const tokens = this.getTokens();
     if (tokens < prize.cost) {
-      this.toast(`You need ${prize.cost} 🎟️ tokens for that (you have ${tokens}). Play the carnival games to win more!`, 2500);
+      this.toast(`You need ${prize.cost} 🎟️ toks for that (you have ${tokens}). Play the carnival games to win more!`, 2500);
       return;
     }
     localStorage.setItem(Game.TOKEN_KEY, String(tokens - prize.cost));
@@ -8016,7 +8154,7 @@ export class Game {
       const info = Game.MINI_INFO[booth.kind];
       const best = Number(localStorage.getItem(info.best) ?? "0");
       const coins = getCoins(this.registry.get("coins"));
-      this.setMessage(`${info.label}: ${info.what}! It costs ${Game.MINI_PRICE} coins. Win 1, 5, 10 or 20 🎟️ tokens (the better you do, the more you get)! Press F (you have ${coins} coins).${best ? ` Best: ${best}` : ""}`, 300);
+      this.setMessage(`${info.label}: ${info.what}! It costs ${Game.MINI_PRICE} coins. Win 1, 5, 10 or 20 🎟️ toks (the better you do, the more you get)! Press F (you have ${coins} coins).${best ? ` Best: ${best}` : ""}`, 300);
       if (!this.input.justPressed("KeyF")) return true;
       this.input.consume("KeyF");
       if (coins < Game.MINI_PRICE) {
@@ -8046,7 +8184,7 @@ export class Game {
     this.miniGame = undefined;
     this.festHudText(undefined);
     playQuestComplete();
-    this.toast(`${info.label}: ${extra}score ${score}! +${tokens} 🎟️ tokens!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
+    this.toast(`${info.label}: ${extra}score ${score}! +${tokens} 🎟️ toks!${record ? " 🏆 NEW RECORD!" : ""}`, 5000, "#ffe08a");
   }
 
   private updateMoles(g: Extract<NonNullable<Game["miniGame"]>, { kind: "moles" }>, attacking: boolean) {
