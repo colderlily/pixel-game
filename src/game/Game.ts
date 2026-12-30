@@ -144,6 +144,8 @@ import { BASIC_KINDS, ELITE_KINDS, Enemy, setMonsterLevel, type EnemyKind } from
 import { BIRD_EXPERT_HEARTS, BIRDS, buildBird, FEED_REWARD, JOURNAL_REWARD, type BirdInfo, type BirdModel } from "./birds";
 import { hideBirdCard, MIN_NOTE_LENGTH, preloadBirdPhotos, setBinocularView, showBirdCard } from "./birdUi";
 import { buildInterior, type InteriorRoom } from "./Interior";
+import { buildDecor, DECOR, type DecorId } from "./decor";
+import type { Solid } from "./collision";
 import { Npc } from "./Npc";
 import { Player } from "./Player";
 import { installOcclusionFade, updateOcclusion } from "../render/occlusion";
@@ -2613,6 +2615,7 @@ export class Game {
     this.updatePotions();
     if (spin && (this.area === "world" || this.interior?.dungeonLevel)) this.spinAttack();
     else if (spin) { this.fireSwing = { start: this.now, spin: true }; playSpin(); }
+    this.updateDecor();
     if (this.area === "world") this.updateWorld(dt, attacking);
     else this.updateInterior(attacking, dt);
 
@@ -5934,6 +5937,8 @@ export class Game {
       };
       if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
       this.aquarium = ownHouse ? this.buildAquarium(room) : undefined;
+      this.decor = ownHouse ? this.loadDecor(room, spot.id) : undefined;
+      if (ownHouse) window.setTimeout(() => this.toast("🏠 Your house! Press U to decorate it with furniture.", 3500, "#fff2c8"), 400);
       this.endlessStairs = endless ? this.buildStairsDown(room) : undefined;
       if (sky) window.setTimeout(() => this.toast("☁️🏰 THE SKY CASTLE! Beat the Storm Knight's guards... and the STORM KNIGHT himself!", 4500, "#bfe6ff"), 300);
       if (endless) {
@@ -8744,6 +8749,164 @@ export class Game {
       playPop();
       this.juice.twinkle(this.scene, tank.x, 1.1, tank.z, 0x9ad8ff, 10);
       this.toast(inTank + 1 === Game.AQUARIUM_MAX ? "🐠 Your aquarium is FULL of fish! What a sight!" : `🐠 Splash! ${inTank + 1} fish in your aquarium.`, 2000, "#bfe6ff");
+    }
+  }
+
+  // --- Decorating: in a house you built, press U to buy furniture and put it down in front of you ---
+
+  private static readonly DECOR_KEY = "greenmeadowDecor";
+  private static readonly DECOR_MAX = 40;
+  private decor?: { houseId: string; room: InteriorRoom; items: Array<{ id: DecorId; x: number; z: number; rot: number; group: THREE.Group; solid?: Solid }> };
+  private decorEl?: HTMLDivElement;
+
+  private readDecor(): Record<string, Array<{ id: DecorId; x: number; z: number; rot: number }>> {
+    try {
+      const value = JSON.parse(localStorage.getItem(Game.DECOR_KEY) ?? "{}");
+      return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveDecor() {
+    const d = this.decor;
+    if (!d) return;
+    const all = this.readDecor();
+    all[d.houseId] = d.items.map(({ id, x, z, rot }) => ({ id, x, z, rot }));
+    localStorage.setItem(Game.DECOR_KEY, JSON.stringify(all));
+  }
+
+  private loadDecor(room: InteriorRoom, houseId: string): NonNullable<Game["decor"]> {
+    const state: NonNullable<Game["decor"]> = { houseId, room, items: [] };
+    const saved = this.readDecor()[houseId];
+    if (Array.isArray(saved)) {
+      for (const it of saved) {
+        if (it && DECOR.some((d) => d.id === it.id) && Number.isFinite(it.x) && Number.isFinite(it.z)) this.placeDecor(state, it.id, it.x, it.z, Number(it.rot) || 0);
+      }
+    }
+    return state;
+  }
+
+  private placeDecor(state: NonNullable<Game["decor"]>, id: DecorId, x: number, z: number, rot: number) {
+    const info = DECOR.find((d) => d.id === id)!;
+    const group = buildDecor(id);
+    group.position.set(x, 0, z);
+    group.rotation.y = rot;
+    state.room.group.add(group);
+    const turned = Math.abs(Math.sin(rot)) > 0.5;
+    const solid = info.w ? state.room.collision.add(x, z, turned ? info.d : info.w, turned ? info.w : info.d) : undefined;
+    state.items.push({ id, x, z, rot, group, solid });
+  }
+
+  private buyDecor(id: DecorId) {
+    const d = this.decor;
+    const p = this.player;
+    if (!d || this.area !== "interior") return;
+    const info = DECOR.find((x) => x.id === id)!;
+    const coins = getCoins(this.registry.get("coins"));
+    if (p.elevation > 0.5) return this.toast("Go downstairs to put furniture down.", 2000);
+    if (coins < info.price) return this.toast(`You need ${info.price} coins for the ${info.name} (you have ${coins}).`, 2200);
+    if (d.items.length >= Game.DECOR_MAX) return this.toast("Your house is full of furniture! Pick something up first.", 2200);
+    const { room } = d;
+    const reach = 0.45 + Math.max(info.w, info.d, 0.6) / 2 + 0.3;
+    const x = clamp(p.pos.x + p.facing.x * reach, 0.6, room.cols - 0.6);
+    const z = clamp(p.pos.z + p.facing.z * reach, 0.6, room.exit.minZ - 1.3);
+    // Never drop it on top of you, or you'd be stuck inside it.
+    if (info.w && Math.abs(x - p.pos.x) < info.w / 2 + 0.45 && Math.abs(z - p.pos.z) < info.d / 2 + 0.45) {
+      return this.toast("Not enough room there. Turn to face an open spot!", 2000);
+    }
+    if (info.w && room.collision.hits(x, z, Math.min(info.w, info.d) / 2 - 0.05)) return this.toast("Something is already there. Try another spot!", 2000);
+    // Turn it to face you, in quarter turns.
+    const rot = Math.round(Math.atan2(p.pos.x - x, p.pos.z - z) / (Math.PI / 2)) * (Math.PI / 2);
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), -info.price));
+    this.placeDecor(d, id, x, z, rot);
+    this.saveDecor();
+    playPop();
+    this.juice.twinkle(this.scene, x, 0.8, z, 0xffe08a, 10);
+    this.toast(`${info.emoji} You put down a ${info.name}! (-${info.price} coins)`, 1800, "#fff2c8");
+    this.refreshDecorPanel();
+  }
+
+  /** Pick up the closest piece of furniture and get its coins back. */
+  private pickUpDecor() {
+    const d = this.decor;
+    const p = this.player;
+    if (!d || !d.items.length) return this.toast("There's no furniture to pick up yet.", 1800);
+    let best = d.items[0];
+    for (const it of d.items) if (distance(p.pos.x, p.pos.z, it.x, it.z) < distance(p.pos.x, p.pos.z, best.x, best.z)) best = it;
+    if (distance(p.pos.x, p.pos.z, best.x, best.z) > 2.5) return this.toast("Walk up next to the furniture you want to pick up.", 2000);
+    const info = DECOR.find((x) => x.id === best.id)!;
+    best.group.removeFromParent();
+    if (best.solid) best.solid.enabled = false;
+    d.items = d.items.filter((it) => it !== best);
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), info.price));
+    this.saveDecor();
+    playPop();
+    this.toast(`${info.emoji} You picked up the ${info.name} (+${info.price} coins back).`, 1800, "#fff2c8");
+    this.refreshDecorPanel();
+  }
+
+  private refreshDecorPanel() {
+    const el = this.decorEl;
+    if (!el) return;
+    const coins = getCoins(this.registry.get("coins"));
+    (el.querySelector("[data-coins]") as HTMLElement).textContent = `You have ${coins} coins · ${this.decor?.items.length ?? 0}/${Game.DECOR_MAX} things in your house`;
+    el.querySelectorAll<HTMLButtonElement>("[data-decor]").forEach((b) => {
+      const info = DECOR.find((x) => x.id === b.dataset.decor)!;
+      b.style.opacity = coins >= info.price ? "1" : "0.45";
+    });
+  }
+
+  private buildDecorPanel(): HTMLDivElement {
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", right: "14px", top: "50%", transform: "translateY(-50%)", zIndex: "45", display: "none", width: "250px",
+      background: "rgba(48,32,20,.9)", border: "2px solid #e8c07a", borderRadius: "14px", padding: "10px 12px",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff4e0", textAlign: "center", boxShadow: "0 0 20px rgba(0,0,0,.5)",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    el.innerHTML = `<div style="font-weight:900;font-size:16px">🏠 DECORATE</div>
+      <div style="font-size:11px;opacity:.8;margin:2px 0 6px">Face where you want it, then click to buy it and put it down</div>
+      <div data-list style="display:grid;grid-template-columns:1fr 1fr;gap:5px"></div>
+      <button data-pickup style="margin-top:7px;width:100%;padding:6px;border-radius:8px;border:none;background:#8a5a3a;color:#fff;font-weight:700;cursor:pointer">🧹 Pick up the closest one</button>
+      <div data-coins style="font-size:11px;margin-top:6px;opacity:.85"></div>
+      <div style="font-size:11px;opacity:.7">Press U to close</div>`;
+    const list = el.querySelector("[data-list]") as HTMLDivElement;
+    for (const info of DECOR) {
+      const b = document.createElement("button");
+      b.dataset.decor = info.id;
+      Object.assign(b.style, { padding: "5px 2px", borderRadius: "8px", border: "1px solid #e8c07a", background: "#5a3a24", color: "#fff4e0", cursor: "pointer", fontSize: "12px" });
+      b.innerHTML = `<span style="font-size:18px">${info.emoji}</span><br>${info.name}<br><b style="color:#ffe08a">${info.price} 🪙</b>`;
+      b.addEventListener("click", () => this.buyDecor(info.id));
+      list.appendChild(b);
+    }
+    (el.querySelector("[data-pickup]") as HTMLButtonElement).addEventListener("click", () => this.pickUpDecor());
+    document.body.appendChild(el);
+    return el;
+  }
+
+  private updateDecor() {
+    const inHouse = this.area === "interior" && !!this.decor && !this.player.isDead;
+    if (!inHouse) {
+      if (this.decorEl) this.decorEl.style.display = "none";
+      return;
+    }
+    if (this.input.justPressed("KeyU")) {
+      this.decorEl ??= this.buildDecorPanel();
+      const open = this.decorEl.style.display === "none";
+      this.decorEl.style.display = open ? "block" : "none";
+      if (open) this.refreshDecorPanel();
+    }
+    // A little life: the TV flickers and the fish swim round their bowls.
+    const t = this.now / 1000;
+    for (const it of this.decor!.items) {
+      for (const child of it.group.children) {
+        if (child.userData.tvScreen) ((child as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity = 0.6 + Math.sin(t * 7) * 0.15 + Math.random() * 0.15;
+        if (child.userData.bowlFish) {
+          child.position.set(Math.cos(t * 1.5) * 0.1, 0.6 + Math.sin(t * 2) * 0.03, Math.sin(t * 1.5) * 0.1);
+          child.rotation.y = -t * 1.5;
+        }
+      }
     }
   }
 
