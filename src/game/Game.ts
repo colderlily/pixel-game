@@ -2200,7 +2200,8 @@ export class Game {
     } else if (a.rainAmount > 0.3) text = a.stormy ? "⛈️ THUNDERSTORM! Lightning and rain!" : "🌧️ It's raining!";
     else if (getSeason() === "winter" && !fall) text = "❄️ It's snowing!";
     else if (fall && fall.what === "snow") text = "❄️ It's snowing!";
-    text = [time, text].filter(Boolean).join("   ·   ");
+    const flying = outside && p.isFlying ? (this.landFits(p.pos.x, p.pos.z) || islandAt(p.pos.x, p.pos.z) ? "🦅 Press E to land and get off" : "🦅 Fly over land, then press E to get off") : "";
+    text = [flying, time, text].filter(Boolean).join("   ·   ");
     if (this.weatherEl.textContent !== text) this.weatherEl.textContent = text;
     const show = text ? "block" : "none";
     if (this.weatherEl.style.display !== show) this.weatherEl.style.display = show;
@@ -8290,6 +8291,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.griffinHome) marks.push({ emoji: "🦅", name: "GRIFFIN", x: this.griffinHome.x, z: this.griffinHome.z });
     if (this.ferrisWheel) marks.push({ emoji: "🎡", name: "FERRIS WHEEL", x: this.ferrisWheel.parent?.position.x ?? 0, z: this.ferrisWheel.parent?.position.z ?? 0 });
     drawMapMarks(this.minimap, marks, false);
     drawMapMarks(this.bigMap, marks, true);
@@ -9445,14 +9447,23 @@ export class Game {
         return true;
       }
       if (!this.landFits(p.pos.x, p.pos.z)) {
-        this.setMessage("You can only land over dry, open ground. Fly over an island!", 2200);
-        return true;
+        // Over a tree or a roof? Land on the nearest open ground close by instead.
+        const spot = this.findSpot((x, z) => this.landFits(x, z), 0.5, 8);
+        if (!spot) {
+          this.setMessage("🦅 You can only land over an island. Fly over land and press E again!", 2500);
+          return true;
+        }
+        p.setPosition(spot.x, spot.z);
       }
       this.griffinLanding = true;
       this.setMessage("Gliding down...", 1500);
       return true;
     }
-    if (!home || p.isSailing || p.swimming || distance(p.pos.x, p.pos.z, home.x, home.z) > 3.4) return false;
+    if (!home || distance(p.pos.x, p.pos.z, home.x, home.z) > 4.2) return false;
+    if (p.isSailing || p.swimming) {
+      this.setMessage("🦅 Get out of the water first, then press E by the griffin!", 2500);
+      return true;
+    }
     if (p.isRiding) {
       // Hop off your horse and onto the griffin.
       p.setRiding(false);
@@ -9464,7 +9475,7 @@ export class Game {
     home.model.children[1].visible = false;
     playWhistle();
     this.juice.burst(this.worldScene, p.pos.x, 1, p.pos.z, [0xf4eee0, 0xc8964a, 0xffe08a], 22, 3, 0.26, 2);
-    this.toast("🦅 Up, up and away! Fly with WASD or the ARROW KEYS (or click where to go). Press E over dry land to land.", 5000, "#ffe8b0");
+    this.toast("🦅 Up, up and away! Fly with WASD or the ARROW KEYS. To get OFF: fly over land and press E.", 6000, "#ffe8b0");
     return true;
   }
 
@@ -9473,7 +9484,7 @@ export class Game {
     const home = this.griffinHome;
     const p = this.player;
     if (!home || p.isFlying || p.isDead || this.area !== "world") return;
-    if (distance(p.pos.x, p.pos.z, home.x, home.z) < 3.4) this.setMessage("🦅 Press E to climb on the griffin and FLY!", 300);
+    if (distance(p.pos.x, p.pos.z, home.x, home.z) < 4.2) this.setMessage("🦅 Press E to climb on the griffin and FLY! (Press E again over land to get off)", 300);
   }
 
   /** Finished gliding down: hop off, and the griffin flies home to its perch. */
