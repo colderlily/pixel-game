@@ -57,7 +57,8 @@ export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher
   // The far, far, FAR away islands out west
   | "sunset" | "starfall" | "meteor" | "mithril" | "aurora" | "skyreach" | "comet" | "glacier" | "starpeak" | "frostfire" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon"
   // Carnival Isle: 32 festival tents and the horse race track
-  | "carnival";
+  | "carnival"
+  | "derby";
 
 export interface Island {
   id: IslandId;
@@ -119,6 +120,8 @@ const BASE_ISLANDS: Island[] = [
   { id: "moon", name: "Moonlight Isle", x: -150, y: 420, radiusX: 44, radiusY: 33, power: 2 },
   // Carnival Isle: out in the sea south of Greenmeadow. Tents, games, and a horse race track!
   { id: "carnival", name: "Carnival Isle", x: 130, y: 500, radiusX: 56, radiusY: 38, power: 2.4 },
+  // Derby Downs: between Greenmeadow and Carnival Isle. One BIG horse race track.
+  { id: "derby", name: "Derby Downs", x: 131, y: 408, radiusX: 62, radiusY: 40, power: 2.6 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -719,7 +722,8 @@ export function getOpenGroundExclusions(): TileRect[] {
     { x: Math.floor(TREEHOUSE.x) - 4, y: Math.floor(TREEHOUSE.y) - 4, width: 9, height: 9 },
     { x: DOCK.x - 2, y: DOCK.y - 2, width: 5, height: 5 },
     { x: 143, y: 230, width: 22, height: 17 }, // Training Isle's practice yard
-    { x: 130 - 57, y: 500 - 39, width: 114, height: 78 }, // all of Carnival Isle (kept clear for the tents and the race track)
+    { x: 130 - 57, y: 500 - 39, width: 114, height: 78 }, // all of Carnival Isle (kept clear for the tents and the games)
+    { x: 131 - 63, y: 408 - 41, width: 126, height: 82 }, // all of Derby Downs (kept clear for the race track)
     ...DUNGEONS.map((d) => ({ x: d.x - 5, y: d.y - 6, width: 11, height: 10 })),
     ...WARP_STONES.map((w) => ({ x: Math.floor(w.x) - 2, y: Math.floor(w.y) - 2, width: 5, height: 5 })),
     ...SHOP_STALLS.map((st) => ({ x: Math.floor(st.x) - 4, y: Math.floor(st.y) - 3, width: 9, height: 6 })),
@@ -842,6 +846,7 @@ export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y:
   { island: "pirate", emoji: "🏴‍☠️", x: -297.5, y: 420.5 },
   { island: "moon", emoji: "🌙", x: -147.5, y: 420.5 },
   { island: "carnival", emoji: "🎡", x: 108.5, y: 523.5 },
+  { island: "derby", emoji: "🐎", x: 145.5, y: 442.5 },
 ] as Array<{ island: IslandId; emoji: string; x: number; y: number }>).map(farMoved);
 
 /** Training Isle's practice dummies: hit them all you like, they never fight back. */

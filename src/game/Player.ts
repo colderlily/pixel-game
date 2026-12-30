@@ -68,6 +68,8 @@ export class Player {
   speed = 5.6;
   /** Holding Shift to sprint makes you this much faster. */
   sprint = 1;
+  /** Slowed down by something (like the hay fences at the horse race): 1 is normal speed. */
+  mud = 1;
 
   private invulnerableUntil = 0;
   private hurtUntil = 0;
@@ -689,7 +691,7 @@ export class Player {
       this.facing.x = mx;
       this.facing.z = mz;
     }
-    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1) * (this.swimming ? 0.55 : 1) * (this.griffin ? 2.6 : 1);
+    const pace = rolling ? ROLL_SPEED * (1 - rollT * 0.6) : this.speed * this.sprint * (charging ? 0.55 : 1) * (this.swimming ? 0.55 : 1) * (this.griffin ? 2.6 : 1) * this.mud;
     const blocked = collision.move(
       this.pos,
       (mx * pace + this.knock.x) * dt,

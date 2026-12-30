@@ -263,9 +263,14 @@ const AWAY_REGION: MapRegion = (() => {
 })();
 /** Carnival Isle: its own little map. */
 const CARNIVAL_REGION: MapRegion = (() => {
-  const c = ISLANDS.find((i) => i.id === "carnival")!;
+  // Carnival Isle and Derby Downs (the horse race island) share one map.
+  const both = ISLANDS.filter((i) => i.id === "carnival" || i.id === "derby");
   const pad = 8;
-  return { key: "carnival", x: c.x - c.radiusX - pad, y: c.y - c.radiusY - pad, w: (c.radiusX + pad) * 2, h: (c.radiusY + pad) * 2 + 8 };
+  const x0 = Math.min(...both.map((i) => i.x - i.radiusX)) - pad;
+  const x1 = Math.max(...both.map((i) => i.x + i.radiusX)) + pad;
+  const y0 = Math.min(...both.map((i) => i.y - i.radiusY)) - pad;
+  const y1 = Math.max(...both.map((i) => i.y + i.radiusY)) + pad + 8;
+  return { key: "carnival", x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 })();
 /** The Sunset Isles, the far, far, FAR away west islands: their own map. */
 const WEST_SET = new Set<string>([...WEST_IDS, "sunset"]);
@@ -1583,7 +1588,7 @@ export class Game {
   private regionAt(x: number, z: number): MapRegion | undefined {
     const island = islandAt(x, z);
     if (!island) return undefined;
-    return island.id === "carnival" ? CARNIVAL_REGION : NORTH_SET.has(island.id) ? NORTH_REGION : WEST_SET.has(island.id) ? WEST_REGION : AWAY_ISLANDS.has(island.id) ? AWAY_REGION : HOME_REGION;
+    return island.id === "carnival" || island.id === "derby" ? CARNIVAL_REGION : NORTH_SET.has(island.id) ? NORTH_REGION : WEST_SET.has(island.id) ? WEST_REGION : AWAY_ISLANDS.has(island.id) ? AWAY_REGION : HOME_REGION;
   }
 
 
@@ -2965,7 +2970,7 @@ export class Game {
   /** A big "what's new" card the first time you play after an update. */
   private static showUpdatePopup() {
     const KEY = "greenmeadowUpdateSeen";
-    const VERSION = "2026-12-30d";
+    const VERSION = "2026-12-30e";
     if (localStorage.getItem(KEY) === VERSION) return;
     const card = document.createElement("div");
     Object.assign(card.style, {
@@ -2981,7 +2986,7 @@ export class Game {
       🗨️ <b>Talk back!</b> Some people now ASK you things: click the answer you want to say and they'll answer you. Others just chat<br>
       🎟️ <b>CARNIVAL TOKS!</b> The carnival games (and the horse race) give you 1, 5, 10 or 20 toks: the better you do, the more you get! Trade them for prizes and fireworks at the 🎁 PRIZE COUNTER<br>
       🎪 <b>TENT GAMES!</b> All 30 carnival tents are games now: eating contests, aim-and-throw, and pick-a-box. 10 toks to play, and you win prizes like golden apples, diamonds and potions<br>
-      🐎 <b>HORSE RACE STAND</b> right by the other carnival games: press F there and you go straight to the start line on a horse!<br>
+      🐎 <b>DERBY DOWNS!</b> The horse race has its OWN island now (warp with J, 🐎 stone)! The track is HUGE, the fences keep you on it, and the 🌾 hay fences slow your horse right down. Go round them!<br>
       💬 <b>Talking bar!</b> What people say types out in a bar at the bottom. Press B to make them talk faster, and B again for what they say next<br>
       🤿 <b>DIVING!</b> While swimming, press Y to dive. Under water, swim up to glowing things and press Z to catch them with your net. Y or Space swims back up. Watch your air!<br>
       💬 <b>People chat more!</b> Talking pops up 3-4 speech bubbles with news and tips<br>
@@ -3734,7 +3739,7 @@ export class Game {
     { title: "🐉 DRAGONVALE", color: "#bfe8ff", ids: ["frost", "whale", "sunstone", "marsh", "reef", "lantern", "pebble", "dragon", "rainbow"] },
     { title: "🌅 SUNSET ISLES", color: "#ffd6f0", ids: ["sunset", ...WEST_IDS] },
     { title: "⭐ STARFALL ISLES", color: "#d6e4ff", ids: ["starfall", ...NORTH_IDS] },
-    { title: "🎡 CARNIVAL ISLE", color: "#ffe0a8", ids: ["carnival"] },
+    { title: "🎡 CARNIVAL ISLE", color: "#ffe0a8", ids: ["carnival", "derby"] },
   ];
 
   /** O opens and closes the world map; Esc or B closes it too. While it's open the game waits. */
@@ -4834,7 +4839,7 @@ export class Game {
   private static readonly CHAT_TIPS = [
     "Did you know there's a griffin near the Starter Village? Press E by its perch to FLY!",
     "They say a castle floats over the sea... only a griffin can get you there.",
-    "Have you been to Carnival Isle? Press J and warp there. The horse race is SO fun!",
+    "Have you been to Derby Downs? Press J and warp to the 🐎 stone. The horse race is SO fun!",
     "The volcano on Volcano Isle erupts sometimes. Run out of the red circles!",
     "You can dive under the sea with Y, and catch treasure with your net (Z)!",
     "If you play the ocarina (I), you can turn night into morning!",
@@ -7357,25 +7362,13 @@ export class Game {
     this.worldGroup.add(sign);
     this.festival = { x: fx, z: fz, balloonBooth: { x: left.x, z: left.z + 1.6 }, raceBooth: { x: right.x, z: right.z + 1.6 } };
     this.placeMiniGames(fx, fz);
-    if (isIslandTile(Math.floor(fx + 20), Math.floor(fz)) && !isWaterTile(Math.floor(fx + 20), Math.floor(fz))) {
-      this.buildBooth(fx + 20, fz, "🐎 HORSE RACE", 0x8a5a32);
-      this.raceStand = { x: fx + 20, z: fz + 1.6 };
-    }
-    // Signs pointing the way to the horse race track, on the east side of the island.
-    for (const [sx, sz] of [[fx + 6, fz + 4.5], [fx + 20, fz + 4.5], [cx - 2, cz + 4]]) {
-      if (!isIslandTile(Math.floor(sx), Math.floor(sz)) || this.collision.hits(sx, sz, 0.4)) continue;
-      const post = Game.placed(new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.12), mat(0x6b4226)), sx, 1.1, sz);
-      this.worldGroup.add(post);
-      const arrow = textSign("🐎 HORSE RACE ➡", 2.2, 0.5, "#8a5a32", "#ffffff");
-      arrow.position.set(sx, 2.1, sz + 0.08);
-      this.worldGroup.add(arrow);
-    }
     if (isIslandTile(Math.floor(fx - 12), Math.floor(fz + 9)) && !isWaterTile(Math.floor(fx - 12), Math.floor(fz + 9))) {
       this.buildBooth(fx - 12, fz + 9, "🎁 PRIZE COUNTER", 0xe8c83a);
       this.prizeBooth = { x: fx - 12, z: fz + 10.6 };
     }
     this.buildFerrisWheel(cx - 24, cz - 26);
-    this.buildRaceTrack(cx + 26, cz - 2);
+    const derby = ISLANDS.find((i) => i.id === "derby");
+    if (derby) this.buildRaceTrack(derby.x, derby.y - 2);
   }
 
   /** A big Ferris wheel that slowly turns. */
@@ -7415,11 +7408,17 @@ export class Game {
   // --- The Horse Race on Carnival Isle: 2 laps round a track full of hay bales, against the clock ---
 
   private carnivalTents: Array<{ x: number; z: number; label: string }> = [];
-  private track?: { x: number; z: number; a: number; b: number; stable: { x: number; z: number }; obstacles: Array<{ x: number; z: number }> };
+  private track?: {
+    x: number; z: number; a: number; b: number; width: number; stable: { x: number; z: number }; standsZ: number;
+    /** Hay fences across part of the track: where they are round the oval (angle), and which side they block. */
+    fences: Array<{ th: number; side: number }>;
+  };
   private horseRace?: { start: number; go: number; until: number; gate: number; lap: number; lent: boolean; penalty: number; bonkUntil: number };
-  private static readonly RACE_GATES = 8;
+  private static readonly RACE_GATES = 16;
   private static readonly RACE_LAPS = 2;
-  private static readonly RACE_LIMIT = 75_000;
+  private static readonly RACE_LIMIT = 100_000;
+  private static readonly RACE_GOLD = 45_000;
+  private static readonly RACE_SILVER = 60_000;
   private static readonly RACE_BEST_KEY = "greenmeadowHorseRaceBest";
 
   private trackPoint(t: number) {
@@ -7429,77 +7428,119 @@ export class Game {
     return { x: tr.x + Math.cos(a) * tr.a, z: tr.z + Math.sin(a) * tr.b };
   }
 
+  /** Where you are on the track: the angle round the oval, and how far from the middle of the track (+ outside, - inside). */
+  private trackPos(px: number, pz: number) {
+    const tr = this.track!;
+    const th = Math.atan2((pz - tr.z) / tr.b, (px - tr.x) / tr.a);
+    const cx = tr.x + Math.cos(th) * tr.a;
+    const cz = tr.z + Math.sin(th) * tr.b;
+    let nx = Math.cos(th) / tr.a;
+    let nz = Math.sin(th) / tr.b;
+    const l = Math.hypot(nx, nz) || 1;
+    nx /= l;
+    nz /= l;
+    return { th, off: (px - cx) * nx + (pz - cz) * nz, nx, nz };
+  }
+
+  /** A big oval race track that fills Derby Downs, with white fences, hay fences, stands and a stable. */
   private buildRaceTrack(x: number, z: number) {
-    const a = 13;
-    const b = 9;
-    const width = 3.6;
-    this.track = { x, z, a, b, stable: { x, z: z + b + 5.2 }, obstacles: [] };
+    const a = 40;
+    const b = 22;
+    const width = 7;
+    const fences: Array<{ th: number; side: number }> = [];
+    this.track = { x, z, a, b, width, stable: { x, z: z + b + width / 2 + 4.5 }, standsZ: z - b - width / 2 - 3, fences };
     // The dirt track: an oval ring.
     const shape = new THREE.Shape();
     shape.absellipse(0, 0, a + width / 2, b + width / 2, 0, Math.PI * 2, false, 0);
     const hole = new THREE.Path();
     hole.absellipse(0, 0, a - width / 2, b - width / 2, 0, Math.PI * 2, true, 0);
     shape.holes.push(hole);
-    const dirt = new THREE.Mesh(new THREE.ShapeGeometry(shape, 48), new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 1 }));
+    const dirt = new THREE.Mesh(new THREE.ShapeGeometry(shape, 120), new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 1 }));
     dirt.rotation.x = Math.PI / 2;
     dirt.position.set(x, 0.04, z);
     dirt.receiveShadow = true;
     this.worldGroup.add(dirt);
-    // White fences on both sides (just posts and rails, so they never trap you).
+    // White fences on both sides: posts and two rails (instanced, so hundreds cost almost nothing).
     const white = mat(0xf4f0e8);
+    const posts: THREE.Matrix4[] = [];
+    const rails: THREE.Matrix4[] = [];
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
     for (const r of [-1, 1]) {
-      const ra = a + r * (width / 2 + 0.25);
-      const rb = b + r * (width / 2 + 0.25);
-      const n = r > 0 ? 44 : 30;
+      const ra = a + r * (width / 2 + 0.2);
+      const rb = b + r * (width / 2 + 0.2);
+      const n = r > 0 ? 130 : 90;
       for (let i = 0; i < n; i++) {
         const t = (i / n) * Math.PI * 2;
+        const t2 = ((i + 1) / n) * Math.PI * 2;
+        // A gap in the outside fence at the south, to ride in and out.
+        const gap = (u: number) => r > 0 && Math.abs(u - Math.PI / 2) < 0.07;
         const px = x + Math.cos(t) * ra;
         const pz = z + Math.sin(t) * rb;
-        // Leave a gap at the south for riding on and off.
-        if (r > 0 && Math.abs(t - Math.PI / 2) < 0.18) continue;
-        this.worldGroup.add(boxMesh(0.1, 0.7, 0.1, white, px, 0, pz));
-        const t2 = ((i + 1) / n) * Math.PI * 2;
         const qx = x + Math.cos(t2) * ra;
         const qz = z + Math.sin(t2) * rb;
-        if (r > 0 && Math.abs(t2 - Math.PI / 2) < 0.18) continue;
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, Math.hypot(qx - px, qz - pz)), white);
-        rail.position.set((px + qx) / 2, 0.55, (pz + qz) / 2);
-        rail.rotation.y = Math.atan2(qx - px, qz - pz);
-        this.worldGroup.add(rail);
+        if (!gap(t)) posts.push(new THREE.Matrix4().makeTranslation(px, 0.45, pz));
+        if (gap(t) || gap(t2)) continue;
+        const len = Math.hypot(qx - px, qz - pz);
+        q.setFromAxisAngle(up, Math.atan2(qx - px, qz - pz));
+        for (const y of [0.35, 0.7]) rails.push(new THREE.Matrix4().compose(new THREE.Vector3((px + qx) / 2, y, (pz + qz) / 2), q, new THREE.Vector3(1, 1, len)));
       }
     }
-    // Hay bales across half the track: steer around them!
+    const postMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.9, 0.12), white, posts.length);
+    posts.forEach((m, i) => postMesh.setMatrixAt(i, m));
+    const railMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.07, 1), white, rails.length);
+    rails.forEach((m, i) => railMesh.setMatrixAt(i, m));
+    for (const m of [postMesh, railMesh]) {
+      m.castShadow = true;
+      m.computeBoundingSphere();
+      this.worldGroup.add(m);
+    }
+    // Hay fences: a row of hay bales across part of the track (one side, then the other). Hit one and your horse slows right down!
     const hay = mat(0xd8b44a, { roughness: 1 });
-    for (let i = 0; i < 7; i++) {
-      const t = ((i + 0.6) / 7) * Math.PI * 2;
+    const stripe = mat(0xa8842a, { roughness: 1 });
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      const th = Math.PI / 2 + ((i + 0.5) / count) * Math.PI * 2;
       const side = i % 2 ? 1 : -1;
-      const tt = Math.PI / 2 + t;
-      const ox = x + Math.cos(tt) * (a + side * 0.9);
-      const oz = z + Math.sin(tt) * (b + side * 0.9);
-      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.4, 14), hay);
-      bale.rotation.z = Math.PI / 2;
-      bale.rotation.y = -tt;
-      bale.position.set(ox, 0.55, oz);
-      bale.castShadow = true;
-      this.worldGroup.add(bale);
-      this.track.obstacles.push({ x: ox, z: oz });
+      fences.push({ th, side });
+      const cx = x + Math.cos(th) * a;
+      const cz = z + Math.sin(th) * b;
+      let nx = Math.cos(th) / a;
+      let nz = Math.sin(th) / b;
+      const l = Math.hypot(nx, nz);
+      nx /= l;
+      nz /= l;
+      // Bales from the edge of the track to just past the middle.
+      for (let k = 0; k < 4; k++) {
+        const off = side * (width / 2 - 0.5 - k * 1.05);
+        const bale = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 0.9), hay);
+        bale.position.set(cx + nx * off, 0.4, cz + nz * off);
+        bale.rotation.y = Math.atan2(nx, nz);
+        bale.castShadow = true;
+        this.worldGroup.add(bale);
+        const band = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.1, 0.92), stripe);
+        band.position.set(bale.position.x, 0.45, bale.position.z);
+        band.rotation.y = bale.rotation.y;
+        this.worldGroup.add(band);
+      }
     }
     // The start and finish line: a checkered banner over the south of the track.
     const sp = { x, z: z + b };
-    for (const s of [-1, 1]) this.worldGroup.add(boxMesh(0.14, 3, 0.14, white, sp.x + s * 0.2, 0, sp.z + s * (width / 2 + 0.3)));
-    const flag = textSign("🏁 START · FINISH 🏁", 4.2, 0.6, "#111111", "#ffffff");
-    flag.position.set(sp.x, 3.1, sp.z);
+    for (const s of [-1, 1]) this.worldGroup.add(boxMesh(0.16, 3.6, 0.16, white, sp.x, 0, sp.z + s * (width / 2 + 0.3)));
+    const flag = textSign("🏁 START · FINISH 🏁", width + 0.6, 0.7, "#111111", "#ffffff");
+    flag.position.set(sp.x, 3.6, sp.z);
     flag.rotation.y = Math.PI / 2;
     this.worldGroup.add(flag);
-    for (let i = 0; i < 8; i++) this.worldGroup.add(boxMesh(0.5, 0.02, 0.45, i % 2 ? 0x111111 : 0xffffff, sp.x, 0.05, sp.z - width / 2 + 0.22 + i * 0.45));
+    for (let i = 0; i < 14; i++) this.worldGroup.add(boxMesh(0.6, 0.02, 0.5, i % 2 ? 0x111111 : 0xffffff, sp.x, 0.05, sp.z - width / 2 + 0.25 + i * 0.5));
     // The stable, where the race starts.
     this.buildBooth(this.track.stable.x, this.track.stable.z - 1.6, "🐎 HORSE RACE", 0x8a5a32);
-    // Stands for the crowd.
-    for (let i = 0; i < 3; i++) this.worldGroup.add(boxMesh(6, 0.4 + i * 0.4, 0.8, 0x8a6a4a, x, 0, z - b - width / 2 - 2 - i * 0.8));
+    const sign = textSign("🐎 DERBY DOWNS 🐎", 5, 0.8, "#8a5a32", "#ffe08a");
+    sign.position.set(x, 3.6, this.track.stable.z - 1.6 + 0.6);
+    this.worldGroup.add(sign);
+    // Big stands for the crowd on the north side.
+    for (let i = 0; i < 4; i++) this.worldGroup.add(boxMesh(24, 0.4 + i * 0.4, 0.9, i % 2 ? 0x9a7a5a : 0x8a6a4a, x, 0, this.track.standsZ - i * 0.9));
+    this.collision.add(x, this.track.standsZ - 1.35, 24, 3.6);
   }
-
-  /** A Horse Race stand in the plaza too: F there takes you straight to the start line. */
-  private raceStand?: { x: number; z: number };
 
   private updateHorseRace(): boolean {
     const tr = this.track;
@@ -7512,10 +7553,10 @@ export class Game {
     }
     const race = this.horseRace;
     if (!race) {
-      const atStand = !!this.raceStand && distance(p.pos.x, p.pos.z, this.raceStand.x, this.raceStand.z) < 1.6;
-      if (this.festGame || this.miniGame || this.tentGame || p.isDead || p.isSailing || p.isFlying || (!atStand && distance(p.pos.x, p.pos.z, tr.stable.x, tr.stable.z) > 1.8)) return false;
+      p.mud = 1;
+      if (this.festGame || this.miniGame || this.tentGame || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, tr.stable.x, tr.stable.z) > 1.8) return false;
       const best = Number(localStorage.getItem(Game.RACE_BEST_KEY) ?? "0");
-      this.setMessage(`🐎 HORSE RACE: ride 2 laps round the track, dodging the hay bales, in under ${Game.RACE_LIMIT / 1000} seconds! Press F to race.${best ? ` (Best: ${(best / 1000).toFixed(1)}s)` : ""}`, 300);
+      this.setMessage(`🐎 HORSE RACE: ride 2 laps round the big track! Go round the 🌾 hay fences (they slow you down). Hold Shift to gallop! Finish in under ${Game.RACE_LIMIT / 1000} seconds! Press F to race.${best ? ` (Best: ${(best / 1000).toFixed(1)}s)` : ""}`, 300);
       if (!this.input.justPressed("KeyF")) return true;
       this.input.consume("KeyF");
       // No horse of your own? The stable lends you one.
@@ -7532,6 +7573,15 @@ export class Game {
       playQuestComplete();
       return true;
     }
+    // The fences keep you on the track: you can't ride off it during the race.
+    {
+      const at = this.trackPos(p.pos.x, p.pos.z);
+      const max = tr.width / 2 - 0.45;
+      if (Math.abs(at.off) > max) {
+        const push = at.off - Math.sign(at.off) * max;
+        p.setPosition(p.pos.x - at.nx * push, p.pos.z - at.nz * push);
+      }
+    }
     // 3, 2, 1... hold still on the start line.
     if (now < race.go) {
       const sp = this.trackPoint(0);
@@ -7542,7 +7592,7 @@ export class Game {
     if (now - race.go < 900) this.festHudText("🐎 GO GO GO! 🐎");
     // Through the gates in order, all the way round, twice.
     const g = this.trackPoint((race.gate / Game.RACE_GATES) * Math.PI * 2);
-    if (distance(p.pos.x, p.pos.z, g.x, g.z) < 3.2) {
+    if (distance(p.pos.x, p.pos.z, g.x, g.z) < tr.width / 2 + 1.2) {
       if (race.gate === Game.RACE_GATES) {
         race.lap++;
         race.gate = 1;
@@ -7552,16 +7602,22 @@ export class Game {
         }
       } else race.gate++;
     }
-    // Hay bales: bump into one and you lose 2 seconds.
-    if (now >= race.bonkUntil) {
-      for (const o of tr.obstacles) {
-        if (distance(p.pos.x, p.pos.z, o.x, o.z) > 1.05) continue;
-        race.penalty += 2000;
-        race.bonkUntil = now + 1200;
+    // Hay fences: ride into one and your horse slows right down.
+    {
+      const at = this.trackPos(p.pos.x, p.pos.z);
+      const speedHere = Math.hypot(tr.a * Math.sin(at.th), tr.b * Math.cos(at.th));
+      const inHay = tr.fences.some((f) => {
+        let d = Math.abs(at.th - f.th) % (Math.PI * 2);
+        if (d > Math.PI) d = Math.PI * 2 - d;
+        return d * speedHere < 0.85 && at.off * f.side > -0.9;
+      });
+      p.mud = inHay ? 0.3 : 1;
+      if (inHay && now >= race.bonkUntil) {
+        race.bonkUntil = now + 1500;
         playHit();
-        this.juice.shake(0.2);
-        this.floatText("BONK! +2s", p.pos.x, 2.6, p.pos.z, "#ff8a6a");
-        break;
+        this.juice.shake(0.15);
+        this.juice.burst(this.worldScene, p.pos.x, 0.8, p.pos.z, [0xd8b44a, 0xf0d070], 10, 2.5, 0.16, 2);
+        this.floatText("🌾 HAY! Slowww...", p.pos.x, 2.6, p.pos.z, "#ffd88a");
       }
     }
     const time = now - race.go + race.penalty;
@@ -7570,6 +7626,7 @@ export class Game {
     const fell = !p.isRiding;
     if (!done && time < Game.RACE_LIMIT && !p.isDead && !fell) return true;
     this.horseRace = undefined;
+    p.mud = 1;
     this.festHudText(undefined);
     if (race.lent && p.isRiding) {
       p.setRiding(false);
@@ -7582,8 +7639,8 @@ export class Game {
     const best = Number(localStorage.getItem(Game.RACE_BEST_KEY) ?? "0");
     const record = !best || time < best;
     if (record) localStorage.setItem(Game.RACE_BEST_KEY, String(time));
-    const medal = time < 35_000 ? "🥇 GOLD" : time < 50_000 ? "🥈 SILVER" : "🥉 BRONZE";
-    const tokens = time < 35_000 ? 20 : time < 50_000 ? 10 : 5;
+    const medal = time < Game.RACE_GOLD ? "🥇 GOLD" : time < Game.RACE_SILVER ? "🥈 SILVER" : "🥉 BRONZE";
+    const tokens = time < Game.RACE_GOLD ? 20 : time < Game.RACE_SILVER ? 10 : 5;
     this.giveTokens(tokens);
     playQuestComplete();
     this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0xff4a4a, 0x4ab8ff, 0x5ad85a], 30, 4, 0.22, 3);
@@ -7783,10 +7840,10 @@ export class Game {
       const tr = this.track;
       if (tr) {
         for (let i = 0, tries = 0; i < 8 && tries < 80; tries++) {
-          const x = tr.x + rng.float(-6, 6);
-          const z = tr.z - tr.b - 4.5 - rng.float(0, 1.5);
+          const x = tr.x + rng.float(-11, 11);
+          const z = tr.standsZ + 1.3 + rng.float(0, 1);
           if (!free(x, z)) continue;
-          add(x, z, ["Go, go, GO! Look at that horse run!", "Talk to the stable and press F to race!"]).festive = true;
+          add(x, z, ["Go, go, GO! Look at that horse run!", "Go to the stable at the south and press F to race!"]);
           i++;
         }
       }
@@ -7813,7 +7870,7 @@ export class Game {
     const folk = this.npcs.filter((n) => n.festive && !n.visiting);
     if (!folk.length) return;
     const npc = folk[Math.floor(Math.random() * folk.length)];
-    const spots = [...this.carnivalTents, { x: f.x, z: f.z + 3 }, ...(this.track ? [{ x: this.track.x, z: this.track.z - this.track.b - 4.5 }] : [])];
+    const spots = [...this.carnivalTents, { x: f.x, z: f.z + 3 }];
     const to = spots[Math.floor(Math.random() * spots.length)];
     npc.goVisit(to.x + randomFloat(-1.5, 1.5), to.z + randomFloat(0.5, 2), this.now + 30_000 + Math.random() * 40_000);
   }
