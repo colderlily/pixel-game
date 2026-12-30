@@ -7,7 +7,7 @@ import { Underwater, type CatchKind } from "../world/underwater";
 import { Kraken } from "../world/kraken";
 import { buildGriffin } from "../render/griffin";
 import { MORNING_SONG, NIGHT_SONG, OCARINA_NOTES, playOcarinaNote, playOcarinaSong } from "./ocarina";
-import { getSeason, restoreClock, setTimeOfDay, type SeasonName } from "../gameState";
+import { getSeason, restoreClock, SEASON_DAYS, SEASON_EMOJI, setTimeOfDay, type SeasonName } from "../gameState";
 import { addDaily, dailyChallenges, type DailyKind } from "../daily";
 import { POTIONS } from "../inventory";
 import { CAMERA_VIEW_NAMES, nextCameraView, settings } from "../settings";
@@ -474,7 +474,6 @@ const NIGHT = { sky: new THREE.Color(0x101a33), sun: 0.35, hemi: 0.28, exposure:
 
 const PROMPT: HudLineOptions = { x: 400, y: 500, originX: 0.5, originY: 0.5, fontSize: 12, color: "#fffbe3", background: "#263b32", padding: 6 };
 const DIALOGUE: HudLineOptions = { x: 400, y: 425, originX: 0.5, originY: 0.5, fontSize: 12, color: "#ffffff", background: "#1d2924", padding: 8, maxWidth: 620, align: "center" };
-const TOAST: HudLineOptions = { x: 400, y: 470, originX: 0.5, originY: 0.5, fontSize: 11, color: "#fff2b3", background: "#1d2924", padding: 5 };
 
 /** What a quest gives you besides coins: some materials, and maybe a new move or the Wind Cape. */
 interface QuestBonus {
@@ -2175,11 +2174,25 @@ export class Game {
       document.body.appendChild(this.weatherEl);
     }
     const a = this.ambient;
-    const coming = a.forecast(this.now);
+    const outside = this.area === "world";
+    const coming = outside ? a.forecast(this.now) : undefined;
     const p = this.player;
-    const fall = Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""];
+    const fall = outside ? Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] : undefined;
+    // Night and morning: a warning before, and news when it happens.
+    const { day, minutes: m } = getClock();
+    const order: SeasonName[] = ["spring", "summer", "fall", "winter"];
+    const nextSeason = order[Math.floor(day / SEASON_DAYS) % 4];
+    let time = "";
+    if (m >= 17 * 60 && m < 18 * 60) time = "🌇 Night is coming soon!";
+    else if (m >= 18 * 60 && m < 20 * 60) time = "🌙 The sun is going down... night is coming!";
+    else if (m >= 20 * 60 && m < 20 * 60 + 40) time = "🌙 It's NIGHT! Monsters are out. Stay safe!";
+    else if (m >= 4 * 60 && m < 5 * 60) time = "🌅 Morning is coming soon!";
+    else if (m >= 5 * 60 && m < 7 * 60) time = "🌅 The sun is coming up!";
+    else if (m >= 7 * 60 && m < 7 * 60 + 40) time = `☀️ Good morning! It's day ${day}`;
+    if (m >= 21 * 60 && nextSeason !== getSeason()) time = `${SEASON_EMOJI[nextSeason]} ${nextSeason.toUpperCase()} starts tomorrow!`;
     let text = "";
-    if (coming && coming.inMs < 25_000) {
+    if (!outside) text = "";
+    else if (coming && coming.inMs < 25_000) {
       const secs = Math.ceil(coming.inMs / 1000);
       text = coming.raining
         ? coming.stormy ? `⛈️ A THUNDERSTORM is coming in ${secs} seconds!` : `🌧️ Rain is coming in ${secs} seconds!`
@@ -2187,6 +2200,7 @@ export class Game {
     } else if (a.rainAmount > 0.3) text = a.stormy ? "⛈️ THUNDERSTORM! Lightning and rain!" : "🌧️ It's raining!";
     else if (getSeason() === "winter" && !fall) text = "❄️ It's snowing!";
     else if (fall && fall.what === "snow") text = "❄️ It's snowing!";
+    text = [time, text].filter(Boolean).join("   ·   ");
     if (this.weatherEl.textContent !== text) this.weatherEl.textContent = text;
     const show = text ? "block" : "none";
     if (this.weatherEl.style.display !== show) this.weatherEl.style.display = show;
@@ -2400,10 +2414,41 @@ export class Game {
     this.dialogueUntil = this.now + ms;
   }
 
+  /** News about what's happening: it shows at the TOP of the screen, under the weather and time box. */
   private toast(text: string, ms = 1800, color = "#fff2b3") {
-    setHudLine("toast", text, { ...TOAST, color });
+    if (!this.newsEl) {
+      this.newsEl = document.createElement("div");
+      Object.assign(this.newsEl.style, {
+        position: "fixed", left: "50%", top: "52px", transform: "translateX(-50%)", zIndex: "36", pointerEvents: "none",
+        display: "flex", flexDirection: "column", alignItems: "center", gap: "4px", width: "min(94vw, 720px)",
+      });
+      document.body.appendChild(this.newsEl);
+    }
+    // The same news again just stays up longer.
+    const same = [...this.newsEl.children].find((c) => (c as HTMLElement).dataset.text === text) as HTMLElement | undefined;
+    const item = same ?? document.createElement("div");
+    if (!same) {
+      item.dataset.text = text;
+      item.textContent = text;
+      Object.assign(item.style, {
+        background: "rgba(29,41,36,.9)", color, border: "2px solid rgba(255,255,255,.25)", borderRadius: "10px", padding: "5px 14px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", fontWeight: "800", fontSize: "15px", textAlign: "center",
+        boxShadow: "0 2px 8px rgba(0,0,0,.35)", transition: "opacity .3s", maxWidth: "100%",
+      });
+      this.newsEl.appendChild(item);
+      // Only the newest 3 at once.
+      while (this.newsEl.children.length > 3) this.newsEl.firstElementChild?.remove();
+    }
+    window.clearTimeout(Number(item.dataset.timer ?? 0));
+    item.style.opacity = "1";
+    const life = Math.max(ms, 2200);
+    item.dataset.timer = String(window.setTimeout(() => {
+      item.style.opacity = "0";
+      window.setTimeout(() => item.remove(), 320);
+    }, life));
     this.toastUntil = this.now + ms;
   }
+  private newsEl?: HTMLDivElement;
 
   private floatText(text: string, x: number, y: number, z: number, color: string, delay = 0, size = 14): FloatText {
     const el = document.createElement("div");
@@ -3214,7 +3259,6 @@ export class Game {
     const fallsHere = !!Game.FALLING[islandAt(p.pos.x, p.pos.z)?.id ?? ""] || isSeason("christmas") || getSeason() === "winter";
     this.ambient.update(dt, now, p.pos.x, p.pos.z, getNightAmount(), !fallsHere);
     this.updateStorm(dt);
-    this.updateWeatherBox();
     this.updateTreasure();
     this.updateFestival(attacking);
     this.updateSkyCastle();
@@ -10066,7 +10110,7 @@ export class Game {
 
   private updateDecor() {
     this.updateMapForPanels();
-    if (this.weatherEl && this.area !== "world") this.weatherEl.style.display = "none";
+    this.updateWeatherBox();
     const inHouse = this.area === "interior" && !!this.decor && !this.player.isDead;
     if (!inHouse) {
       if (this.decorEl) this.decorEl.style.display = "none";
