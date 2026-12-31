@@ -3290,6 +3290,7 @@ export class Game {
     this.updateNewYear();
     this.updateInvasion();
     this.updateFishDerby();
+    this.updateLavaDodge();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -7962,6 +7963,97 @@ export class Game {
     return true;
   }
 
+  // --- Volcano Escape: lava bombs rain down from the volcano. Dodge them for 60 seconds! ---
+
+  private static readonly LAVA_TIME = 60_000;
+  /** Fewest hits when you survived, plus one (so 0 means never done). */
+  private static readonly LAVA_BEST_KEY = "greenmeadowLavaBest";
+  private lavaGame?: { go: number; until: number; hits: number; nextBomb: number; bombs: Array<{ x: number; z: number; at: number; from: number; ring: THREE.Mesh; ball: THREE.Mesh }> };
+  private lavaRingGeo?: THREE.RingGeometry;
+  private lavaBallGeo?: THREE.SphereGeometry;
+
+  private lavaSpot?: { x: number; z: number };
+  private lavaStart(): { x: number; z: number } | undefined {
+    return this.lavaSpot;
+  }
+
+  private updateLavaDodge() {
+    const v = this.volcano;
+    const start = this.lavaStart();
+    if (!v || !start) return;
+    const p = this.player;
+    const now = this.now;
+    const g = this.lavaGame;
+    if (!g) {
+      if (this.area !== "world" || this.invasion || this.fishDerby || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, start.x, start.z) > 2) return;
+      this.setMessage("🌋 VOLCANO ESCAPE: lava bombs will rain down! Watch for the red circles and RUN out of them. Survive 60 seconds! Press F", 300);
+      if (!this.input.justPressed("KeyF")) return;
+      this.input.consume("KeyF");
+      this.lavaGame = { go: now + 3000, until: now + 3000 + Game.LAVA_TIME, hits: 0, nextBomb: now + 3000, bombs: [] };
+      playQuestComplete();
+      return;
+    }
+    const secs = Math.max(0, Math.ceil((g.until - now) / 1000));
+    if (now < g.go) this.invasionText(`🌋 VOLCANO ESCAPE<br>Get ready... ${Math.ceil((g.go - now) / 1000)}`);
+    else this.invasionText(`🌋 VOLCANO ESCAPE · ⏱ ${secs}s<br>💥 Hits: ${g.hits} · Stay out of the red circles!`);
+    // Drop bombs: faster and faster, many aimed right at you.
+    if (now >= g.go && now < g.until && now >= g.nextBomb) {
+      const part = (now - g.go) / Game.LAVA_TIME;
+      g.nextBomb = now + 850 - part * 520;
+      const count = part > 0.6 ? 2 : 1;
+      this.lavaRingGeo ??= new THREE.RingGeometry(0.75, 1.15, 20);
+      this.lavaBallGeo ??= new THREE.SphereGeometry(0.4, 8, 6);
+      for (let i = 0; i < count; i++) {
+        const aimed = Math.random() < 0.55;
+        const a = Math.random() * Math.PI * 2;
+        const r = aimed ? Math.random() * 1.5 : 2 + Math.random() * 7;
+        const x = p.pos.x + Math.cos(a) * r;
+        const z = p.pos.z + Math.sin(a) * r;
+        const ring = new THREE.Mesh(this.lavaRingGeo, new THREE.MeshBasicMaterial({ color: 0xff3a1a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(x, groundHeightAt(x, z, 0) + 0.06, z);
+        const ball = new THREE.Mesh(this.lavaBallGeo, mat(0xff6a1a, { emissive: 0xff4a0a, emissiveIntensity: 1.2 }));
+        this.worldGroup.add(ring, ball);
+        g.bombs.push({ x, z, at: now + 1200, from: now, ring, ball });
+      }
+    }
+    // Bombs fly in an arc from the crater, then SPLASH.
+    g.bombs = g.bombs.filter((b) => {
+      const t = Math.min(1, (now - b.from) / (b.at - b.from));
+      b.ball.position.set(v.x + (b.x - v.x) * t, v.topY + (groundHeightAt(b.x, b.z, 0) - v.topY) * t + Math.sin(t * Math.PI) * 6, v.z + (b.z - v.z) * t);
+      (b.ring.material as THREE.MeshBasicMaterial).opacity = 0.4 + 0.5 * Math.abs(Math.sin(now / 90));
+      b.ring.scale.setScalar(0.6 + t * 0.4);
+      if (now < b.at) return true;
+      this.worldGroup.remove(b.ring, b.ball);
+      (b.ring.material as THREE.Material).dispose();
+      this.juice.burst(this.worldScene, b.x, 0.4, b.z, [0xff4a0a, 0xffa83a, 0x3a302c], 14, 3, 0.2, 1.6);
+      if (!p.isDead && distance(p.pos.x, p.pos.z, b.x, b.z) < 1.15) {
+        g.hits++;
+        this.hurtPlayer(1, b.x, b.z);
+        this.floatText("🔥 OUCH!", p.pos.x, 2.6, p.pos.z, "#ff8a5a");
+      }
+      return false;
+    });
+    const ranAway = distance(p.pos.x, p.pos.z, v.x, v.z) > 22 || p.isSailing || p.isFlying || this.area !== "world";
+    if (now < g.until && !p.isDead && !ranAway) return;
+    if (now < g.until + 1300 && !p.isDead && !ranAway) return; // let the last bombs land
+    for (const b of g.bombs) this.worldGroup.remove(b.ring, b.ball);
+    this.lavaGame = undefined;
+    this.invasionText(undefined);
+    if (p.isDead || ranAway) {
+      this.toast(ranAway ? "🌋 You ran away from the volcano! Try again." : "🌋 The lava got you! Try again.", 4000);
+      return;
+    }
+    const best = Number(localStorage.getItem(Game.LAVA_BEST_KEY) ?? "0");
+    if (!best || g.hits + 1 < best) localStorage.setItem(Game.LAVA_BEST_KEY, String(g.hits + 1));
+    const prize = Math.max(20, 160 - g.hits * 20) * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
+    if (g.hits === 0) this.giveFurniture();
+    this.daily("lava");
+    playQuestComplete();
+    this.toast(`🌋 YOU ESCAPED THE VOLCANO! ${g.hits === 0 ? "🥇 NOT ONE HIT! " : `${g.hits} hit${g.hits === 1 ? "" : "s"}. `}+${prize} coins${g.hits === 0 ? " + a piece of 🪑 FURNITURE!" : ""}`, 6000, "#ffc8a0");
+  }
+
   // --- The Fishing Tournament: 3 minutes to catch the BIGGEST fish, against 3 villagers ---
 
   private static readonly DERBY_TIME = 180_000;
@@ -8145,7 +8237,7 @@ export class Game {
     const inv = this.invasion;
     if (!inv) {
       this.invasionText(undefined);
-      if (now < this.nextInvasionAt || this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.chat || this.boatRace || this.fishDerby || this.horseRace || this.tentGame || this.festGame || this.miniGame) return;
+      if (now < this.nextInvasionAt || this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.chat || this.boatRace || this.fishDerby || this.lavaGame || this.horseRace || this.tentGame || this.festGame || this.miniGame) return;
       this.nextInvasionAt = now + 60_000;
       const isl = islandAt(p.pos.x, p.pos.z);
       const folk = this.npcs.filter((n) => distance(n.pos.x, n.pos.z, p.pos.x, p.pos.z) < 25);
@@ -8758,6 +8850,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.volcano) marks.push({ emoji: "🌋", name: "VOLCANO ESCAPE", x: this.volcano.x, z: this.volcano.z });
     if (this.derbyBooth) marks.push({ emoji: "🎣", name: "FISHING TOURNAMENT", x: this.derbyBooth.x, z: this.derbyBooth.z });
     if (this.boatCourse) marks.push({ emoji: "⛵", name: "BOAT RACE", x: this.boatCourse.start.x, z: this.boatCourse.start.z });
     if (this.griffinHome) marks.push({ emoji: "🦅", name: "GRIFFIN", x: this.griffinHome.x, z: this.griffinHome.z });
@@ -9610,6 +9703,22 @@ export class Game {
         const z = Math.floor(isl.y + Math.sin(a) * r * 0.75) + 0.5;
         if (!clear(x, z)) continue;
         this.buildVolcano(x, z);
+        // The Volcano Escape sign, on open ground at the foot of the volcano.
+        for (let j = 0; j < 16; j++) {
+          const b = Math.PI / 2 + (j % 2 ? 1 : -1) * Math.ceil(j / 2) * (Math.PI / 8);
+          const sx = x + Math.cos(b) * 7.6;
+          const sz = z + Math.sin(b) * 7.6;
+          const tx = Math.floor(sx);
+          const tz = Math.floor(sz);
+          if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || this.collision.hits(sx, sz, 0.6)) continue;
+          this.lavaSpot = { x: sx, z: sz };
+          const post = Game.placed(boxMesh(0.16, 2, 0.16, 0x3a302c), sx, groundHeightAt(sx, sz, 0), sz);
+          const sign = textSign("🌋 VOLCANO ESCAPE · F", 2.6, 0.45, "#5a1a0a", "#ffd8a0");
+          sign.position.set(sx, groundHeightAt(sx, sz, 0) + 2.2, sz);
+          sign.rotation.y = Math.atan2(sx - x, sz - z);
+          this.worldGroup.add(post, sign);
+          break;
+        }
         return;
       }
     }
@@ -10542,6 +10651,7 @@ export class Game {
     const saved = num("greenmeadowInvasionsSaved");
     const cave = num(Game.ENDLESS_BEST_KEY);
     const best = Object.values(this.friendPoints()).filter((v) => v >= 10).length;
+    const lava = num(Game.LAVA_BEST_KEY);
     const friends = Object.values(this.friendPoints()).filter((v) => v >= 6).length;
     const tier = (v: number, b: number, s2: number, g: number) => (v >= g ? 3 : v >= s2 ? 2 : v >= b ? 1 : 0);
     return [
@@ -10551,6 +10661,7 @@ export class Game {
       { name: "⚔️ Village Hero", how: saved ? `Saved ${saved} village${saved === 1 ? "" : "s"} from invasions` : "Save a village from monsters", medal: tier(saved, 1, 3, 10) },
       { name: "🕳 Endless Cave", how: cave ? `Deepest floor: ${cave}` : "Go into the Endless Cave", medal: tier(cave, 1, 10, 20) },
       { name: "👫 Friendship", how: friends ? `${friends} friend${friends === 1 ? "" : "s"}, ${best} best friend${best === 1 ? "" : "s"}` : "Make friends with villagers", medal: best >= 5 ? 3 : best >= 1 ? 2 : friends >= 1 ? 1 : 0 },
+      { name: "🌋 Volcano Escape", how: lava ? `Survived with ${lava - 1} hit${lava === 2 ? "" : "s"}` : "Dodge the lava at the volcano", medal: !lava ? 0 : lava <= 1 ? 3 : lava <= 4 ? 2 : 1 },
       { name: "🌑 Shadow King", how: isShadowKingBeaten() ? "DEFEATED!" : "Still out there...", medal: isShadowKingBeaten() ? 3 : 0 },
     ];
   }
