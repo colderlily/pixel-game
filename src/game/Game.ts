@@ -261,6 +261,14 @@ const AWAY_REGION: MapRegion = (() => {
   const y1 = Math.max(...away.map((i) => i.y + i.radiusY)) + pad + 8; // room for the bottom names
   return { key: "away", x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 })();
+/** New Year's Eve and New Year's Day (real dates), or ?season=newyear to try it. */
+function newYearNow(): "eve" | "day" | undefined {
+  const asked = typeof location !== "undefined" ? new URLSearchParams(location.search).get("season") : null;
+  const d = new Date();
+  if (d.getMonth() === 11 && d.getDate() === 31) return "eve";
+  if (d.getMonth() === 0 && d.getDate() === 1) return "day";
+  return asked === "newyear" ? "eve" : undefined;
+}
 /** Carnival Isle: its own little map. */
 const CARNIVAL_REGION: MapRegion = (() => {
   // Carnival Isle and Derby Downs (the horse race island) share one map.
@@ -2200,6 +2208,14 @@ export class Game {
     } else if (a.rainAmount > 0.3) text = a.stormy ? "⛈️ THUNDERSTORM! Lightning and rain!" : "🌧️ It's raining!";
     else if (getSeason() === "winter" && !fall) text = "❄️ It's snowing!";
     else if (fall && fall.what === "snow") text = "❄️ It's snowing!";
+    const ny = newYearNow();
+    if (ny === "eve") {
+      const d = new Date();
+      const left = Math.max(0, Math.floor((new Date(d.getFullYear() + 1, 0, 1).getTime() - d.getTime()) / 1000));
+      const h = Math.floor(left / 3600);
+      const mm = Math.floor((left % 3600) / 60);
+      time = left <= 10 ? `🎆 ${left}... 🎆` : left < 60 ? `🎆 ${left} SECONDS TO THE NEW YEAR! 🎆` : `🎆 New Year's Eve! ${d.getFullYear() + 1} starts in ${h ? `${h}h ` : ""}${mm}m${time ? ` · ${time}` : ""}`;
+    } else if (ny === "day") time = `🎉 HAPPY NEW YEAR ${new Date().getFullYear()}! 🎉${time ? ` · ${time}` : ""}`;
     const flying = outside && p.isFlying ? (this.landFits(p.pos.x, p.pos.z) || islandAt(p.pos.x, p.pos.z) ? "🦅 Press E to land and get off" : "🦅 Fly over land, then press E to get off") : "";
     text = [flying, time, text].filter(Boolean).join("   ·   ");
     if (this.weatherEl.textContent !== text) this.weatherEl.textContent = text;
@@ -3269,6 +3285,7 @@ export class Game {
     this.updateTreasure();
     this.updateFestival(attacking);
     this.updateFollower();
+    this.updateNewYear();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -4973,13 +4990,21 @@ export class Game {
   private startChat(npc: Npc, first: string) {
     const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
     const night = getNightAmount() > 0.5;
-    const hello = `${pick(Game.CHAT_HELLO)} ${night ? "It's dark out... be careful, monsters are about." : "What a lovely day, isn't it?"}`;
+    const ny = newYearNow();
+    const hello = ny === "eve"
+      ? pick(["Happy New Year's Eve! Are you staying up for midnight?", "It's New Year's Eve! Watch the sky tonight for FIREWORKS!", "Only a little longer until the new year! I'm so excited!"])
+      : ny === "day"
+        ? pick([`HAPPY NEW YEAR! Welcome to ${new Date().getFullYear()}!`, "Happy New Year, friend! Did you see the fireworks?", "A brand new year! I wonder what adventures we'll have!"])
+        : `${pick(Game.CHAT_HELLO)} ${night ? "It's dark out... be careful, monsters are about." : "What a lovely day, isn't it?"}`;
     const more = npc.lines.filter((l) => l !== first);
     const lines = [hello, first];
     // Friends can hang out with you; most other people ask you something; the rest just talk.
     this.makeFriends(npc, 1);
     const canHang = npc.activity === "wander" && !npc.festive && this.friendHearts(npc) >= 3;
     let question: NonNullable<Game["chat"]>["question"] = !npc.questId && Math.random() < 0.65 ? pick(Game.CHAT_QUESTIONS) : undefined;
+    if (question && ny && Math.random() < 0.5) {
+      question = { q: "What's your wish for the new year?", answers: [["To be the best hero!", "You already are, if you ask me!"], ["To make lots of friends!", "Well, you've got one right here!"], ["To find ALL the treasure!", "Ooh, I hope you find it! Share some with me?"], ["To win the horse race!", "Practice on Derby Downs and you'll get that gold medal!"]] };
+    }
     if (canHang && this.follower === npc) {
       question = { q: "This is fun! Should I go home now?", answers: [["Yes, see you later!", "Okay! Bye, friend! That was fun!", () => this.stopHangingOut()], ["No, stay with me!", "Yay! Let's keep going!"]] };
     } else if (canHang && Math.random() < 0.6) {
@@ -8646,13 +8671,40 @@ export class Game {
     this.refreshPrizePanel();
   }
 
+  private nextNewYearBurst = 0;
+  private newYearRang = false;
+
+  /** New Year's: fireworks fill the night sky, and at midnight there's a HUGE show. */
+  private updateNewYear() {
+    const ny = newYearNow();
+    this.updateFireworks();
+    if (!ny) return;
+    const p = this.player;
+    const now = this.now;
+    // Midnight! (real time)
+    const d = new Date();
+    if (ny === "day" && !this.newYearRang && d.getHours() === 0 && d.getMinutes() < 5 && localStorage.getItem("greenmeadowNewYear") !== String(d.getFullYear())) {
+      this.newYearRang = true;
+      localStorage.setItem("greenmeadowNewYear", String(d.getFullYear()));
+      for (let k = 0; k < 70; k++) this.fireworks.push({ at: now + 200 + k * 220, x: p.pos.x + (Math.random() - 0.5) * 40, y: 10 + Math.random() * 10, z: p.pos.z - 8 + (Math.random() - 0.5) * 24 });
+      playQuestComplete();
+      this.toast(`🎉🎆 HAPPY NEW YEAR ${d.getFullYear()}! 🎆🎉`, 8000, "#ffe08a");
+      for (const npc of this.npcs) if (distance(npc.pos.x, npc.pos.z, p.pos.x, p.pos.z) < 25) this.floatText("🎉", npc.pos.x, 2.4, npc.pos.z, "#ffe08a", 3000);
+    }
+    // Every night of the party: fireworks now and then wherever you are.
+    if (this.area === "world" && getNightAmount() > 0.5 && now >= this.nextNewYearBurst) {
+      this.nextNewYearBurst = now + 900 + Math.random() * 1600;
+      this.fireworks.push({ at: now, x: p.pos.x + (Math.random() - 0.5) * 36, y: 11 + Math.random() * 8, z: p.pos.z - 10 + (Math.random() - 0.5) * 20 });
+    }
+  }
+
   private updateFireworks() {
     if (!this.fireworks.length) return;
     const colors = [[0xff4a4a, 0xffd23a], [0x4ab8ff, 0xffffff], [0x5ad85a, 0xffe84a], [0xff8ae8, 0xb05aff]];
     this.fireworks = this.fireworks.filter((fw) => {
       if (this.now < fw.at) return true;
       this.juice.burst(this.worldScene, fw.x, fw.y, fw.z, colors[Math.floor(Math.random() * colors.length)], 40, 7, 0.3, 2.2);
-      playPop(true);
+      if (Math.random() < 0.5) playPop(true);
       return false;
     });
   }
