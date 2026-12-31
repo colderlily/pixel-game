@@ -1730,6 +1730,7 @@ export class Game {
     this.placeBoatRace();
     this.placeFishDerby();
     this.placeStage();
+    this.placeWaterPark();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -3301,6 +3302,7 @@ export class Game {
     this.updateConcert();
     this.updateSkyBattle();
     this.updateRent();
+    this.updateWaterPark();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -3874,6 +3876,7 @@ export class Game {
     { title: "🌅 SUNSET ISLES", color: "#ffd6f0", ids: ["sunset", ...WEST_IDS] },
     { title: "⭐ STARFALL ISLES", color: "#d6e4ff", ids: ["starfall", ...NORTH_IDS] },
     { title: "🎡 CARNIVAL ISLE", color: "#ffe0a8", ids: ["carnival", "derby"] },
+    { title: "🌊 SPLASH ISLE", color: "#bfefff", ids: ["splash"] },
   ];
 
   /** O opens and closes the world map; Esc or B closes it too. While it's open the game waits. */
@@ -6862,7 +6865,7 @@ export class Game {
     });
     // The Starter Village always comes first.
     const middle = destinations.filter((w) => w.village);
-    const villageIds = ["starter", "dragon", "sunset", "starfall", "carnival", "derby"];
+    const villageIds = ["starter", "dragon", "sunset", "starfall", "carnival", "derby", "splash"];
     const starter = destinations.filter((w) => villageIds.includes(w.island)).sort((a, b) => villageIds.indexOf(a.island) - villageIds.indexOf(b.island));
     const near = destinations.filter((w) => !w.village && !far.has(w.island) && !sunsetIsles(w.island) && !starfallIsles(w.island) && !villageIds.includes(w.island));
     const away = destinations.filter((w) => far.has(w.island) && w.island !== "dragon");
@@ -7972,6 +7975,201 @@ export class Game {
     this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0xff4a4a, 0x4ab8ff, 0x5ad85a], 30, 4, 0.22, 3);
     this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TICKETS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
     return true;
+  }
+
+  // --- Splash Isle: the water park north of the Starter Village. Two giant water slides that shoot you into the sea! ---
+
+  private park?: {
+    slides: Array<{ name: string; base: { x: number; z: number }; path: THREE.Vector3[]; length: number }>;
+    jets: Array<{ x: number; z: number; y: number }>;
+    nextJet: number;
+  };
+  private slideRide?: { slide: { name: string; path: THREE.Vector3[]; length: number }; start: number; dur: number };
+
+  /** A slide's track: a U-shaped chute along the path, held up on poles. */
+  private buildChute(path: THREE.Vector3[], color: number): THREE.Group {
+    const g = new THREE.Group();
+    const m = mat(color, { roughness: 0.35 });
+    const pole = mat(0xe8e8e8);
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i];
+      const b = path[i + 1];
+      const len = a.distanceTo(b) + 0.05;
+      const seg = new THREE.Group();
+      seg.position.copy(a).add(b).multiplyScalar(0.5);
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, len), m);
+      floor.castShadow = true;
+      seg.add(floor);
+      for (const sx of [-0.55, 0.55]) {
+        const side = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.45, len), m);
+        side.position.set(sx, 0.2, 0);
+        seg.add(side);
+      }
+      seg.lookAt(b);
+      g.add(seg);
+      if (i % 3 === 0 && a.y > 0.8) {
+        const gy = groundHeightAt(a.x, a.z, 0);
+        if (isIslandTile(Math.floor(a.x), Math.floor(a.z)) || a.y > 1.5) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, a.y - Math.max(gy, -0.5), 6), pole);
+          post.position.set(a.x, (a.y + Math.max(gy, -0.5)) / 2 - 0.1, a.z);
+          g.add(post);
+        }
+      }
+    }
+    return g;
+  }
+
+  private placeWaterPark() {
+    const isl = ISLANDS.find((i) => i.id === "splash");
+    if (!isl) return;
+    const cx = isl.x;
+    const cz = isl.y;
+    const g = new THREE.Group();
+    const y0 = (x: number, z: number) => groundHeightAt(x, z, 0);
+    const land = (x: number, z: number) => isIslandTile(Math.floor(x), Math.floor(z)) && !isWaterTile(Math.floor(x), Math.floor(z));
+    /** From a spot, go the way given until the sea, then a few steps more. */
+    const toSea = (x: number, z: number, dx: number, dz: number) => {
+      let k = 0;
+      while (k < 80 && land(x + dx * k, z + dz * k)) k++;
+      return { x: x + dx * (k + 5), z: z + dz * (k + 5) };
+    };
+    const TOP = 9;
+    const slides: NonNullable<Game["park"]>["slides"] = [];
+    // 1. THE SUPER DROP: a tall tower and a long straight chute east into the sea.
+    {
+      const tx = cx + 20;
+      const tz = cz - 4;
+      g.add(Game.placed(boxMesh(3, TOP, 3, 0xf4f4f4), tx, y0(tx, tz), tz));
+      g.add(Game.placed(boxMesh(3.6, 0.3, 3.6, 0xff8a3a), tx, y0(tx, tz) + TOP, tz));
+      for (let k = 0; k < 9; k++) g.add(Game.placed(boxMesh(1, 0.1, 0.3, 0x9a9a9a), tx - 1.6, y0(tx, tz) + 0.4 + k, tz));
+      const end = toSea(tx + 1.5, tz, 1, 0);
+      const path: THREE.Vector3[] = [];
+      const n = 24;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const x = tx + 1.5 + (end.x - tx - 1.5) * t;
+        path.push(new THREE.Vector3(x, (TOP + y0(tx, tz) + 0.4) * Math.pow(1 - t, 1.6) - 0.3 * t, tz));
+      }
+      g.add(this.buildChute(path, 0xff8a3a));
+      slides.push({ name: "🛝 SUPER DROP", base: { x: tx - 2.4, z: tz }, path, length: 0 });
+    }
+    // 2. THE TWISTER: round and round the tower, then out west into the sea.
+    {
+      const tx = cx - 20;
+      const tz = cz - 4;
+      g.add(Game.placed(boxMesh(2.4, TOP + 1, 2.4, 0xf4f4f4), tx, y0(tx, tz), tz));
+      g.add(Game.placed(boxMesh(3.2, 0.3, 3.2, 0x3a9ae8), tx, y0(tx, tz) + TOP + 1, tz));
+      for (let k = 0; k < 10; k++) g.add(Game.placed(boxMesh(0.3, 0.1, 1, 0x9a9a9a), tx + 1.35, y0(tx, tz) + 0.4 + k, tz));
+      const path: THREE.Vector3[] = [];
+      const turns = 2;
+      const steps = 40;
+      const topY = TOP + 1 + y0(tx, tz) + 0.4;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const a = -Math.PI / 2 + t * turns * Math.PI * 2;
+        path.push(new THREE.Vector3(tx + Math.cos(a) * 3.2, topY - t * (topY - 3), tz + Math.sin(a) * 3.2));
+      }
+      const last = path[path.length - 1];
+      const end = toSea(last.x, last.z, -1, 0);
+      const n = 14;
+      for (let i = 1; i <= n; i++) {
+        const t = i / n;
+        path.push(new THREE.Vector3(last.x + (end.x - last.x) * t, 3 * (1 - t) - 0.3 * t, last.z));
+      }
+      g.add(this.buildChute(path, 0x3a9ae8));
+      slides.push({ name: "🌀 TWISTER", base: { x: tx, z: tz + 2.6 }, path, length: 0 });
+    }
+    for (const sl of slides) {
+      let len = 0;
+      for (let i = 1; i < sl.path.length; i++) len += sl.path[i].distanceTo(sl.path[i - 1]);
+      sl.length = len;
+      this.collision.add(sl.base.x + (sl.name.includes("SUPER") ? 2.4 : 0), sl.base.z - (sl.name.includes("SUPER") ? 0 : 2.6), 3, 3);
+    }
+    // Pools to splash in (shallow: you can walk through them).
+    const water = new THREE.MeshStandardMaterial({ color: 0x3ac8f0, transparent: true, opacity: 0.75, roughness: 0.1, emissive: 0x0a4a6a, emissiveIntensity: 0.4 });
+    for (const [px, pz, w, d] of [[cx, cz + 8, 12, 7], [cx - 9, cz - 10, 6, 5], [cx + 9, cz - 12, 6, 5]] as const) {
+      const yy = y0(px, pz);
+      g.add(Game.placed(boxMesh(w + 0.8, 0.25, d + 0.8, 0xf4f4f4), px, yy, pz));
+      const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), water);
+      top.position.set(px, yy + 0.27, pz);
+      top.userData.noOcclusion = true;
+      g.add(top);
+    }
+    // Umbrellas and deck chairs round the big pool.
+    const colors = [0xff5a5a, 0xffd23a, 0x5ad85a, 0x5ac8ff, 0xff8ae8];
+    for (let i = 0; i < 8; i++) {
+      const ux = cx - 14 + i * 4;
+      const uz = cz + 16 + (i % 2) * 2;
+      if (!land(ux, uz) || WARP_STONES.some((w) => distance(w.x, w.y, ux, uz) < 4)) continue;
+      const yy = y0(ux, uz);
+      g.add(Game.placed(boxMesh(0.08, 2, 0.08, 0xf4f4f4), ux, yy, uz));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.3, 0.6, 8), mat(colors[i % colors.length]));
+      cone.position.set(ux, yy + 2.1, uz);
+      g.add(cone);
+      g.add(Game.placed(boxMesh(0.7, 0.2, 1.6, colors[(i + 2) % colors.length]), ux + 0.9, yy + 0.2, uz + 0.3));
+    }
+    const sign = textSign("🌊 SPLASH ISLE WATER PARK 🌊", 6, 0.8, "#0a4a6a", "#ffffff");
+    sign.position.set(cx, y0(cx, cz + 22) + 3, cz + 22);
+    g.add(sign);
+    for (const sx of [-3, 3]) g.add(Game.placed(boxMesh(0.2, 3.4, 0.2, 0x3a9ae8), cx + sx, y0(cx, cz + 22), cz + 22));
+    this.worldGroup.add(g);
+    this.park = { slides, jets: [[cx - 3, cz + 8], [cx + 3, cz + 8], [cx, cz + 6], [cx, cz + 10]].map(([x, z]) => ({ x, z, y: y0(x, z) + 0.3 })), nextJet: 0 };
+  }
+
+  private updateWaterPark() {
+    const park = this.park;
+    if (!park) return;
+    const p = this.player;
+    const now = this.now;
+    // Fountains in the big pool.
+    if (now >= park.nextJet && this.area === "world" && distance(p.pos.x, p.pos.z, park.jets[0].x, park.jets[0].z) < 40) {
+      park.nextJet = now + 350;
+      const j = park.jets[Math.floor(Math.random() * park.jets.length)];
+      this.juice.burst(this.worldScene, j.x, j.y, j.z, [0xbfefff, 0xffffff, 0x5ac8ff], 8, 2.5, 0.12, 1.4);
+    }
+    const ride = this.slideRide;
+    if (ride) {
+      // Whoosh down the slide!
+      const t = Math.min(1, (now - ride.start) / ride.dur);
+      const want = ride.slide.length * (t * t * 0.4 + t * 0.6);
+      let i = 1;
+      let acc = 0;
+      while (i < ride.slide.path.length - 1 && acc + ride.slide.path[i].distanceTo(ride.slide.path[i - 1]) < want) {
+        acc += ride.slide.path[i].distanceTo(ride.slide.path[i - 1]);
+        i++;
+      }
+      const a = ride.slide.path[i - 1];
+      const b = ride.slide.path[i];
+      const f = Math.min(1, (want - acc) / (a.distanceTo(b) || 1));
+      const x = a.x + (b.x - a.x) * f;
+      const z = a.z + (b.z - a.z) * f;
+      p.setPosition(x, z);
+      p.elevation = a.y + (b.y - a.y) * f + 0.1;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const d = Math.hypot(dx, dz) || 1;
+      p.facing = { x: dx / d, z: dz / d };
+      p.syncModel();
+      if (Math.random() < 0.3) this.juice.burst(this.worldScene, x, p.elevation + 0.2, z, [0xbfefff, 0xffffff], 3, 1.5, 0.08, 0.6);
+      if (t < 1) return;
+      this.slideRide = undefined;
+      playPop(true);
+      this.juice.burst(this.worldScene, x, 0, z, [0xbfefff, 0xffffff, 0x5ac8ff], 30, 4, 0.2, 2);
+      this.juice.shake(0.12);
+      this.daily("slides");
+      const rides = Number(localStorage.getItem("greenmeadowSlideRides") ?? "0") + 1;
+      localStorage.setItem("greenmeadowSlideRides", String(rides));
+      this.toast(`💦 SPLAAASH! That was the ${ride.slide.name}! (${rides} ride${rides === 1 ? "" : "s"}) Swim back to the beach for another go!`, 3500, "#bfefff");
+      return;
+    }
+    if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || p.isRiding) return;
+    const slide = park.slides.find((sl) => distance(p.pos.x, p.pos.z, sl.base.x, sl.base.z) < 1.8);
+    if (!slide) return;
+    this.setMessage(`${slide.name}: climb up and slide down into the sea! Press F`, 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    this.slideRide = { slide, start: now, dur: Math.max(2500, slide.length * 160) };
+    playWhistle();
   }
 
   // --- Town Building: every house you build after your first, a new villager moves in. They pay rent each morning! ---
@@ -9337,6 +9535,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.park) for (const sl of this.park.slides) marks.push({ emoji: "🛝", name: sl.name, x: sl.base.x, z: sl.base.z });
     if (this.stage) marks.push({ emoji: "🎤", name: "CONCERT STAGE", x: this.stage.x, z: this.stage.z });
     if (this.volcano) marks.push({ emoji: "🌋", name: "VOLCANO ESCAPE", x: this.volcano.x, z: this.volcano.z });
     if (this.derbyBooth) marks.push({ emoji: "🎣", name: "FISHING TOURNAMENT", x: this.derbyBooth.x, z: this.derbyBooth.z });

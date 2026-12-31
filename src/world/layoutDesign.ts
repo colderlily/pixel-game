@@ -58,7 +58,8 @@ export type IslandId = "main" | "village" | "lighthouseNorth" | "farm" | "fisher
   | "sunset" | "starfall" | "meteor" | "mithril" | "aurora" | "skyreach" | "comet" | "glacier" | "starpeak" | "frostfire" | "cloud" | "candy" | "jungle" | "volcano" | "desert" | "crystal" | "pirate" | "moon"
   // Carnival Isle: 32 festival tents and the horse race track
   | "carnival"
-  | "derby";
+  | "derby"
+  | "splash";
 
 export interface Island {
   id: IslandId;
@@ -122,6 +123,8 @@ const BASE_ISLANDS: Island[] = [
   { id: "carnival", name: "Carnival Isle", x: 130, y: 500, radiusX: 56, radiusY: 38, power: 2.4 },
   // Derby Downs: between Greenmeadow and Carnival Isle. One BIG horse race track.
   { id: "derby", name: "Derby Downs", x: 131, y: 408, radiusX: 62, radiusY: 40, power: 2.6 },
+  // Splash Isle: the water park, out in the sea north of the Starter Village (a bridge joins them).
+  { id: "splash", name: "Splash Isle", x: 330, y: 283, radiusX: 40, radiusY: 28, power: 2.4 },
 ];
 
 /** Each outer island slid in toward Greenmeadow, so the bridges are much shorter. */
@@ -201,6 +204,7 @@ export const PIER: TileRect = { x: 252, y: 131, width: 13, height: 3 };
 
 export const BRIDGES: TileRect[] = [
   { x: 130, y: 440, width: 3, height: 32 }, // Derby Downs: south across the sea to Carnival Isle
+  { x: 329, y: 305, width: 3, height: 41 }, // Starter Isle: north across the sea to Splash Isle
   { x: 82, y: 62, width: 37, height: 3 }, // Hearth Isle: west from the village road...
   { x: 82, y: 56, width: 3, height: 9 }, // ...then up onto the island
   { x: 194, y: 60, width: 42, height: 3 }, // North Light: east from the village road...
@@ -725,6 +729,7 @@ export function getOpenGroundExclusions(): TileRect[] {
     { x: 143, y: 230, width: 22, height: 17 }, // Training Isle's practice yard
     { x: 130 - 57, y: 500 - 39, width: 114, height: 78 }, // all of Carnival Isle (kept clear for the tents and the games)
     { x: 131 - 63, y: 408 - 41, width: 126, height: 82 }, // all of Derby Downs (kept clear for the race track)
+    { x: 330 - 41, y: 283 - 29, width: 82, height: 58 }, // all of Splash Isle (kept clear for the water park)
     ...DUNGEONS.map((d) => ({ x: d.x - 5, y: d.y - 6, width: 11, height: 10 })),
     ...WARP_STONES.map((w) => ({ x: Math.floor(w.x) - 2, y: Math.floor(w.y) - 2, width: 5, height: 5 })),
     ...SHOP_STALLS.map((st) => ({ x: Math.floor(st.x) - 4, y: Math.floor(st.y) - 3, width: 9, height: 6 })),
@@ -848,6 +853,7 @@ export const WARP_STONES: Array<{ island: IslandId; emoji: string; x: number; y:
   { island: "moon", emoji: "🌙", x: -147.5, y: 420.5 },
   { island: "carnival", emoji: "🎡", x: 108.5, y: 523.5 },
   { island: "derby", emoji: "🐎", x: 145.5, y: 442.5 },
+  { island: "splash", emoji: "🌊", x: 337.5, y: 302.5 },
 ] as Array<{ island: IslandId; emoji: string; x: number; y: number }>).map(farMoved);
 
 /** Training Isle's practice dummies: hit them all you like, they never fight back. */
