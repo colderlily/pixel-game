@@ -36,6 +36,11 @@ export function playPop(golden = false) {
   if (golden) setTimeout(() => beep(1046, 0.25, "triangle", 0.07, 1568), 90);
 }
 
+/** One musical note (the hopscotch squares). */
+export function playNote(freq: number) {
+  beep(freq, 0.35, "triangle", 0.1);
+}
+
 export function playSwing() {
   beep(500, 0.08, "square", 0.05, 250);
 }

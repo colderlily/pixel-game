@@ -1,5 +1,5 @@
 import { ISLAND_SPECIES, buildBoat, type Species } from "../render/models";
-import { playWhistle, playPop, playThunder, playHit } from "../sound";
+import { playNote, playWhistle, playPop, playThunder, playHit } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
 import { SkyShow } from "../world/skyshow";
@@ -8106,6 +8106,11 @@ export class Game {
     add("❄️", "SNOW FORT", f.snow);
     add("👻", "HAUNTED HOUSE", f.haunted);
     for (const st of this.stations) add("🚂", "TRAIN", st);
+    const mp = this.morePlay;
+    add("🌀", "TWISTY SLIDE", mp.slide?.base);
+    add("🚡", "ZIP LINE", mp.zip?.base);
+    add("🏃", "TAG", mp.tag);
+    add("🍦", "ICE CREAM", mp.iceCream);
     return out;
   }
 
@@ -8120,7 +8125,7 @@ export class Game {
     this.updatePirates();
     this.updatePlayground();
     const p = this.player;
-    if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.balloonRide) return;
+    if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.balloonRide || this.playRide) return;
     const near = (s?: { x: number; z: number }) => !!s && distance(p.pos.x, p.pos.z, s.x, s.z) < 1.8;
     const f = this.input.justPressed("KeyF");
     // The Pet Arena.
@@ -8254,6 +8259,24 @@ export class Game {
       sign.position.set(sp.x, y0(sp.x, sp.z) + 2, sp.z);
       g.add(sign, Game.placed(boxMesh(0.12, 1.8, 0.12, 0x5e3a1e), sp.x, y0(sp.x, sp.z), sp.z));
     }
+    // Even more to play on: only where there's still room (never on top of what's already here).
+    const used: Array<[number, number, number, number]> = [
+      [cx - 20, cz, 13.5, 8], // the soccer field
+      [cx + 0.5, cz + 22, 2, 8], // the way in from the bridge
+      [cx + 15, cz + 13.5, 1.5, 2], // the maze's way in
+    ];
+    for (const [o, hw, hd] of [[sw, 3.5, 1.5], [mg, 2.5, 2.5], [ss, 3, 1], [sb, 2.6, 2.6], [cd, 2.2, 2.2], [sp, 1.9, 0.5]] as const) if (o) used.push([o.x, o.z, hw, hd]);
+    for (const tr of pg.trampolines) used.push([tr.x, tr.z, 1.6, 1.6]);
+    this.buildMorePlayground(g, (spots, hw, hd) => {
+      for (const [ox, oz] of spots) {
+        const x = cx + ox;
+        const z = cz + oz;
+        if (!land(x, z, hw, hd) || used.some(([ux, uz, uw, ud]) => Math.abs(ux - x) < uw + hw + 0.3 && Math.abs(uz - z) < ud + hd + 0.3)) continue;
+        used.push([x, z, hw, hd]);
+        return { x, z };
+      }
+      return undefined;
+    });
     this.worldGroup.add(g);
     // Kids! Running around, and bouncing on the trampolines.
     const names = ["Timmy", "Lulu", "Bobby", "Zoe", "Pip", "Mia", "Sammy", "Coco", "Jojo", "Kit"];
@@ -8285,7 +8308,421 @@ export class Game {
     this.playground = pg;
   }
 
+  // 🌀 More on Playground Isle: a twisty slide, a zip line, a bouncy castle, a ball pit, musical hopscotch, tag, and ice cream!
+  private morePlay: {
+    slide?: { base: { x: number; z: number }; path: THREE.Vector3[] };
+    zip?: { base: { x: number; z: number }; path: THREE.Vector3[]; handle: THREE.Object3D };
+    castle?: { x: number; z: number; floor: THREE.Object3D };
+    balls?: { x: number; z: number; y: number; mesh: THREE.InstancedMesh; spots: Array<{ x: number; z: number; y: number }>; nextPop: number };
+    hop?: { x: number; z: number; tiles: THREE.Mesh[]; next: number; on: number };
+    tag?: { x: number; z: number };
+    iceCream?: { x: number; z: number };
+    riders: THREE.Object3D[];
+  } = { riders: [] };
+  private playRide?: { zip: boolean; path: THREE.Vector3[]; length: number; start: number; dur: number };
+  private tagGame?: { until: number; left: Npc[]; total: number };
+  private static readonly ICE_CREAM_PRICE = 5;
+  private static readonly HOP_NOTES = [262, 294, 330, 349, 392, 440, 494, 523];
+
+  /** Like placed(), but y is where the bottom of the box goes (so it stands on the ground). */
+  private static standing(mesh: THREE.Mesh, x: number, y: number, z: number): THREE.Mesh {
+    return Game.placed(mesh, x, y + mesh.scale.y / 2, z);
+  }
+
+  private buildMorePlayground(g: THREE.Group, place: (spots: Array<[number, number]>, hw: number, hd: number) => { x: number; z: number } | undefined) {
+    const mp = this.morePlay;
+    const y0 = (x: number, z: number) => groundHeightAt(x, z, 0);
+    const colors = [0xff5a5a, 0xffd23a, 0x5ac8ff, 0x5ad85a, 0xff8ae8];
+    const label = (text: string, x: number, y: number, z: number, w = 3.4) => {
+      const sign = textSign(text, w, 0.5, "#1a3a5a", "#ffffff");
+      sign.position.set(x, y, z);
+      g.add(sign);
+    };
+    // The twisty slide: round and round a tall tower.
+    const sl = place([[4, -9], [3, -7], [4, 2], [2, 4]], 5, 4.5);
+    if (sl) {
+      const y = y0(sl.x, sl.z);
+      const top = 7;
+      g.add(Game.standing(boxMesh(2, top, 2, 0xffd23a), sl.x, y, sl.z));
+      g.add(Game.standing(boxMesh(2.8, 0.25, 2.8, 0x3a7ae8), sl.x, y + top, sl.z));
+      for (const sx of [-1.2, 1.2]) for (const sz of [-1.2, 1.2]) g.add(Game.standing(boxMesh(0.12, 2, 0.12, 0xffffff), sl.x + sx, y + top, sl.z + sz));
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.3, 1.4, 4), mat(0xe84a3a));
+      roof.rotation.y = Math.PI / 4;
+      roof.position.set(sl.x, y + top + 2.7, sl.z);
+      g.add(roof);
+      for (let k = 0; k < top; k++) g.add(Game.standing(boxMesh(1, 0.1, 0.3, 0x9a9a9a), sl.x, y + 0.4 + k, sl.z + 1.1));
+      const path: THREE.Vector3[] = [];
+      const steps = 36;
+      const high = y + top + 0.3;
+      const low = y + 0.8;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const a = -Math.PI / 2 + t * Math.PI * 4;
+        path.push(new THREE.Vector3(sl.x + Math.cos(a) * 2.5, high + (low - high) * t, sl.z + Math.sin(a) * 2.5));
+      }
+      for (let i = 1; i <= 4; i++) path.push(new THREE.Vector3(sl.x + i * 1.1, low + (y + 0.2 - low) * (i / 4), sl.z - 2.5));
+      g.add(this.buildChute(path, 0xff5ab8));
+      this.collision.add(sl.x, sl.z, 6, 6);
+      mp.slide = { base: { x: sl.x, z: sl.z + 3.7 }, path };
+      label("🌀 TWISTY SLIDE · F", sl.x, y + 1.9, sl.z + 3.15);
+    }
+    // The zip line: from a high tower, over the grass, down to a post.
+    const za = place([[-31, -12], [-29, -13], [-27, -12]], 1.3, 1.6);
+    const zb = za && place([[-5, -15], [-7, -14], [-6, -12]], 0.8, 0.8);
+    if (za && zb) {
+      const ya = y0(za.x, za.z);
+      const yb = y0(zb.x, zb.z);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(Game.standing(boxMesh(0.2, 5, 0.2, 0x9a6438), za.x + sx, ya, za.z + sz));
+      g.add(Game.standing(boxMesh(2.4, 0.2, 2.4, 0xc88a4a), za.x, ya + 4.4, za.z));
+      for (let k = 0; k < 5; k++) g.add(Game.standing(boxMesh(0.9, 0.1, 0.2, 0x5e3a1e), za.x, ya + 0.3 + k * 0.9, za.z + 1.1));
+      g.add(Game.standing(boxMesh(0.25, 7, 0.25, 0x5e3a1e), za.x, ya, za.z));
+      g.add(Game.standing(boxMesh(0.25, 2.6, 0.25, 0x5e3a1e), zb.x, yb, zb.z));
+      const from = new THREE.Vector3(za.x, ya + 6.8, za.z);
+      const to = new THREE.Vector3(zb.x, yb + 2.4, zb.z);
+      const rope = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, from.distanceTo(to)), mat(0x3a3a3a));
+      rope.position.copy(from).add(to).multiplyScalar(0.5);
+      rope.lookAt(to);
+      g.add(rope);
+      const handle = new THREE.Group();
+      handle.add(Game.standing(boxMesh(0.08, 0.35, 0.08, 0x8a8a8a), 0, -0.35, 0));
+      handle.add(Game.standing(boxMesh(0.7, 0.08, 0.08, 0xe84a3a), 0, -0.4, 0));
+      handle.position.copy(from);
+      g.add(handle);
+      this.collision.add(za.x, za.z, 2.4, 2.4);
+      this.collision.add(zb.x, zb.z, 0.3, 0.3);
+      // Your feet hang below the rope, and you hop off just before the post.
+      const path: THREE.Vector3[] = [];
+      for (let i = 0; i <= 12; i++) path.push(from.clone().lerp(to, 0.04 + (i / 12) * 0.9));
+      mp.zip = { base: { x: za.x, z: za.z + 1.9 }, path, handle };
+      label("🚡 ZIP LINE · F", za.x, ya + 2, za.z + 1.25, 3);
+    }
+    // The bouncy castle: walk in the front and bounce!
+    const bc = place([[-15, 20], [-15, 17], [7, 18], [26, 20]], 3, 3);
+    if (bc) {
+      const y = y0(bc.x, bc.z);
+      const floor = Game.standing(boxMesh(5.6, 0.35, 5.6, 0xff8ae8), bc.x, y, bc.z);
+      g.add(floor);
+      for (const [w, d, ox, oz] of [[5.6, 0.6, 0, -2.6], [0.6, 5.6, -2.6, 0], [0.6, 5.6, 2.6, 0]] as const) {
+        g.add(Game.standing(boxMesh(w, 1.6, d, 0x5ac8ff), bc.x + ox, y, bc.z + oz));
+        this.collision.add(bc.x + ox, bc.z + oz, w, d);
+      }
+      for (const sx of [-2.6, 2.6]) for (const sz of [-2.6, 2.6]) {
+        g.add(Game.standing(boxMesh(0.9, 2.6, 0.9, 0xffd23a), bc.x + sx, y, bc.z + sz));
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1, 8), mat(0xe84a3a));
+        cone.position.set(bc.x + sx, y + 3.1, bc.z + sz);
+        g.add(cone);
+      }
+      mp.castle = { x: bc.x, z: bc.z, floor };
+      label("🏰 BOUNCY CASTLE", bc.x, y + 2, bc.z - 2.25, 3.6);
+    }
+    // The ball pit: wade in and the balls jump.
+    const bp = place([[-9.5, -21.5], [-10, -20], [12, -17], [8, 18]], 2.5, 2.5);
+    if (bp) {
+      const y = y0(bp.x, bp.z);
+      for (const [w, d, ox, oz] of [[5, 0.3, 0, -2.35], [5, 0.3, 0, 2.35], [0.3, 5, -2.35, 0], [0.3, 5, 2.35, 0]] as const) g.add(Game.standing(boxMesh(w, 0.5, d, 0x3a7ae8), bp.x + ox, y, bp.z + oz));
+      const rng = new Rng("ball-pit");
+      const n = 169;
+      const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.21, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }), n);
+      const spots: Array<{ x: number; z: number; y: number }> = [];
+      const m4 = new THREE.Matrix4();
+      for (let i = 0; i < n; i++) {
+        const spot = { x: bp.x - 2 + (i % 13) * 0.333, z: bp.z - 2 + Math.floor(i / 13) * 0.333, y: y + 0.2 + rng.pick([0, 0.06, 0.12, 0.18]) };
+        spots.push(spot);
+        mesh.setMatrixAt(i, m4.makeTranslation(spot.x, spot.y, spot.z));
+        mesh.setColorAt(i, new THREE.Color(rng.pick(colors)));
+      }
+      mesh.frustumCulled = false; // the balls sit far from the mesh's own middle
+      g.add(mesh);
+      mp.balls = { x: bp.x, z: bp.z, y, mesh, spots, nextPop: 0 };
+      label("🔴 BALL PIT", bp.x, y + 1.3, bp.z - 2.4, 2.4);
+    }
+    // Hopscotch: every square plays a note.
+    const hs = place([[24, 18.5], [23, 17], [22, 20], [-24, 12]], 5.2, 0.9);
+    if (hs) {
+      const tiles: THREE.Mesh[] = [];
+      for (let i = 0; i < 8; i++) {
+        const x = hs.x - 4.55 + i * 1.3;
+        const y = y0(x, hs.z);
+        const tile = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 1.4), new THREE.MeshStandardMaterial({ color: colors[i % colors.length], emissive: colors[i % colors.length], emissiveIntensity: 0 }));
+        tile.position.set(x, y + 0.05, hs.z);
+        g.add(tile);
+        tiles.push(tile);
+        const num = textSign(String(i + 1), 0.7, 0.7, "#ffffff", "#1a1a2a");
+        num.rotation.x = -Math.PI / 2;
+        num.position.set(x, y + 0.11, hs.z);
+        g.add(num);
+      }
+      mp.hop = { x: hs.x, z: hs.z, tiles, next: 0, on: -1 };
+      label("🎵 HOPSCOTCH", hs.x, y0(hs.x, hs.z) + 1.4, hs.z - 1, 3);
+    }
+    // Tag: a flag to start at.
+    const tg = place([[-5, 14], [-6, 16], [-8, 13], [6, 14]], 0.8, 0.8);
+    if (tg) {
+      const y = y0(tg.x, tg.z);
+      g.add(Game.standing(boxMesh(0.12, 2.6, 0.12, 0xffffff), tg.x, y, tg.z));
+      g.add(Game.standing(boxMesh(1, 0.6, 0.06, 0xff8a3a), tg.x + 0.55, y + 2, tg.z));
+      this.collision.add(tg.x, tg.z, 0.3, 0.3);
+      label("🏃 PLAY TAG · F", tg.x, y + 1.4, tg.z + 0.1, 2.6);
+      mp.tag = { x: tg.x, z: tg.z + 0.8 };
+    }
+    // The ice cream cart.
+    const ic = place([[6, 17], [7, 15], [5, 13], [28, 14]], 1.5, 1.2);
+    if (ic) {
+      const y = y0(ic.x, ic.z);
+      g.add(Game.standing(boxMesh(2, 1, 1, 0xffc8e0), ic.x, y + 0.25, ic.z));
+      g.add(Game.standing(boxMesh(2.1, 0.12, 1.1, 0xffffff), ic.x, y + 1.25, ic.z));
+      for (const sx of [-0.7, 0.7]) g.add(Game.standing(boxMesh(0.5, 0.5, 1.15, 0x3a3a3a), ic.x + sx, y, ic.z));
+      for (const sx of [-0.9, 0.9]) g.add(Game.standing(boxMesh(0.08, 1.4, 0.08, 0xffffff), ic.x + sx, y + 1.3, ic.z));
+      for (let i = 0; i < 5; i++) g.add(Game.standing(boxMesh(0.5, 0.18, 1.5, i % 2 ? 0xffffff : 0xff5a8a), ic.x - 1 + i * 0.5, y + 2.7, ic.z));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.8, 8), mat(0xd8a050));
+      cone.rotation.x = Math.PI;
+      cone.position.set(ic.x, y + 3.3, ic.z);
+      g.add(cone);
+      [0xff8ab8, 0xfff0d0, 0x8a5a3a].forEach((c, i) => {
+        const scoop = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34 - i * 0.05, 1), mat(c));
+        scoop.position.set(ic.x, y + 3.85 + i * 0.36, ic.z);
+        g.add(scoop);
+      });
+      this.collision.add(ic.x, ic.z, 2, 1.1);
+      label("🍦 ICE CREAM · F", ic.x, y + 2.3, ic.z + 0.8, 3);
+      mp.iceCream = { x: ic.x, z: ic.z + 1.3 };
+    }
+    // Spring riders: a duck, a whale and a frog that rock back and forth.
+    const sr = place([[9.5, -20], [10, -18], [28, -16]], 3, 0.9);
+    if (sr) {
+      [[0xffd23a, 0xff8a3a], [0x3a9ae8, 0xffffff], [0x5ad85a, 0x2f8a2f]].forEach(([body, trim], i) => {
+        const x = sr.x - 2 + i * 2;
+        const rider = new THREE.Group();
+        rider.position.set(x, y0(x, sr.z), sr.z);
+        rider.add(Game.standing(boxMesh(0.25, 0.5, 0.25, 0x8a8a8a), 0, 0, 0));
+        rider.add(Game.standing(boxMesh(0.6, 0.5, 1.1, body), 0, 0.5, 0));
+        rider.add(Game.standing(boxMesh(0.5, 0.5, 0.5, body), 0, 0.95, 0.45));
+        rider.add(Game.standing(boxMesh(0.35, 0.15, 0.25, trim), 0, 1.05, 0.8));
+        for (const sx of [-0.26, 0.26]) rider.add(Game.standing(boxMesh(0.04, 0.12, 0.12, 0x1a1a1a), sx, 1.2, 0.55));
+        g.add(rider);
+        mp.riders.push(rider);
+        this.collision.add(x, sr.z, 0.7, 1.1);
+      });
+    }
+    // Picnic tables with a little umbrella.
+    for (const spots of [[[20, 23.5], [18, 24]], [[-28, 12], [-30, 11]]] as Array<Array<[number, number]>>) {
+      const pt = place(spots, 1.6, 1.3);
+      if (!pt) continue;
+      const y = y0(pt.x, pt.z);
+      g.add(Game.standing(boxMesh(2.2, 0.12, 0.9, 0xc88a4a), pt.x, y + 0.75, pt.z));
+      g.add(Game.standing(boxMesh(0.3, 0.75, 0.6, 0x9a6438), pt.x, y, pt.z));
+      for (const oz of [-0.85, 0.85]) g.add(Game.standing(boxMesh(2.2, 0.4, 0.35, 0x9a6438), pt.x, y, pt.z + oz));
+      g.add(Game.standing(boxMesh(0.08, 1.7, 0.08, 0xffffff), pt.x, y + 0.85, pt.z));
+      const top = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.6, 8), mat(0xff5a5a));
+      top.position.set(pt.x, y + 2.7, pt.z);
+      g.add(top);
+      this.collision.add(pt.x, pt.z, 2.2, 2);
+    }
+  }
+
+  private startPlayRide(path: THREE.Vector3[], zip: boolean) {
+    let length = 0;
+    for (let i = 1; i < path.length; i++) length += path[i].distanceTo(path[i - 1]);
+    this.playRide = { zip, path, length, start: this.now, dur: Math.max(2200, length * (zip ? 110 : 130)) };
+    playWhistle();
+  }
+
+  /** Whooshing down the twisty slide or the zip line. */
+  private updatePlayRide() {
+    const ride = this.playRide;
+    if (!ride) return;
+    const p = this.player;
+    if (p.isDead || this.area !== "world") {
+      this.playRide = undefined;
+      return;
+    }
+    const t = Math.min(1, (this.now - ride.start) / ride.dur);
+    const want = ride.length * (t * t * 0.4 + t * 0.6);
+    let i = 1;
+    let acc = 0;
+    while (i < ride.path.length - 1 && acc + ride.path[i].distanceTo(ride.path[i - 1]) < want) {
+      acc += ride.path[i].distanceTo(ride.path[i - 1]);
+      i++;
+    }
+    const a = ride.path[i - 1];
+    const b = ride.path[i];
+    const at = a.clone().lerp(b, Math.min(1, (want - acc) / (a.distanceTo(b) || 1)));
+    const d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    p.setPosition(at.x, at.z);
+    p.facing = { x: (b.x - a.x) / d, z: (b.z - a.z) / d };
+    p.elevation = Math.max(groundHeightAt(at.x, at.z, 0), at.y + (ride.zip ? -2.1 : 0.1));
+    p.syncModel();
+    if (ride.zip) {
+      // Hanging on with both hands.
+      p.rig.armL.rotation.x = -2.9;
+      p.rig.armR.rotation.x = -2.9;
+      this.morePlay.zip?.handle.position.copy(at);
+    }
+    if (t < 1) return;
+    this.playRide = undefined;
+    if (ride.zip) this.morePlay.zip?.handle.position.copy(ride.path[0]);
+    p.elevation = groundHeightAt(at.x, at.z, 0);
+    p.syncModel();
+    playPop(true);
+    this.juice.burst(this.worldScene, at.x, p.elevation + 0.5, at.z, [0xffd23a, 0xff8ae8, 0x5ac8ff], 20, 3, 0.15, 1.5);
+    this.toast(ride.zip ? "🚡 WHEEEE! What a zip line!" : "🌀 WHOOOSH! Round and round and down!", 2500, "#ffe8f8");
+  }
+
+  private stopTag(message: string) {
+    const game = this.tagGame;
+    if (!game) return;
+    for (const kid of game.left) kid.follow = undefined;
+    this.tagGame = undefined;
+    this.invasionText(undefined);
+    this.toast(message, 4500, "#ffe0a0");
+  }
+
+  private updateTag() {
+    const game = this.tagGame;
+    if (!game) return;
+    const p = this.player;
+    const isl = ISLANDS.find((i) => i.id === "play");
+    if (!isl || p.isDead || this.area !== "world" || distance(p.pos.x, p.pos.z, isl.x, isl.y) > 60) {
+      this.stopTag("🏃 The game of tag is over: you left!");
+      return;
+    }
+    const caught = game.total - game.left.length;
+    if (this.now >= game.until) {
+      this.stopTag(`🏃 Time's up! You tagged ${caught} of ${game.total} kids. Play again?`);
+      return;
+    }
+    for (const kid of [...game.left]) {
+      const dx = kid.pos.x - p.pos.x;
+      const dz = kid.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d < 1.2 && p.jumpY < 1.5) {
+        game.left.splice(game.left.indexOf(kid), 1);
+        kid.follow = undefined;
+        this.registry.set("coins", changeCoins(this.registry.get("coins"), 5 * this.coinBoost()));
+        this.daily("tag");
+        playPop(true);
+        this.floatText("🏃 TAGGED!", kid.pos.x, 2.2, kid.pos.z, "#ffe08a", 1500);
+        continue;
+      }
+      if (d > 9) {
+        kid.follow = undefined;
+        continue;
+      }
+      // Run away, but stay on the grass by the playground (and slip sideways, so nobody gets stuck).
+      const side = Math.sin(this.now / 900 + kid.name.length * 2) * 0.7;
+      const x = kid.pos.x + ((dx - dz * side) / d) * 5;
+      const z = kid.pos.z + ((dz + dx * side) / d) * 5;
+      kid.follow = { x: Math.min(isl.x + 28, Math.max(isl.x - 28, x)), z: Math.min(isl.y + 25, Math.max(isl.y + 10, z)), speed: 4.2 };
+    }
+    if (!game.left.length) {
+      const coins = 40 * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      playQuestComplete();
+      this.stopTag(`🏃 YOU TAGGED EVERYONE! +${coins} bonus coins! "You're so fast!"`);
+      return;
+    }
+    this.invasionText(`🏃 TAG · ${game.total - game.left.length} / ${game.total} tagged · ⏱ ${Math.ceil((game.until - this.now) / 1000)}s`);
+  }
+
+  private updateMorePlayground() {
+    this.updatePlayRide();
+    this.updateTag();
+    if (this.playRide) return;
+    const mp = this.morePlay;
+    const p = this.player;
+    const now = this.now;
+    const isl = ISLANDS.find((i) => i.id === "play");
+    if (!isl || this.area !== "world" || distance(p.pos.x, p.pos.z, isl.x, isl.y) > 80) return;
+    mp.riders.forEach((r, i) => (r.rotation.x = Math.sin(now / 300 + i * 1.3) * 0.16));
+    if (p.isDead || p.isSailing || p.isFlying) return;
+    // Boing! in the bouncy castle.
+    const bc = mp.castle;
+    if (bc) {
+      const inside = Math.abs(p.pos.x - bc.x) < 2.3 && p.pos.z > bc.z - 2.3 && p.pos.z < bc.z + 2.8;
+      bc.floor.scale.y = inside && p.jumpY < 0.4 ? 0.2 : 0.35; // squish!
+      if (inside) p.bounce(1.3);
+    }
+    // Balls hop out of your way.
+    const bp = mp.balls;
+    if (bp && distance(p.pos.x, p.pos.z, bp.x, bp.z) < 5) {
+      const m4 = new THREE.Matrix4();
+      bp.spots.forEach((s, i) => {
+        const push = Math.max(0, 1 - distance(p.pos.x, p.pos.z, s.x, s.z) / 1.1);
+        bp.mesh.setMatrixAt(i, m4.makeTranslation(s.x, s.y + push * (0.3 + Math.abs(Math.sin(now / 130 + i)) * 0.35), s.z));
+      });
+      bp.mesh.instanceMatrix.needsUpdate = true;
+      if (now >= bp.nextPop && Math.abs(p.pos.x - bp.x) < 2.2 && Math.abs(p.pos.z - bp.z) < 2.2) {
+        bp.nextPop = now + 450;
+        this.juice.burst(this.worldScene, p.pos.x, bp.y + 0.5, p.pos.z, [0xff5a5a, 0xffd23a, 0x5ac8ff, 0x5ad85a, 0xff8ae8], 6, 2.5, 0.2, 1.4);
+      }
+    }
+    this.updateHopscotch();
+    if (p.isRiding || this.balloonRide) return;
+    const near = (s?: { x: number; z: number }) => !!s && distance(p.pos.x, p.pos.z, s.x, s.z) < 1.6;
+    const pressed = () => {
+      if (!this.input.justPressed("KeyF")) return false;
+      this.input.consume("KeyF");
+      return true;
+    };
+    if (mp.slide && near(mp.slide.base)) {
+      this.setMessage("🌀 TWISTY SLIDE: climb up and slide round and round! Press F", 300);
+      if (pressed()) this.startPlayRide(mp.slide.path, false);
+    } else if (mp.zip && near(mp.zip.base)) {
+      this.setMessage("🚡 ZIP LINE: hold on tight and fly! Press F", 300);
+      if (pressed()) this.startPlayRide(mp.zip.path, true);
+    } else if (near(mp.iceCream)) {
+      this.setMessage(`🍦 ICE CREAM: yum, it gives you hearts! ${Game.ICE_CREAM_PRICE} coins · Press F`, 300);
+      if (!pressed()) return;
+      if (getCoins(this.registry.get("coins")) < Game.ICE_CREAM_PRICE) {
+        this.toast(`🍦 You need ${Game.ICE_CREAM_PRICE} coins for an ice cream.`, 2500);
+        return;
+      }
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.ICE_CREAM_PRICE));
+      p.heal(2);
+      playHeal();
+      const flavors = ["strawberry", "chocolate", "vanilla", "mint", "rainbow", "bubblegum"];
+      this.toast(`🍦 Mmm, ${flavors[Math.floor(Math.random() * flavors.length)]} ice cream! Yummy!`, 2500, "#ffd8f0");
+    } else if (near(mp.tag) && !this.tagGame && !this.invasion && !this.mazeRun && !this.soccerGame) {
+      this.setMessage("🏃 TAG: you're IT! Tag all the kids in 60 seconds! Press F", 300);
+      if (!pressed()) return;
+      const kids = (this.playground?.kids ?? []).filter((k) => k.activity === "wander");
+      this.tagGame = { until: now + 60_000, left: kids, total: kids.length };
+      playWhistle();
+      this.toast(`🏃 You're IT! Run up to the kids to tag them! There are ${kids.length}.`, 3500, "#ffe08a");
+    }
+  }
+
+  private updateHopscotch() {
+    const hop = this.morePlay.hop;
+    if (!hop) return;
+    const p = this.player;
+    const on = Math.abs(p.pos.z - hop.z) < 0.9 && p.jumpY < 0.3 ? hop.tiles.findIndex((t) => Math.abs(p.pos.x - t.position.x) < 0.6) : -1;
+    hop.tiles.forEach((t, i) => ((t.material as THREE.MeshStandardMaterial).emissiveIntensity = i === on ? 0.9 : 0));
+    if (on === hop.on) return;
+    hop.on = on;
+    if (on < 0) return;
+    playNote(Game.HOP_NOTES[on]);
+    if (on === 0) hop.next = 1;
+    else if (on === hop.next) hop.next++;
+    else hop.next = 0;
+    if (hop.next < hop.tiles.length) return;
+    hop.next = 0;
+    // All eight in order! Coins once a day.
+    const day = getClock().day;
+    const paid = Number(localStorage.getItem("greenmeadowHopscotchDay") ?? "-1") === day;
+    const coins = 25 * this.coinBoost();
+    if (!paid) {
+      localStorage.setItem("greenmeadowHopscotchDay", String(day));
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    }
+    playQuestComplete();
+    this.juice.burst(this.worldScene, p.pos.x, 1, p.pos.z, [0xffd23a, 0xff8ae8, 0x5ac8ff], 25, 4, 0.18, 2);
+    this.toast(`🎵 PERFECT HOPSCOTCH! 1 to 8!${paid ? " (Coins again tomorrow.)" : ` +${coins} coins!`}`, 3500, "#ffe8f8");
+  }
+
+
   private updatePlayground() {
+    this.updateMorePlayground();
     const pg = this.playground;
     if (!pg) return;
     const p = this.player;

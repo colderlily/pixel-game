@@ -2,7 +2,7 @@
 
 import { todayKey } from "./seasons";
 
-export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace" | "invasion" | "fishDerby" | "lava" | "concert" | "skyKills" | "slides" | "petBattle" | "train" | "pirates" | "balloon" | "mail" | "hide" | "soccer" | "maze" | "snowball" | "haunted";
+export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace" | "invasion" | "fishDerby" | "lava" | "concert" | "skyKills" | "slides" | "petBattle" | "train" | "pirates" | "balloon" | "mail" | "hide" | "soccer" | "maze" | "tag" | "snowball" | "haunted";
 
 interface ChallengeDef {
   kind: DailyKind;
@@ -35,6 +35,7 @@ const POOL: ChallengeDef[] = [
   { kind: "hide", goals: [1, 1, 2], text: (n) => `Win 🙈 hide and seek${n > 1 ? ` ${n} times` : ""}`, emoji: "🙈" },
   { kind: "soccer", goals: [1, 1, 1], text: () => "Score a ⚽ goal on the soccer field", emoji: "⚽" },
   { kind: "maze", goals: [1, 1, 1], text: () => "Find the chest in the 🌿 hedge maze", emoji: "🌿" },
+  { kind: "tag", goals: [3, 5, 8], text: (n) => `Tag ${n} kids in 🏃 tag on Playground Isle`, emoji: "🏃" },
   { kind: "balloon", goals: [1, 1, 1], text: () => "Take a 🎈 hot air balloon ride", emoji: "🎈" },
   { kind: "tents", goals: [1, 2, 3], text: (n) => `Play ${n} carnival tent game${n > 1 ? "s" : ""}`, emoji: "🎪" },
   { kind: "combo10", goals: [1, 1, 2], text: (n) => `Hit a 10-hit combo${n > 1 ? ` ${n} times` : ""}`, emoji: "🔥" },
