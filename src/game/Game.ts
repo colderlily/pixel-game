@@ -1731,6 +1731,7 @@ export class Game {
     this.placeFishDerby();
     this.placeStage();
     this.placeWaterPark();
+    this.placeMoreFun();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2582,7 +2583,7 @@ export class Game {
     // A big hit freezes the action for a split second (the sparks and camera keep going).
     const frozen = this.juice.frozen(dt * 1000);
     if (frozen) this.player.clearAttackRequest();
-    else if (!this.busy && !this.updateAppleArcade(dt) && !this.updateRhythm(dt) && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
+    else if (!this.busy && !this.updateAppleArcade(dt) && !this.updateRhythm(dt) && !this.updatePetBattle() && !this.updateTrainMenu() && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.juice.update(dt);
@@ -2613,6 +2614,11 @@ export class Game {
     // The griffin: E by its perch to fly; E in the sky to land.
     if (this.area === "world" && input.justPressed("KeyE") && this.updateGriffinKey()) input.consume("KeyE");
     // On your boat, Space fires the cannon (at the Kraken if it's there).
+    // In a snowball fight, Space throws a snowball (instead of swinging your sword).
+    if (this.snowFight && input.justPressed("Space")) {
+      input.consume("Space");
+      this.snowThrow = true;
+    }
     // On the griffin, Space shoots a fireball (at the sky raiders).
     if (this.player.isFlying && this.area === "world" && input.justPressed("Space")) {
       input.consume("Space");
@@ -2682,7 +2688,7 @@ export class Game {
     } else this.player.elevation = this.player.isSailing ? 0 : this.heightAt(before.x, before.z, this.player.elevation);
     // In the sea or the pond (and not in the boat): swimming.
     const wet = (x: number, z: number) => isWaterTile(Math.floor(x), Math.floor(z)) || isPondWater(Math.floor(x), Math.floor(z));
-    this.player.swimming = this.area === "world" && !this.player.isSailing && !this.player.isFlying && wet(this.player.pos.x, this.player.pos.z);
+    this.player.swimming = this.area === "world" && !this.player.isSailing && !this.player.isFlying && !this.balloonRide && wet(this.player.pos.x, this.player.pos.z);
     this.swimOK = this.area === "world" && !this.player.isRiding;
     const { attacking, spin, rolled } = this.player.update(dt, now, input, this.activeCollision, this.pickGround);
     this.swimOK = false;
@@ -3303,6 +3309,7 @@ export class Game {
     this.updateSkyBattle();
     this.updateRent();
     this.updateWaterPark();
+    this.updateMoreFun();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -3876,7 +3883,7 @@ export class Game {
     { title: "🌅 SUNSET ISLES", color: "#ffd6f0", ids: ["sunset", ...WEST_IDS] },
     { title: "⭐ STARFALL ISLES", color: "#d6e4ff", ids: ["starfall", ...NORTH_IDS] },
     { title: "🎡 CARNIVAL ISLE", color: "#ffe0a8", ids: ["carnival", "derby"] },
-    { title: "🌊 SPLASH ISLE", color: "#bfefff", ids: ["splash"] },
+    { title: "🌊 SPLASH ISLE", color: "#bfefff", ids: ["splash", "play"] },
   ];
 
   /** O opens and closes the world map; Esc or B closes it too. While it's open the game waits. */
@@ -4942,6 +4949,7 @@ export class Game {
   private talkTo(nearest: Npc, e: boolean) {
     const p = this.player;
     nearest.faceTowards(p.pos.x, p.pos.z);
+    if (e && (this.deliverMail(nearest) || this.foundHider(nearest))) return;
 
     if (nearest.activity === "shopkeeper") {
       const coins = getCoins(this.registry.get("coins"));
@@ -5791,10 +5799,10 @@ export class Game {
   }
 
   /** A monster hit you: armor never stops a hit, but it makes it hurt less. */
-  private hurtPlayer(damage: number, fromX: number, fromZ: number) {
+  private hurtPlayer(damage: number, fromX: number, fromZ: number, inTheSky = false) {
     const p = this.player;
-    // Up in the sky on the griffin, monsters can't reach you.
-    if (p.isFlying) return;
+    // Up in the sky on the griffin (or in the balloon), monsters can't reach you. Sky raiders can!
+    if ((p.isFlying && !inTheSky) || this.balloonRide) return;
     const suit = wornSuit();
     // How much less a hit hurts: from your armor, the Dragon Scale Charm, and a full matching set.
     const less = this.armorProtection();
@@ -6865,7 +6873,7 @@ export class Game {
     });
     // The Starter Village always comes first.
     const middle = destinations.filter((w) => w.village);
-    const villageIds = ["starter", "dragon", "sunset", "starfall", "carnival", "derby", "splash"];
+    const villageIds = ["starter", "dragon", "sunset", "starfall", "carnival", "derby", "splash", "play"];
     const starter = destinations.filter((w) => villageIds.includes(w.island)).sort((a, b) => villageIds.indexOf(a.island) - villageIds.indexOf(b.island));
     const near = destinations.filter((w) => !w.village && !far.has(w.island) && !sunsetIsles(w.island) && !starfallIsles(w.island) && !villageIds.includes(w.island));
     const away = destinations.filter((w) => far.has(w.island) && w.island !== "dragon");
@@ -7977,6 +7985,1169 @@ export class Game {
     return true;
   }
 
+  // --- More fun: pet battles, the train, pirates, snowball fights, the haunted house, soccer, the hedge maze,
+  // --- the hot air balloon, hide and seek, and the post office. ---
+
+  /** Somewhere open (a rectangle of open ground, nothing in the way) near a spot. */
+  private openSpotNear(cx: number, cz: number, hw: number, hd: number, rMin: number, rMax: number, anyLand = false): { x: number; z: number } | undefined {
+    const exclusions = getOpenGroundExclusions();
+    const ok = (tx: number, tz: number) => anyLand
+      ? isIslandTile(tx, tz) && !isWaterTile(tx, tz) && !isPondWater(tx, tz) && !isBridgeTile(tx, tz) && !WARP_STONES.some((w) => Math.abs(w.x - tx) < 3 && Math.abs(w.y - tz) < 3)
+      : isOpenGround(tx, tz, exclusions);
+    const clear = (x: number, z: number) => {
+      for (let tz = Math.floor(z - hd); tz <= Math.floor(z + hd); tz++) for (let tx = Math.floor(x - hw); tx <= Math.floor(x + hw); tx++) if (!ok(tx, tz)) return false;
+      for (let dz = -hd; dz <= hd; dz += 1) for (let dx = -hw; dx <= hw; dx += 1) if (this.collision.hits(x + dx, z + dz, 0.45)) return false;
+      if (this.taken.some((t) => Math.abs(t.x - x) < t.hw + hw + 1 && Math.abs(t.z - z) < t.hd + hd + 1)) return false;
+      return true;
+    };
+    for (let r = rMin; r <= rMax; r += 2) {
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2 + r * 0.37;
+        const x = Math.floor(cx + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(cz + Math.sin(a) * r) + 0.5;
+        if (!clear(x, z)) continue;
+        this.taken.push({ x, z, hw, hd });
+        return { x, z };
+      }
+    }
+    return undefined;
+  }
+  private taken: Array<{ x: number; z: number; hw: number; hd: number }> = [];
+
+  /** A little booth with a sign: the start of a game. */
+  private booth(x: number, z: number, label: string, color: number) {
+    const y = groundHeightAt(x, z, 0);
+    const g = new THREE.Group();
+    g.add(Game.placed(boxMesh(2, 0.9, 0.9, 0x9a6438), x, y, z));
+    for (const sx of [-0.95, 0.95]) g.add(Game.placed(boxMesh(0.12, 2.3, 0.12, 0x5e3a1e), x + sx, y, z));
+    g.add(Game.placed(boxMesh(2.3, 0.4, 1.2, color), x, y + 2.3, z));
+    const sign = textSign(label, 3.2, 0.5, "#1a1a2a", "#ffffff");
+    sign.position.set(x, y + 3.1, z + 0.62);
+    g.add(sign);
+    this.worldGroup.add(g);
+    this.collision.add(x, z, 2, 0.9);
+  }
+
+  private funSpots: Partial<Record<"pets" | "snow" | "haunted" | "soccer" | "maze" | "balloon" | "hide" | "post", { x: number; z: number }>> = {};
+  private stations: Array<{ name: string; x: number; z: number }> = [];
+
+  private placeMoreFun() {
+    const S = DEFAULT_SPAWN;
+    const at = (_key: keyof Game["funSpots"], hw: number, hd: number, rMin: number, rMax: number, build: (x: number, z: number) => void, near = { x: S.x, z: S.y }) => {
+      const spot = this.openSpotNear(near.x, near.z, hw, hd, rMin, rMax);
+      if (!spot) return;
+      build(spot.x, spot.z);
+    };
+    // 🐾 The Pet Arena, 🎈 the balloon, 🙈 hide and seek and 📮 the post office: around the Starter Village.
+    at("pets", 2, 1.5, 12, 70, (x, z) => {
+      this.booth(x, z, "🐾 PET ARENA · F", 0xd84a8a);
+      this.funSpots.pets = { x, z: z + 1.3 };
+    });
+    at("post", 2, 1.5, 12, 70, (x, z) => {
+      this.booth(x, z, "📮 POST OFFICE · F", 0xe84a3a);
+      this.funSpots.post = { x, z: z + 1.3 };
+    });
+    at("hide", 2, 1.5, 12, 70, (x, z) => {
+      this.booth(x, z, "🙈 HIDE AND SEEK · F", 0x5ad85a);
+      this.funSpots.hide = { x, z: z + 1.3 };
+    });
+    at("balloon", 2.5, 2.5, 14, 80, (x, z) => {
+      const y = groundHeightAt(x, z, 0);
+      const g = this.buildBalloon();
+      g.position.set(x, y, z);
+      this.worldGroup.add(g);
+      this.balloonHome = { x, z, model: g };
+      this.collision.add(x, z, 1.6, 1.6);
+      const sign = textSign("🎈 BALLOON RIDE · F (15 coins)", 3.4, 0.5, "#5a1a3a", "#ffffff");
+      sign.position.set(x, y + 1.9, z + 1.2);
+      this.worldGroup.add(sign);
+      this.funSpots.balloon = { x, z: z + 1.8 };
+    });
+    // ⚽ The soccer field, 🌿 the hedge maze, ❄️ the snow fort and 👻 the haunted house need more room.
+    // Soccer and the maze have a whole island: Playground Isle.
+    const play = ISLANDS.find((i) => i.id === "play");
+    if (play) {
+      this.buildSoccer(play.x - 20, play.y);
+      this.buildMaze(play.x + 25, play.y);
+    }
+    at("snow", 7, 7, 20, 120, (x, z) => this.buildSnowFort(x, z));
+    at("haunted", 5, 5, 25, 140, (x, z) => this.buildHauntedHouse(x, z));
+    // 🚂 Train stations: next to the warp stones of the big villages.
+    for (const [id, name] of [["starter", "Starter Village"], ["carnival", "Carnival Isle"], ["splash", "Splash Isle"], ["derby", "Derby Downs"], ["dragon", "Dragon Village"], ["sunset", "Sunset Village"], ["starfall", "Starfall Village"]] as const) {
+      const w = WARP_STONES.find((ws) => ws.island === id);
+      if (!w) continue;
+      const spot = this.openSpotNear(w.x, w.y, 2, 1.5, 5, id === "derby" ? 9 : 30, true);
+      if (!spot) continue;
+      const y = groundHeightAt(spot.x, spot.z, 0);
+      const g = new THREE.Group();
+      g.add(Game.placed(boxMesh(4, 0.3, 2, 0x8a8a8a), spot.x, y, spot.z));
+      g.add(Game.placed(boxMesh(4.2, 0.25, 2.2, 0xc83a3a), spot.x, y + 2.6, spot.z));
+      for (const sx of [-1.9, 1.9]) g.add(Game.placed(boxMesh(0.15, 2.6, 0.15, 0x3a3a3e), spot.x + sx, y, spot.z));
+      g.add(Game.placed(boxMesh(1.2, 0.9, 0.5, 0x3a3a3e), spot.x - 1, y + 0.3, spot.z - 0.6));
+      const sign = textSign(`🚂 ${name.toUpperCase()} STATION · F`, 3.6, 0.5, "#3a1a1a", "#ffe8b0");
+      sign.position.set(spot.x, y + 3.2, spot.z + 1.12);
+      g.add(sign);
+      this.worldGroup.add(g);
+      this.stations.push({ name, x: spot.x, z: spot.z + 1 });
+    }
+  }
+
+  private funMarks(): Array<{ emoji: string; name: string; x: number; z: number }> {
+    const f = this.funSpots;
+    const out: Array<{ emoji: string; name: string; x: number; z: number }> = [];
+    const add = (emoji: string, name: string, s?: { x: number; z: number }) => s && out.push({ emoji, name, x: s.x, z: s.z });
+    add("🐾", "PET ARENA", f.pets);
+    add("📮", "POST OFFICE", f.post);
+    add("🙈", "HIDE & SEEK", f.hide);
+    add("🎈", "BALLOON RIDE", f.balloon);
+    add("⚽", "SOCCER", f.soccer);
+    add("🌿", "HEDGE MAZE", f.maze);
+    add("❄️", "SNOW FORT", f.snow);
+    add("👻", "HAUNTED HOUSE", f.haunted);
+    for (const st of this.stations) add("🚂", "TRAIN", st);
+    return out;
+  }
+
+  private updateMoreFun() {
+    this.updateMail();
+    this.updateHideSeek();
+    this.updateBalloon();
+    this.updateSoccer();
+    this.updateMaze();
+    this.updateSnowball();
+    this.updateHaunted();
+    this.updatePirates();
+    const p = this.player;
+    if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.balloonRide) return;
+    const near = (s?: { x: number; z: number }) => !!s && distance(p.pos.x, p.pos.z, s.x, s.z) < 1.8;
+    const f = this.input.justPressed("KeyF");
+    // The Pet Arena.
+    if (near(this.funSpots.pets)) {
+      this.setMessage(`🐾 PET ARENA: your pet battles 3 wild animals in a row! ${Game.PET_PRICE} coins · Press F`, 300);
+      if (f) {
+        this.input.consume("KeyF");
+        this.startPetBattle();
+      }
+      return;
+    }
+    // The train.
+    const st = this.stations.find((x) => near(x));
+    if (st) {
+      this.setMessage(`🚂 ${st.name} Station: ride the train to another village! ${Game.TRAIN_PRICE} coins · Press F`, 300);
+      if (f) {
+        this.input.consume("KeyF");
+        this.openTrainMenu(st);
+      }
+    }
+  }
+
+  // 🐾 Pet battles: a 2D battle screen. Your pet against three wild animals, one after another.
+  private static readonly PET_PRICE = 10;
+  private petBattle?: {
+    el: HTMLDivElement; pet: { name: string; emoji: string; hp: number; max: number; power: number; heals: number };
+    foe: { name: string; emoji: string; hp: number; max: number; power: number }; round: number; log: string; busyUntil: number; over?: boolean;
+  };
+  private static readonly PET_FOES = [
+    { name: "Wild Bunny", emoji: "🐰", max: 30, power: 4 },
+    { name: "Grumpy Goat", emoji: "🐐", max: 45, power: 6 },
+    { name: "Shadow Wolf", emoji: "🐺", max: 65, power: 8 },
+  ];
+
+  private startPetBattle() {
+    const out = petsOut();
+    if (!out.length) {
+      this.toast("🐾 You need a pet out to battle! Get a pet at the shop and take it out of your bag.", 4500);
+      return;
+    }
+    if (getCoins(this.registry.get("coins")) < Game.PET_PRICE) {
+      this.toast(`🐾 You need ${Game.PET_PRICE} coins to battle.`, 2500);
+      return;
+    }
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.PET_PRICE));
+    const stats: Record<string, { name: string; emoji: string; max: number; power: number }> = {
+      petPuppy: { name: "Puppy", emoji: "🐶", max: 60, power: 7 },
+      petKitten: { name: "Kitten", emoji: "🐱", max: 55, power: 8 },
+      petFox: { name: "Fox", emoji: "🦊", max: 65, power: 9 },
+      petDragon: { name: "Dragon", emoji: "🐉", max: 80, power: 11 },
+    };
+    const best = out.map((id) => stats[id]).filter(Boolean).sort((a, b) => b.max - a.max)[0] ?? stats.petPuppy;
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", inset: "0", zIndex: "100000", background: "linear-gradient(#5ab8e8, #9ae88a 60%, #6ac85a)",
+      fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#1a1a1a", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    document.body.appendChild(el);
+    const f = Game.PET_FOES[0];
+    this.petBattle = { el, pet: { ...best, hp: best.max, heals: 2 }, foe: { ...f, hp: f.max }, round: 0, log: `A ${f.name} wants to battle!`, busyUntil: 0 };
+    this.player.clearAttackRequest();
+    playQuestComplete();
+    this.drawPetBattle();
+  }
+
+  private drawPetBattle() {
+    const b = this.petBattle;
+    if (!b) return;
+    const bar = (hp: number, max: number, color: string) => `<div style="width:220px;height:16px;background:#3a3a3a;border-radius:8px;overflow:hidden;border:2px solid #fff"><div style="width:${Math.max(0, (hp / max) * 100)}%;height:100%;background:${color}"></div></div><div style="font-weight:900">${Math.max(0, Math.ceil(hp))} / ${max}</div>`;
+    const btn = (id: string, text: string, color: string, off = false) => `<button data-move="${id}" ${off ? "disabled" : ""} style="margin:6px;padding:12px 18px;font-size:18px;font-weight:900;border-radius:12px;border:3px solid #fff;background:${off ? "#888" : color};color:#fff;cursor:pointer">${text}</button>`;
+    const busy = this.now < b.busyUntil || b.over;
+    b.el.innerHTML = `
+      <div style="font-size:26px;font-weight:900;color:#fff;text-shadow:0 2px 0 #000">🐾 PET ARENA · Battle ${b.round + 1} of 3</div>
+      <div style="display:flex;gap:80px;margin:20px 0;align-items:flex-end">
+        <div style="text-align:center"><div style="font-size:120px">${b.pet.emoji}</div><div style="font-weight:900;font-size:20px">Your ${b.pet.name}</div>${bar(b.pet.hp, b.pet.max, "#4ad84a")}</div>
+        <div style="font-size:40px;font-weight:900;color:#fff;text-shadow:0 2px 0 #000">VS</div>
+        <div style="text-align:center"><div style="font-size:120px;transform:scaleX(-1)">${b.foe.emoji}</div><div style="font-weight:900;font-size:20px">${b.foe.name}</div>${bar(b.foe.hp, b.foe.max, "#e84a4a")}</div>
+      </div>
+      <div style="background:rgba(255,255,255,.85);padding:10px 18px;border-radius:12px;font-size:18px;min-width:420px;text-align:center;font-weight:700">${b.log}</div>
+      <div style="margin-top:10px">
+        ${b.over ? btn("leave", "OK!", "#3a7ae8") : btn("attack", "⚔️ Attack (1)", "#e8743a", busy) + btn("super", "💥 Super (2)", "#b04ae8", busy) + btn("heal", `💖 Heal x${b.pet.heals} (3)`, "#3aa85a", busy || !b.pet.heals) + btn("run", "🏃 Run (Esc)", "#6a6a6a", busy)}
+      </div>`;
+    b.el.querySelectorAll("button").forEach((x) => x.addEventListener("click", () => this.petMove((x as HTMLButtonElement).dataset.move!)));
+  }
+
+  private petMove(move: string) {
+    const b = this.petBattle;
+    if (!b) return;
+    if (move === "leave" || (move === "run" && !b.over)) {
+      b.el.remove();
+      this.petBattle = undefined;
+      if (move === "run") this.toast("🐾 You ran away from the battle.", 2500);
+      return;
+    }
+    if (b.over || this.now < b.busyUntil) return;
+    let text = "";
+    if (move === "attack") {
+      const dmg = Math.round(b.pet.power * (0.8 + Math.random() * 0.5));
+      b.foe.hp -= dmg;
+      text = `Your ${b.pet.name} attacks! -${dmg}`;
+      playHit();
+    } else if (move === "super") {
+      if (Math.random() < 0.55) {
+        const dmg = Math.round(b.pet.power * (1.8 + Math.random() * 0.8));
+        b.foe.hp -= dmg;
+        text = `💥 SUPER ATTACK! -${dmg}!`;
+        playHit();
+        this.juice.shake(0.2);
+      } else text = "💥 Super attack... MISSED!";
+    } else if (move === "heal") {
+      if (!b.pet.heals) return;
+      b.pet.heals--;
+      b.pet.hp = Math.min(b.pet.max, b.pet.hp + 25);
+      text = `💖 Your ${b.pet.name} feels better! +25`;
+      playHeal();
+    } else return;
+    if (b.foe.hp <= 0) {
+      const coins = 25 * (b.round + 1) * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      b.round++;
+      if (b.round >= Game.PET_FOES.length) {
+        b.over = true;
+        const wins = Number(localStorage.getItem("greenmeadowPetChamp") ?? "0") + 1;
+        localStorage.setItem("greenmeadowPetChamp", String(wins));
+        this.daily("petBattle");
+        playQuestComplete();
+        b.log = `🏆 ${text} YOUR ${b.pet.name.toUpperCase()} IS THE CHAMPION! +${coins} coins!`;
+      } else {
+        const f = Game.PET_FOES[b.round];
+        b.foe = { ...f, hp: f.max };
+        b.pet.hp = Math.min(b.pet.max, b.pet.hp + 15);
+        playPop(true);
+        b.log = `${text} You won! +${coins} coins. Next up: ${f.name}!`;
+      }
+      this.drawPetBattle();
+      return;
+    }
+    // The wild animal hits back.
+    b.busyUntil = this.now + 700;
+    b.log = text;
+    this.drawPetBattle();
+    window.setTimeout(() => {
+      if (this.petBattle !== b) return;
+      const dmg = Math.round(b.foe.power * (0.7 + Math.random() * 0.6));
+      b.pet.hp -= dmg;
+      b.log = `${text} · The ${b.foe.name} hits back! -${dmg}`;
+      if (b.pet.hp <= 0) {
+        b.over = true;
+        b.log = `😢 Your ${b.pet.name} is too tired to go on. Try again!`;
+      }
+      b.busyUntil = 0;
+      this.drawPetBattle();
+    }, 700);
+  }
+
+  private updatePetBattle(): boolean {
+    const b = this.petBattle;
+    if (!b) return false;
+    const input = this.input;
+    if (input.justPressed("Escape")) this.petMove(b.over ? "leave" : "run");
+    else if (input.justPressed("Digit1")) this.petMove(b.over ? "leave" : "attack");
+    else if (input.justPressed("Digit2")) this.petMove("super");
+    else if (input.justPressed("Digit3")) this.petMove("heal");
+    else if (b.over && (input.justPressed("KeyF") || input.justPressed("Enter"))) this.petMove("leave");
+    for (const c of ["Escape", "Digit1", "Digit2", "Digit3", "KeyF", "Enter"]) input.consume(c);
+    return true;
+  }
+
+  // 🚂 The train: pick a station and ride there.
+  private static readonly TRAIN_PRICE = 5;
+  private trainMenu?: { el: HTMLDivElement; from: { name: string; x: number; z: number }; riding?: { to: { name: string; x: number; z: number }; start: number; canvas: HTMLCanvasElement } };
+
+  private openTrainMenu(from: { name: string; x: number; z: number }) {
+    const el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", zIndex: "100000", background: "rgba(60,20,20,.95)", border: "3px solid #ffe8b0",
+      borderRadius: "16px", padding: "16px 20px", fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#ffe8b0", textAlign: "center", minWidth: "320px",
+    });
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    const others = this.stations.filter((s2) => s2 !== from);
+    el.innerHTML = `<div style="font-size:22px;font-weight:900;margin-bottom:8px">🚂 WHERE TO? (${Game.TRAIN_PRICE} coins)</div>` +
+      others.map((s2, i) => `<button data-i="${i}" style="display:block;width:100%;margin:5px 0;padding:10px;font-size:16px;font-weight:900;border-radius:10px;border:2px solid #ffe8b0;background:#a83a2a;color:#fff;cursor:pointer">${i + 1}. ${s2.name}</button>`).join("") +
+      `<div style="margin-top:6px;opacity:.8">Click a station (or press its number) · Esc to cancel</div>`;
+    document.body.appendChild(el);
+    el.querySelectorAll("button").forEach((x) => x.addEventListener("click", () => this.rideTrain(others[Number((x as HTMLButtonElement).dataset.i)])));
+    this.trainMenu = { el, from };
+  }
+
+  private rideTrain(to: { name: string; x: number; z: number }) {
+    const m = this.trainMenu;
+    if (!m || m.riding) return;
+    if (getCoins(this.registry.get("coins")) < Game.TRAIN_PRICE) {
+      this.toast(`🚂 You need ${Game.TRAIN_PRICE} coins for a ticket.`, 2500);
+      return;
+    }
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.TRAIN_PRICE));
+    m.el.remove();
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", zIndex: "100000" });
+    canvas.width = Math.round(window.innerWidth);
+    canvas.height = Math.round(window.innerHeight);
+    document.body.appendChild(canvas);
+    m.riding = { to, start: this.now, canvas };
+    playWhistle();
+  }
+
+  private updateTrainMenu(): boolean {
+    const m = this.trainMenu;
+    if (!m) return false;
+    const input = this.input;
+    if (!m.riding) {
+      const others = this.stations.filter((s2) => s2 !== m.from);
+      others.forEach((s2, i) => {
+        if (input.justPressed(`Digit${i + 1}`)) this.rideTrain(s2);
+      });
+      if (!m.riding && (input.justPressed("Escape") || input.justPressed("KeyB"))) {
+        m.el.remove();
+        this.trainMenu = undefined;
+      }
+      for (const c of ["Escape", "KeyB", "KeyF"]) input.consume(c);
+      return true;
+    }
+    // Chugga chugga choo choo!
+    const r = m.riding;
+    const t = (this.now - r.start) / 3200;
+    const ctx = r.canvas.getContext("2d")!;
+    const W = r.canvas.width;
+    const H = r.canvas.height;
+    ctx.fillStyle = "#8ad0f0";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#5ab84a";
+    ctx.fillRect(0, H * 0.62, W, H * 0.38);
+    for (let i = 0; i < 12; i++) {
+      const hx = ((i * 260 - t * 1400) % (W + 300) + W + 300) % (W + 300) - 150;
+      ctx.font = `${Math.round(H * 0.12)}px sans-serif`;
+      ctx.fillText(i % 3 ? "🌳" : "🏠", hx, H * 0.6);
+    }
+    ctx.fillStyle = "#6a4a2a";
+    ctx.fillRect(0, H * 0.7, W, H * 0.03);
+    ctx.font = `${Math.round(H * 0.16)}px sans-serif`;
+    ctx.fillText("🚂🚃🚃🚃", W * 0.25, H * 0.72 + Math.sin(this.now / 60) * 3);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${Math.round(H * 0.05)}px 'Trebuchet MS', sans-serif`;
+    ctx.fillText(`Next stop: ${r.to.name}!`, W * 0.3, H * 0.25);
+    for (const c of ["Escape", "KeyB", "KeyF"]) input.consume(c);
+    if (t < 1) return true;
+    r.canvas.remove();
+    this.trainMenu = undefined;
+    const p = this.player;
+    p.setPosition(r.to.x, r.to.z + 0.8);
+    p.elevation = this.heightAt(r.to.x, r.to.z + 0.8, 0);
+    this.lastSafePos = { x: p.pos.x, z: p.pos.z };
+    p.syncModel();
+    if (this.follower) this.follower.pos.x = p.pos.x, this.follower.pos.z = p.pos.z + 1;
+    this.daily("train");
+    this.toast(`🚂 Welcome to ${r.to.name}!`, 2500, "#ffe8b0");
+    return true;
+  }
+
+  // 🏴‍☠️ Pirates: now and then, out at sea, a pirate ship comes after your boat. Fire your cannon (Space)!
+  private pirate?: { g: THREE.Group; x: number; z: number; hp: number; nextShot: number; heading: number; balls: Array<{ x: number; z: number; at: number; from: number; fx: number; fz: number; ring: THREE.Mesh; ball: THREE.Mesh }> };
+  private nextPirateAt = 4 * 60_000;
+
+  private buildPirateShip(): THREE.Group {
+    const g = new THREE.Group();
+    g.add(Game.placed(boxMesh(2.4, 1, 5.5, 0x4a2a1a), 0, -0.8, 0));
+    g.add(Game.placed(boxMesh(2.6, 0.3, 5.8, 0x2a1a0a), 0, 0.15, 0));
+    g.add(Game.placed(boxMesh(2, 0.8, 1.4, 0x5a3a22), 0, 0.4, -2));
+    g.add(Game.placed(boxMesh(0.2, 5, 0.2, 0x3a2414), 0, 0.3, 0.4));
+    g.add(Game.placed(boxMesh(2.6, 2.2, 0.08, 0x1a1a1a), 0, 2.4, 0.5));
+    const flag = textSign("☠️", 0.8, 0.6, "#000000", "#ffffff");
+    flag.position.set(0.5, 5.2, 0.4);
+    g.add(flag);
+    for (const sx of [-1.25, 1.25]) for (const zz of [-1, 0.6, 2]) g.add(Game.placed(boxMesh(0.5, 0.25, 0.25, 0x1a1a1a), sx, -0.2, zz));
+    return g;
+  }
+
+  private pirateHit() {
+    const pir = this.pirate;
+    if (!pir || pir.hp <= 0) return;
+    pir.hp--;
+    this.juice.burst(this.worldScene, pir.x, 1.5, pir.z, [0xffc040, 0xff5a3a, 0x4a2a1a], 18, 4, 0.3, 2);
+    this.floatText(`-1 ☠️ ${pir.hp} left`, pir.x, 4, pir.z, "#ffb0b0");
+    playHit();
+    if (pir.hp > 0) return;
+    const coins = 220 * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.inventory = { ...this.inventory, emerald: this.inventory.emerald + 2 };
+    localStorage.setItem("greenmeadowPirates", String(Number(localStorage.getItem("greenmeadowPirates") ?? "0") + 1));
+    this.daily("pirates");
+    playQuestComplete();
+    this.toast(`🏴‍☠️ YOU SANK THE PIRATE SHIP! Their treasure is yours: +${coins} coins and 2 💚 emeralds!`, 6000, "#ffe08a");
+  }
+
+  private updatePirates() {
+    const p = this.player;
+    const now = this.now;
+    const pir = this.pirate;
+    if (!pir) {
+      if (!p.isSailing || this.area !== "world" || now < this.nextPirateAt || this.kraken || this.boatRace) return;
+      this.nextPirateAt = now + 30_000;
+      if (islandAt(p.pos.x, p.pos.z)) return;
+      const a = Math.random() * Math.PI * 2;
+      const x = p.pos.x + Math.cos(a) * 34;
+      const z = p.pos.z + Math.sin(a) * 34;
+      if (!isWaterTile(Math.floor(x), Math.floor(z))) return;
+      const g = this.buildPirateShip();
+      this.worldGroup.add(g);
+      this.pirate = { g, x, z, hp: 6, nextShot: now + 4000, heading: 0, balls: [] };
+      this.nextPirateAt = now + (5 + Math.random() * 4) * 60_000;
+      this.toast("🏴‍☠️ PIRATES! A pirate ship is coming for your boat! Point at it and fire your CANNON with SPACE!", 6000, "#ffd0a0");
+      return;
+    }
+    const dt = 1 / 60;
+    const d = distance(pir.x, pir.z, p.pos.x, p.pos.z);
+    // Sail toward you (but stay a little way off), and sink when beaten.
+    if (pir.hp > 0) {
+      const want = Math.atan2(p.pos.x - pir.x, p.pos.z - pir.z);
+      pir.heading = want;
+      if (d > 12) {
+        const nx = pir.x + Math.sin(want) * 6.5 * dt;
+        const nz = pir.z + Math.cos(want) * 6.5 * dt;
+        if (isWaterTile(Math.floor(nx), Math.floor(nz))) {
+          pir.x = nx;
+          pir.z = nz;
+        }
+      }
+      // Cannonballs: a red circle shows where they'll land. Sail out of it!
+      if (now >= pir.nextShot && d < 30 && p.isSailing) {
+        pir.nextShot = now + 2600;
+        const lead = 1.1;
+        const tx = p.pos.x + (Math.random() - 0.5) * 3 + p.facing.x * p.sailPace * p.sailSpeed * lead * 0.6;
+        const tz = p.pos.z + (Math.random() - 0.5) * 3 + p.facing.z * p.sailPace * p.sailSpeed * lead * 0.6;
+        this.lavaRingGeo ??= new THREE.RingGeometry(0.75, 1.15, 20);
+        const ring = new THREE.Mesh(this.lavaRingGeo, new THREE.MeshBasicMaterial({ color: 0xff3a1a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+        ring.rotation.x = -Math.PI / 2;
+        ring.scale.setScalar(1.6);
+        ring.position.set(tx, -0.3, tz);
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), mat(0x1a1a1a));
+        this.worldGroup.add(ring, ball);
+        pir.balls.push({ x: tx, z: tz, at: now + 1600, from: now, fx: pir.x, fz: pir.z, ring, ball });
+        this.juice.burst(this.worldScene, pir.x, 0.8, pir.z, [0xffc040, 0x8a8a8a], 10, 3, 0.2, 1);
+      }
+    } else {
+      pir.g.position.y -= dt * 0.8;
+      pir.g.rotation.z += dt * 0.3;
+    }
+    pir.balls = pir.balls.filter((b) => {
+      const t = Math.min(1, (now - b.from) / (b.at - b.from));
+      b.ball.position.set(b.fx + (b.x - b.fx) * t, 1 + Math.sin(t * Math.PI) * 6, b.fz + (b.z - b.fz) * t);
+      if (now < b.at) return true;
+      this.worldGroup.remove(b.ring, b.ball);
+      (b.ring.material as THREE.Material).dispose();
+      this.juice.burst(this.worldScene, b.x, 0, b.z, [0xffffff, 0xcfeeff], 14, 3.5, 0.26, 3);
+      if (distance(p.pos.x, p.pos.z, b.x, b.z) < 1.9) {
+        this.hurtPlayer(1, b.x, b.z);
+        this.floatText("💥 BOOM!", p.pos.x, 2.6, p.pos.z, "#ffb0b0");
+      }
+      return false;
+    });
+    if (pir.hp > 0) {
+      pir.g.position.set(pir.x, Math.sin(now / 500) * 0.1, pir.z);
+      pir.g.rotation.y = pir.heading;
+      if (p.isSailing) this.invasionText(`🏴‍☠️ PIRATE SHIP · ☠️ ${pir.hp} hits left · SPACE = fire cannon`);
+    }
+    const gone = pir.hp <= 0 ? pir.g.position.y < -4 : d > 70 || !p.isSailing && d > 40;
+    if (gone) {
+      for (const b of pir.balls) this.worldGroup.remove(b.ring, b.ball);
+      this.worldGroup.remove(pir.g);
+      if (pir.hp > 0) this.toast("🏴‍☠️ You got away from the pirates!", 3000);
+      this.pirate = undefined;
+    }
+  }
+
+  // 🎈 The hot air balloon: a ride high over the islands, and back.
+  private balloonHome?: { x: number; z: number; model: THREE.Group };
+  private balloonRide?: { start: number; path: THREE.Vector3[]; dur: number };
+  private balloonOnRide?: THREE.Group;
+
+  private buildBalloon(): THREE.Group {
+    const g = new THREE.Group();
+    g.add(Game.placed(boxMesh(1.4, 0.9, 1.4, 0x9a6438), 0, 0, 0));
+    for (const [sx, sz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) g.add(Game.placed(boxMesh(0.05, 2, 0.05, 0x5e3a1e), sx, 0.9, sz));
+    const stripes = [0xff4a4a, 0xffd23a, 0x4ab8ff, 0x5ad85a, 0xff8ae8, 0xffa83a];
+    for (let i = 0; i < 6; i++) {
+      const seg = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 10, (i / 6) * Math.PI * 2, Math.PI / 3), mat(stripes[i], { roughness: 0.6 }));
+      seg.position.y = 4.6;
+      seg.scale.y = 1.2;
+      g.add(seg);
+    }
+    return g;
+  }
+
+  private updateBalloon() {
+    const home = this.balloonHome;
+    if (!home) return;
+    const p = this.player;
+    const now = this.now;
+    const ride = this.balloonRide;
+    if (ride) {
+      const t = Math.min(1, (now - ride.start) / ride.dur);
+      const f = t * (ride.path.length - 1);
+      const i = Math.min(ride.path.length - 2, Math.floor(f));
+      const k = f - i;
+      const a = ride.path[i];
+      const b = ride.path[i + 1];
+      const s2 = k * k * (3 - 2 * k);
+      const x = a.x + (b.x - a.x) * s2;
+      const z = a.z + (b.z - a.z) * s2;
+      p.setPosition(x, z);
+      p.elevation = a.y + (b.y - a.y) * s2;
+      p.syncModel();
+      this.balloonOnRide?.position.set(x, p.elevation - 0.85, z);
+      if (t < 1) {
+        const isl = islandAt(x, z);
+        this.invasionText(`🎈 BALLOON RIDE · ${isl ? `Flying over ${isl.name}!` : "Over the sea..."}`);
+        return;
+      }
+      this.balloonRide = undefined;
+      if (this.balloonOnRide) this.worldGroup.remove(this.balloonOnRide);
+      this.balloonOnRide = undefined;
+      home.model.visible = true;
+      p.setPosition(home.x, home.z + 2);
+      p.elevation = this.heightAt(home.x, home.z + 2, 0);
+      p.syncModel();
+      this.daily("balloon");
+      this.toast("🎈 What a view! You floated over the islands and landed back home.", 4000, "#ffd8f0");
+      return;
+    }
+    if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || p.isRiding || distance(p.pos.x, p.pos.z, home.x, home.z + 1.8) > 1.8) return;
+    this.setMessage("🎈 HOT AIR BALLOON: float high over the islands and back! 15 coins · Press F", 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    if (getCoins(this.registry.get("coins")) < 15) {
+      this.toast("🎈 You need 15 coins for a balloon ride.", 2500);
+      return;
+    }
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), -15));
+    // Up, over a few islands near home, and back down.
+    const sights = ["starter", "splash", "carnival", "derby", "main"].map((id) => ISLANDS.find((i) => i.id === id)).filter((i) => i && distance(i.x, i.y, home.x, home.z) < 260) as Array<(typeof ISLANDS)[number]>;
+    const path = [new THREE.Vector3(home.x, groundHeightAt(home.x, home.z, 0) + 0.9, home.z), new THREE.Vector3(home.x, 18, home.z)];
+    for (const isl of sights.slice(0, 4)) path.push(new THREE.Vector3(isl.x, 22, isl.y));
+    path.push(new THREE.Vector3(home.x, 18, home.z), new THREE.Vector3(home.x, groundHeightAt(home.x, home.z, 0) + 0.9, home.z));
+    let len = 0;
+    for (let i = 1; i < path.length; i++) len += path[i].distanceTo(path[i - 1]);
+    this.balloonRide = { start: now, path, dur: Math.max(25_000, len * 90) };
+    home.model.visible = false;
+    this.balloonOnRide = this.buildBalloon();
+    this.worldGroup.add(this.balloonOnRide);
+    playWhistle();
+  }
+
+  // 📮 The post office: take a letter to someone on another island.
+  private mail?: { to: Npc; until: number };
+
+  private updateMail() {
+    const p = this.player;
+    const spot = this.funSpots.post;
+    const m = this.mail;
+    if (m) {
+      const secs = Math.max(0, Math.ceil((m.until - this.now) / 1000));
+      const where = islandAt(m.to.pos.x, m.to.pos.z)?.name ?? "somewhere";
+      if (!this.invasion && !this.balloonRide) this.invasionText(`📮 Take the letter to <b>${m.to.name}</b> on ${where} · talk to them (E) · ⏱ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
+      if (secs <= 0) {
+        this.mail = undefined;
+        this.toast("📮 Too slow! The letter is late. Get a new one at the post office.", 4000);
+      }
+      return;
+    }
+    if (!spot || this.area !== "world" || p.isDead || distance(p.pos.x, p.pos.z, spot.x, spot.z) > 1.8) return;
+    this.setMessage("📮 POST OFFICE: deliver a letter to someone on another island before time runs out! Press F", 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    const far = this.npcs.filter((n) => n.activity === "wander" && !n.questId && !n.festive && distance(n.pos.x, n.pos.z, p.pos.x, p.pos.z) > 60 && distance(n.pos.x, n.pos.z, p.pos.x, p.pos.z) < 300 && islandAt(n.pos.x, n.pos.z));
+    const to = far[Math.floor(Math.random() * far.length)];
+    if (!to) return;
+    this.mail = { to, until: this.now + 5 * 60_000 };
+    playPop(true);
+    this.toast(`📮 A letter for ${to.name} on ${islandAt(to.pos.x, to.pos.z)?.name}! You have 5 minutes. (Warp stones and the 🚂 train help!)`, 6000, "#ffd8c8");
+  }
+
+  private deliverMail(npc: Npc): boolean {
+    const m = this.mail;
+    if (!m || m.to !== npc) return false;
+    this.mail = undefined;
+    this.invasionText(undefined);
+    const coins = 90 * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.makeFriends(npc, 2, true);
+    this.daily("mail");
+    playQuestComplete();
+    this.floatText("💌", npc.pos.x, 2.6, npc.pos.z, "#ffd8c8", 2000);
+    this.toast(`💌 "A letter for ME? Thank you so much!" ${npc.name} is happy! +${coins} coins`, 5000, "#ffd8c8");
+    return true;
+  }
+
+  // 🙈 Hide and seek: a villager hides somewhere close by. Find them!
+  private hide?: { npc: Npc; until: number; countUntil: number; home: { x: number; z: number } };
+
+  private updateHideSeek() {
+    const p = this.player;
+    const spot = this.funSpots.hide;
+    const h = this.hide;
+    const now = this.now;
+    if (h) {
+      if (now < h.countUntil) {
+        this.invasionText(`🙈 Counting... ${Math.ceil((h.countUntil - now) / 1000)}! (no peeking!)`);
+        return;
+      }
+      const d = distance(p.pos.x, p.pos.z, h.npc.pos.x, h.npc.pos.z);
+      const hint = d < 6 ? "🔥🔥 SUPER HOT!" : d < 12 ? "🔥 Hot!" : d < 20 ? "🙂 Warm" : d < 30 ? "❄️ Cold" : "🧊 FREEZING";
+      const secs = Math.max(0, Math.ceil((h.until - now) / 1000));
+      this.invasionText(`🙈 HIDE AND SEEK · find ${h.npc.name}! ${hint} · ⏱ ${secs}s<br><span style="font-size:12px">Walk up and press E when you find them</span>`);
+      if (secs > 0) return;
+      h.npc.talking = false;
+      this.hide = undefined;
+      this.invasionText(undefined);
+      this.toast(`🙈 Time's up! ${h.npc.name} was hiding there all along. Try again!`, 4000);
+      return;
+    }
+    if (!spot || this.area !== "world" || p.isDead || distance(p.pos.x, p.pos.z, spot.x, spot.z) > 1.8) return;
+    this.setMessage("🙈 HIDE AND SEEK: a villager hides, you find them in 90 seconds! Press F", 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    const who = this.npcs.filter((n) => n.activity === "wander" && !n.questId && !n.festive && n !== this.follower && distance(n.pos.x, n.pos.z, p.pos.x, p.pos.z) < 40);
+    const npc = who[Math.floor(Math.random() * who.length)];
+    if (!npc) {
+      this.toast("🙈 Nobody's around to play. Come back when villagers are close by!", 3000);
+      return;
+    }
+    // Find a hiding place: open ground behind something, 15 to 35 steps away.
+    for (let tries = 0; tries < 200; tries++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 15 + Math.random() * 20;
+      const x = p.pos.x + Math.cos(a) * r;
+      const z = p.pos.z + Math.sin(a) * r;
+      const tx = Math.floor(x);
+      const tz = Math.floor(z);
+      if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || this.collision.hits(x, z, 0.5)) continue;
+      const cover = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => this.collision.hits(x + dx * 1.2, z + dz * 1.2, 0.4));
+      if (!cover && tries < 150) continue;
+      npc.pos.x = x;
+      npc.pos.z = z;
+      npc.talking = true;
+      this.hide = { npc, until: now + 5000 + 90_000, countUntil: now + 5000, home: { x, z } };
+      playPop(true);
+      return;
+    }
+  }
+
+  private foundHider(npc: Npc): boolean {
+    const h = this.hide;
+    if (!h || h.npc !== npc || this.now < h.countUntil) return false;
+    npc.talking = false;
+    this.hide = undefined;
+    this.invasionText(undefined);
+    const secs = Math.ceil((h.until - this.now) / 1000);
+    const coins = (40 + secs) * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    this.makeFriends(npc, 2, true);
+    this.daily("hide");
+    playQuestComplete();
+    this.floatText("🙈 Found me!", npc.pos.x, 2.6, npc.pos.z, "#bfffbf", 2000);
+    this.toast(`🙈 "Aww, you found me!" You found ${npc.name} with ${secs} seconds left! +${coins} coins`, 5000, "#c8ffc8");
+    return true;
+  }
+
+  // ⚽ Soccer: score as many goals as you can in 60 seconds past the goalie!
+  private soccer?: { x: number; z: number; ball: THREE.Mesh; goalie: THREE.Group; bx: number; bz: number; vx: number; vz: number; gz: number };
+  private soccerGame?: { until: number; goals: number; resetAt: number };
+
+  private buildSoccer(x: number, z: number) {
+    const y = groundHeightAt(x, z, 0);
+    const g = new THREE.Group();
+    const field = new THREE.Mesh(new THREE.BoxGeometry(24, 0.04, 14), mat(0x4aa83a));
+    field.position.set(x, y + 0.03, z);
+    g.add(field);
+    for (const [w, d, ox, oz] of [[24, 0.15, 0, -7], [24, 0.15, 0, 7], [0.15, 14, -12, 0], [0.15, 14, 12, 0], [0.15, 14, 0, 0]] as const) g.add(Game.placed(boxMesh(w, 0.05, d, 0xffffff), x + ox, y + 0.04, z + oz));
+    // The goal (east end).
+    for (const oz of [-2.5, 2.5]) g.add(Game.placed(boxMesh(0.15, 2, 0.15, 0xffffff), x + 12, y, z + oz));
+    g.add(Game.placed(boxMesh(0.15, 0.15, 5.2, 0xffffff), x + 12, y + 2, z));
+    g.add(Game.placed(boxMesh(1.2, 2, 5.2, new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })), x + 12.7, y, z));
+    const goalie = new THREE.Group();
+    goalie.add(Game.placed(boxMesh(0.6, 0.8, 0.4, 0xff8a3a), 0, 0.5, 0));
+    goalie.add(Game.placed(boxMesh(0.45, 0.45, 0.45, 0xf0c8a0), 0, 1.3, 0));
+    goalie.add(Game.placed(boxMesh(1.4, 0.15, 0.15, 0xf0c8a0), 0, 1.1, 0));
+    goalie.position.set(x + 11.3, y, z);
+    g.add(goalie);
+    const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), new THREE.MeshStandardMaterial({ color: 0xf4f4f4, flatShading: true }));
+    ball.position.set(x, y + 0.3, z);
+    g.add(ball);
+    const sign = textSign("⚽ SOCCER · F at the ball to play", 3.6, 0.5, "#1a3a1a", "#ffffff");
+    sign.position.set(x - 12.5, y + 2.2, z - 7.4);
+    g.add(sign);
+    this.worldGroup.add(g);
+    this.soccer = { x, z, ball, goalie, bx: x, bz: z, vx: 0, vz: 0, gz: z };
+    this.funSpots.soccer = { x, z };
+  }
+
+  private updateSoccer() {
+    const sc = this.soccer;
+    if (!sc) return;
+    const p = this.player;
+    const now = this.now;
+    const dt = 1 / 60;
+    const game = this.soccerGame;
+    const y = groundHeightAt(sc.x, sc.z, 0);
+    // Kick the ball by running into it.
+    const d = distance(p.pos.x, p.pos.z, sc.bx, sc.bz);
+    if (d < 0.85 && this.area === "world" && (!game || now > game.resetAt)) {
+      const kick = 9 + (p.sprint > 1 ? 5 : 0);
+      sc.vx = (p.facing.x * 0.7 + (sc.bx - p.pos.x) / (d || 1) * 0.3) * kick;
+      sc.vz = (p.facing.z * 0.7 + (sc.bz - p.pos.z) / (d || 1) * 0.3) * kick;
+      if (game) playPop();
+    }
+    sc.bx += sc.vx * dt;
+    sc.bz += sc.vz * dt;
+    const fr = Math.exp(-dt * 1.4);
+    sc.vx *= fr;
+    sc.vz *= fr;
+    // Bounce off the sides.
+    if (Math.abs(sc.bz - sc.z) > 6.8) {
+      sc.bz = sc.z + Math.sign(sc.bz - sc.z) * 6.8;
+      sc.vz *= -0.7;
+    }
+    const inGoalMouth = Math.abs(sc.bz - sc.z) < 2.4;
+    if (sc.bx < sc.x - 11.8) {
+      sc.bx = sc.x - 11.8;
+      sc.vx *= -0.7;
+    }
+    if (sc.bx > sc.x + 11.8 && !inGoalMouth) {
+      sc.bx = sc.x + 11.8;
+      sc.vx *= -0.7;
+    }
+    // The goalie slides along the goal line after the ball.
+    const want = clamp(sc.bz, sc.z - 2.2, sc.z + 2.2);
+    sc.gz += clamp(want - sc.gz, -3.2 * dt, 3.2 * dt);
+    sc.goalie.position.set(sc.x + 11.3, y, sc.gz);
+    if (Math.abs(sc.bx - (sc.x + 11.3)) < 0.5 && Math.abs(sc.bz - sc.gz) < 0.9 && sc.vx > 0) {
+      sc.vx = -Math.abs(sc.vx) * 0.8;
+      sc.vz += (Math.random() - 0.5) * 6;
+      if (game) this.floatText("🧤 SAVED!", sc.x + 11, 2.4, sc.gz, "#ffd8a0");
+    }
+    if (sc.bx > sc.x + 12.2 && inGoalMouth) {
+      if (game) {
+        game.goals++;
+        game.resetAt = now + 1200;
+        playQuestComplete();
+        this.juice.burst(this.worldScene, sc.x + 12.4, 1.2, sc.bz, [0xffd23a, 0xffffff, 0x4ad84a], 24, 4, 0.2, 2);
+        this.toast(`⚽ GOOOOAL! That's ${game.goals}!`, 1800, "#c8ffc8");
+      }
+      sc.bx = sc.x;
+      sc.bz = sc.z;
+      sc.vx = 0;
+      sc.vz = 0;
+    }
+    sc.ball.position.set(sc.bx, y + 0.3, sc.bz);
+    sc.ball.rotation.x += sc.vz * dt * 3;
+    sc.ball.rotation.z -= sc.vx * dt * 3;
+    if (game) {
+      const secs = Math.max(0, Math.ceil((game.until - now) / 1000));
+      this.invasionText(`⚽ SOCCER · Goals: ${game.goals} · ⏱ ${secs}s<br><span style="font-size:12px">Run into the ball to kick it (hold Shift to kick harder). Score past the goalie!</span>`);
+      if (secs > 0 && distance(p.pos.x, p.pos.z, sc.x, sc.z) < 30) return;
+      this.soccerGame = undefined;
+      this.invasionText(undefined);
+      const coins = game.goals * 25 * this.coinBoost();
+      if (coins) this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      const best = Number(localStorage.getItem("greenmeadowSoccerBest") ?? "0");
+      if (game.goals > best) localStorage.setItem("greenmeadowSoccerBest", String(game.goals));
+      if (game.goals) this.daily("soccer");
+      this.toast(`⚽ FULL TIME! You scored ${game.goals} goal${game.goals === 1 ? "" : "s"}! +${coins} coins${game.goals > best ? " 🏆 NEW RECORD!" : ""}`, 5000, "#c8ffc8");
+      return;
+    }
+    if (this.area !== "world" || p.isDead || d > 2.2) return;
+    this.setMessage("⚽ SOCCER: score goals past the goalie in 60 seconds! 5 coins · Press F", 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    if (getCoins(this.registry.get("coins")) < 5) return;
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), -5));
+    sc.bx = sc.x;
+    sc.bz = sc.z;
+    sc.vx = sc.vz = 0;
+    this.soccerGame = { until: now + 60_000, goals: 0, resetAt: now + 500 };
+    playWhistle();
+  }
+
+  // 🌿 The hedge maze: find your way to the golden chest in the corner!
+  private maze?: { x0: number; z0: number; n: number; cell: number; goal: { x: number; z: number }; start: { x: number; z: number }; chest: THREE.Group };
+  private mazeRun?: { start: number };
+
+  private buildMaze(cx: number, cz: number) {
+    const n = 11;
+    const cell = 2;
+    const x0 = cx - (n * cell) / 2;
+    const z0 = cz - (n * cell) / 2;
+    // Carve a maze (the same one every time).
+    const rng = new Rng("hedge-maze");
+    const seen = new Set<number>();
+    const walls = new Set<string>(); // "x,z,h" (h: wall below the cell) or "x,z,v" (wall to the right)
+    for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+      walls.add(`${x},${z},h`);
+      walls.add(`${x},${z},v`);
+    }
+    const stack = [[0, n - 1]];
+    seen.add((n - 1) * n);
+    while (stack.length) {
+      const [x, z] = stack[stack.length - 1];
+      const next = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => [x + dx, z + dz, dx, dz]).filter(([nx, nz]) => nx >= 0 && nz >= 0 && nx < n && nz < n && !seen.has(nz * n + nx));
+      if (!next.length) {
+        stack.pop();
+        continue;
+      }
+      const [nx, nz, dx, dz] = rng.pick(next);
+      if (dx === 1) walls.delete(`${x},${z},v`);
+      if (dx === -1) walls.delete(`${nx},${nz},v`);
+      if (dz === 1) walls.delete(`${x},${z},h`);
+      if (dz === -1) walls.delete(`${nx},${nz},h`);
+      seen.add(nz * n + nx);
+      stack.push([nx, nz]);
+    }
+    walls.delete(`0,${n - 1},h`); // the way in, bottom left
+    const y = groundHeightAt(cx, cz, 0);
+    const hedge = mat(0x2f7a2f, { roughness: 0.95 });
+    const boxes: Array<[number, number, number, number]> = [];
+    for (let x = 0; x < n; x++) boxes.push([x0 + x * cell + cell / 2, z0, cell + 0.4, 0.4]);
+    for (let z = 0; z < n; z++) boxes.push([x0, z0 + z * cell + cell / 2, 0.4, cell + 0.4]);
+    for (const w of walls) {
+      const [x, z, k] = w.split(",");
+      const X = Number(x);
+      const Z = Number(z);
+      if (k === "h") boxes.push([x0 + X * cell + cell / 2, z0 + (Z + 1) * cell, cell + 0.4, 0.4]);
+      else boxes.push([x0 + (X + 1) * cell, z0 + Z * cell + cell / 2, 0.4, cell + 0.4]);
+    }
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 2.2, 1), hedge, boxes.length);
+    const m4 = new THREE.Matrix4();
+    boxes.forEach(([bx, bz, w, d], i) => {
+      m4.makeScale(w, 1, d).setPosition(bx, y + 1.1, bz);
+      inst.setMatrixAt(i, m4);
+      this.collision.add(bx, bz, w, d);
+    });
+    inst.castShadow = true;
+    this.worldGroup.add(inst);
+    const goal = { x: x0 + (n - 1) * cell + cell / 2, z: z0 + cell / 2 };
+    const chest = new THREE.Group();
+    chest.add(Game.placed(boxMesh(0.9, 0.55, 0.6, 0x8a5a32), 0, 0, 0));
+    chest.add(Game.placed(boxMesh(0.92, 0.12, 0.62, 0xffd23a), 0, 0.55, 0));
+    chest.position.set(goal.x, y, goal.z);
+    this.worldGroup.add(chest);
+    const start = { x: x0 + cell / 2, z: z0 + n * cell + 1 };
+    const sign = textSign("🌿 HEDGE MAZE · find the gold chest!", 3.6, 0.5, "#1a3a1a", "#ffffff");
+    sign.position.set(start.x + 2.5, y + 1.6, start.z + 0.6);
+    this.worldGroup.add(sign);
+    this.maze = { x0, z0, n, cell, goal, start, chest };
+    this.funSpots.maze = start;
+  }
+
+  private updateMaze() {
+    const mz = this.maze;
+    if (!mz) return;
+    const p = this.player;
+    const now = this.now;
+    const inside = p.pos.x > mz.x0 && p.pos.x < mz.x0 + mz.n * mz.cell && p.pos.z > mz.z0 && p.pos.z < mz.z0 + mz.n * mz.cell && this.area === "world";
+    mz.chest.rotation.y = Math.sin(now / 600) * 0.1;
+    if (inside && !this.mazeRun) this.mazeRun = { start: now };
+    const run = this.mazeRun;
+    if (!run) return;
+    if (!inside) {
+      this.mazeRun = undefined;
+      return;
+    }
+    const secs = (now - run.start) / 1000;
+    this.invasionText(`🌿 HEDGE MAZE · ⏱ ${secs.toFixed(0)}s · find the gold chest!`);
+    if (distance(p.pos.x, p.pos.z, mz.goal.x, mz.goal.z) > 1.4) return;
+    this.mazeRun = undefined;
+    this.invasionText(undefined);
+    const day = getClock().day;
+    const best = Number(localStorage.getItem("greenmeadowMazeBest") ?? "0");
+    const record = !best || secs < best;
+    if (record) localStorage.setItem("greenmeadowMazeBest", String(Math.round(secs)));
+    const paid = Number(localStorage.getItem("greenmeadowMazeDay") ?? "-1") === day;
+    const coins = paid ? 0 : Math.max(40, 160 - Math.round(secs)) * this.coinBoost();
+    if (!paid) {
+      localStorage.setItem("greenmeadowMazeDay", String(day));
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    }
+    this.daily("maze");
+    playQuestComplete();
+    this.juice.burst(this.worldScene, mz.goal.x, 1, mz.goal.z, [0xffd23a, 0x4ad84a, 0xffffff], 30, 4, 0.2, 2);
+    this.toast(`🌿 YOU FOUND THE CHEST in ${secs.toFixed(0)} seconds!${coins ? ` +${coins} coins!` : " (The chest fills up again tomorrow.)"}${record ? " 🏆 FASTEST EVER!" : ""}`, 5000, "#c8ffc8");
+    // Out you pop at the entrance.
+    p.setPosition(mz.start.x, mz.start.z + 1);
+    p.syncModel();
+  }
+
+  // ❄️ Snowball fight (winter only): four villagers in the snow fort throw snowballs at you. Space throws back!
+  private snowThrow = false;
+  private snowFort?: { x: number; z: number; group: THREE.Group; throwers: Array<{ g: THREE.Group; x: number; z: number }> };
+  private snowFight?: { until: number; mine: number; theirs: number; nextThrow: number; balls: Array<{ fx: number; fz: number; x: number; z: number; from: number; at: number; mesh: THREE.Mesh; ring?: THREE.Mesh; fromMe: boolean; target?: number }> };
+
+  private buildSnowFort(x: number, z: number) {
+    const y = groundHeightAt(x, z, 0);
+    const group = new THREE.Group();
+    const snow = mat(0xf4f8ff, { roughness: 0.9 });
+    group.add(Game.placed(boxMesh(14, 0.05, 14, snow), x, y + 0.02, z));
+    for (const [ox, oz, w, d] of [[-4, -5, 3, 0.7], [3, -5.5, 3, 0.7], [-5.5, 2, 0.7, 3], [5, 3, 0.7, 3]] as const) {
+      group.add(Game.placed(boxMesh(w, 1, d, snow), x + ox, y, z + oz));
+      this.collision.add(x + ox, z + oz, w, d);
+    }
+    const throwers: Array<{ g: THREE.Group; x: number; z: number }> = [];
+    for (const [ox, oz, c] of [[-4, -6.2, 0x3a7ae8], [3, -6.7, 0xe84a3a], [-6.7, 2, 0x5ad85a], [6.2, 3, 0xb04ae8]] as const) {
+      const g = new THREE.Group();
+      g.add(Game.placed(boxMesh(0.6, 0.8, 0.4, c), 0, 0.4, 0));
+      g.add(Game.placed(boxMesh(0.45, 0.45, 0.45, 0xf0c8a0), 0, 1.2, 0));
+      g.add(Game.placed(boxMesh(0.5, 0.2, 0.5, c), 0, 1.5, 0));
+      g.position.set(x + ox, y, z + oz);
+      group.add(g);
+      throwers.push({ g, x: x + ox, z: z + oz });
+    }
+    const man = new THREE.Group();
+    man.add(Game.placed(boxMesh(1, 1, 1, snow), 0, 0, 0), Game.placed(boxMesh(0.7, 0.7, 0.7, snow), 0, 1, 0), Game.placed(boxMesh(0.1, 0.1, 0.4, 0xff8a3a), 0, 1.35, 0.4));
+    man.position.set(x, y, z + 6);
+    group.add(man);
+    const sign = textSign("❄️ SNOWBALL FIGHT · F (winter)", 3.4, 0.5, "#1a2a4a", "#ffffff");
+    sign.position.set(x, y + 2.6, z + 6.5);
+    group.add(sign);
+    this.worldGroup.add(group);
+    this.collision.add(x, z + 6, 1, 1);
+    this.snowFort = { x, z, group, throwers };
+    this.funSpots.snow = { x, z: z + 7.4 };
+  }
+
+  private updateSnowball() {
+    const fort = this.snowFort;
+    if (!fort) return;
+    const p = this.player;
+    const now = this.now;
+    const winter = getSeason() === "winter";
+    fort.group.visible = this.area === "world";
+    for (const t of fort.throwers) t.g.visible = winter;
+    const fight = this.snowFight;
+    if (!fight) {
+      const s2 = this.funSpots.snow!;
+      if (this.area !== "world" || p.isDead || distance(p.pos.x, p.pos.z, s2.x, s2.z) > 1.8) return;
+      if (!winter) {
+        this.setMessage("❄️ The snow fort opens in WINTER. Come back when it snows!", 300);
+        return;
+      }
+      this.setMessage("❄️ SNOWBALL FIGHT! 4 villagers vs YOU. Press SPACE to throw snowballs, dodge theirs! Press F", 300);
+      if (!this.input.justPressed("KeyF")) return;
+      this.input.consume("KeyF");
+      this.snowFight = { until: now + 60_000, mine: 0, theirs: 0, nextThrow: now + 2000, balls: [] };
+      p.setPosition(fort.x, fort.z + 1);
+      playWhistle();
+      return;
+    }
+    // Your snowballs: Space, at the closest villager in front of you.
+    if (this.snowThrow) {
+      this.snowThrow = false;
+      let best = -1;
+      let bestScore = -Infinity;
+      fort.throwers.forEach((t, i) => {
+        const dx = t.x - p.pos.x;
+        const dz = t.z - p.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const score = (dx * p.facing.x + dz * p.facing.z) / d - d * 0.02;
+        if (score > bestScore) {
+          bestScore = score;
+          best = i;
+        }
+      });
+      const aimed = bestScore > 0.6;
+      const t = fort.throwers[best];
+      const tx = aimed ? t.x : p.pos.x + p.facing.x * 8;
+      const tz = aimed ? t.z : p.pos.z + p.facing.z * 8;
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), mat(0xffffff));
+      this.worldGroup.add(mesh);
+      fight.balls.push({ fx: p.pos.x, fz: p.pos.z, x: tx, z: tz, from: now, at: now + 450, mesh, fromMe: true, target: aimed ? best : undefined });
+      playSwing();
+    }
+    // Their snowballs: a shadow shows where each one lands.
+    if (now >= fight.nextThrow && now < fight.until) {
+      fight.nextThrow = now + 900 + Math.random() * 700;
+      const t = fort.throwers[Math.floor(Math.random() * 4)];
+      const x = p.pos.x + (Math.random() - 0.5) * 2.5;
+      const z = p.pos.z + (Math.random() - 0.5) * 2.5;
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), mat(0xffffff));
+      this.lavaRingGeo ??= new THREE.RingGeometry(0.75, 1.15, 20);
+      const ring = new THREE.Mesh(this.lavaRingGeo, new THREE.MeshBasicMaterial({ color: 0x5a8aff, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.scale.setScalar(0.7);
+      ring.position.set(x, groundHeightAt(x, z, 0) + 0.06, z);
+      this.worldGroup.add(mesh, ring);
+      fight.balls.push({ fx: t.x, fz: t.z, x, z, from: now, at: now + 1000, mesh, ring, fromMe: false });
+    }
+    fight.balls = fight.balls.filter((b) => {
+      const k = Math.min(1, (now - b.from) / (b.at - b.from));
+      b.mesh.position.set(b.fx + (b.x - b.fx) * k, groundHeightAt(b.x, b.z, 0) + 1.2 + Math.sin(k * Math.PI) * 2.5 - k * 0.8, b.fz + (b.z - b.fz) * k);
+      if (now < b.at) return true;
+      this.worldGroup.remove(b.mesh);
+      if (b.ring) this.worldGroup.remove(b.ring), (b.ring.material as THREE.Material).dispose();
+      this.juice.burst(this.worldScene, b.x, 0.8, b.z, [0xffffff, 0xdfefff], 10, 2.5, 0.14, 1.4);
+      if (b.fromMe && b.target !== undefined) {
+        fight.mine++;
+        this.floatText("❄️ HIT!", b.x, 2.4, b.z, "#bfefff");
+        playPop();
+      } else if (!b.fromMe && distance(p.pos.x, p.pos.z, b.x, b.z) < 0.9) {
+        fight.theirs++;
+        this.floatText("❄️ BRRR!", p.pos.x, 2.4, p.pos.z, "#bfefff");
+        this.juice.shake(0.08);
+      }
+      return false;
+    });
+    const secs = Math.max(0, Math.ceil((fight.until - now) / 1000));
+    this.invasionText(`❄️ SNOWBALL FIGHT · ⏱ ${secs}s<br>You hit them: <b>${fight.mine}</b> · They hit you: <b>${fight.theirs}</b> · SPACE = throw`);
+    if (secs > 0 && distance(p.pos.x, p.pos.z, fort.x, fort.z) < 14 && !p.isDead) return;
+    for (const b of fight.balls) {
+      this.worldGroup.remove(b.mesh);
+      if (b.ring) this.worldGroup.remove(b.ring);
+    }
+    this.snowFight = undefined;
+    this.invasionText(undefined);
+    const won = fight.mine > fight.theirs;
+    const coins = (won ? 100 : 20) * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    if (won) this.daily("snowball");
+    playQuestComplete();
+    this.toast(won ? `❄️ YOU WIN THE SNOWBALL FIGHT! ${fight.mine} to ${fight.theirs}! +${coins} coins` : `❄️ They won this time, ${fight.theirs} to ${fight.mine}. +${coins} coins for trying!`, 5000, "#dfefff");
+  }
+
+  // 👻 The haunted house: at night, ghosts guard its treasure.
+  private haunted?: { x: number; z: number; door: { x: number; z: number }; windows: THREE.Mesh[]; ghosts: Enemy[]; active: boolean; doneDay: number };
+
+  private buildHauntedHouse(x: number, z: number) {
+    const y = groundHeightAt(x, z, 0);
+    const g = new THREE.Group();
+    const wall = mat(0x4a4258, { roughness: 1 });
+    g.add(Game.placed(boxMesh(7, 4, 6, wall), x, y, z - 1));
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.4, 3, 4), mat(0x2a2232));
+    roof.rotation.y = Math.PI / 4;
+    roof.position.set(x, y + 5.5, z - 1);
+    g.add(roof);
+    g.add(Game.placed(boxMesh(1.6, 5.5, 1.6, wall), x + 3, y, z - 3));
+    const tower = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2, 4), mat(0x2a2232));
+    tower.position.set(x + 3, y + 6.5, z - 3);
+    g.add(tower);
+    g.add(Game.placed(boxMesh(1.3, 2.2, 0.1, 0x2a1a0a), x, y, z + 2.02));
+    const windows: THREE.Mesh[] = [];
+    for (const [wx, wy] of [[-2.3, 2.4], [2.3, 2.4], [-2.3, 0.9], [2.3, 0.9]]) {
+      const w = boxMesh(0.9, 0.9, 0.1, new THREE.MeshStandardMaterial({ color: 0x6a3a8a, emissive: 0x8a4aff, emissiveIntensity: 0.4 }), x + wx, y + wy, z + 2.03);
+      windows.push(w);
+      g.add(w);
+    }
+    for (let i = 0; i < 6; i++) g.add(Game.placed(boxMesh(0.5, 0.8, 0.15, 0x7a7a80), x - 5 + i * 2, y, z + 5 + (i % 2)));
+    const sign = textSign("👻 HAUNTED HOUSE · come at night...", 3.6, 0.5, "#1a0a2a", "#e0c8ff");
+    sign.position.set(x, y + 4.4, z + 2.1);
+    g.add(sign);
+    this.worldGroup.add(g);
+    this.collision.add(x, z - 1, 7, 6);
+    this.collision.add(x + 3, z - 3, 1.6, 1.6);
+    this.haunted = { x, z, door: { x, z: z + 2.8 }, windows, ghosts: [], active: false, doneDay: -1 };
+    this.funSpots.haunted = { x, z: z + 2.8 };
+  }
+
+  private updateHaunted() {
+    const h = this.haunted;
+    if (!h) return;
+    const p = this.player;
+    const now = this.now;
+    const night = getNightAmount() > 0.5;
+    h.windows.forEach((w, i) => {
+      (w.material as THREE.MeshStandardMaterial).emissiveIntensity = night ? (Math.sin(now / 130 + i * 2) > 0.6 ? 0.2 : 1.3) : 0.3;
+    });
+    if (h.active) {
+      const left = h.ghosts.filter((e) => !e.dead).length;
+      this.invasionText(`👻 HAUNTED HOUSE · ${left} ghost${left === 1 ? "" : "s"} left!`);
+      if (left > 0 && !p.isDead && distance(p.pos.x, p.pos.z, h.x, h.z) < 40) return;
+      h.active = false;
+      this.invasionText(undefined);
+      if (left > 0) {
+        this.toast("👻 The ghosts chased you away! Come back and try again.", 4000);
+        return;
+      }
+      h.doneDay = getClock().day;
+      const coins = 250 * this.coinBoost();
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+      this.giveFurniture();
+      localStorage.setItem("greenmeadowGhostHunter", String(Number(localStorage.getItem("greenmeadowGhostHunter") ?? "0") + 1));
+      this.daily("haunted");
+      playQuestComplete();
+      this.toast(`👻 YOU CLEARED THE HAUNTED HOUSE! The ghost treasure is yours: +${coins} coins and a piece of 🪑 FURNITURE!`, 6000, "#e0c8ff");
+      return;
+    }
+    if (this.area !== "world" || p.isDead || distance(p.pos.x, p.pos.z, h.door.x, h.door.z) > 1.8) return;
+    if (!night) {
+      this.setMessage("👻 It's very quiet... too quiet. Come back at NIGHT.", 300);
+      return;
+    }
+    if (h.doneDay === getClock().day) {
+      this.setMessage("👻 No more ghosts tonight. Come back tomorrow night!", 300);
+      return;
+    }
+    this.setMessage("👻 Knock on the door of the HAUNTED HOUSE? Ghosts will come out! Press F", 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    h.ghosts = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const gx = h.x + Math.cos(a) * 7;
+      const gz = h.z + 2 + Math.sin(a) * 5;
+      const tx = Math.floor(gx);
+      const tz = Math.floor(gz);
+      if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || this.collision.hits(gx, gz, 0.5)) continue;
+      const e = new Enemy(gx, gz, "wraith");
+      e.enrage();
+      if (i === 0) {
+        e.hp *= 4;
+        e.root.scale.setScalar(2);
+      }
+      this.enemies.push(e);
+      this.worldGroup.add(e.root);
+      h.ghosts.push(e);
+    }
+    h.active = true;
+    playThunder(0.2);
+    this.juice.shake(0.3);
+    this.toast("👻 BOOO! The ghosts are awake! Beat them all to win the ghost treasure!", 5000, "#e0c8ff");
+  }
+
   // --- Splash Isle: the water park north of the Starter Village. Two giant water slides that shoot you into the sea! ---
 
   private park?: {
@@ -8357,7 +9528,7 @@ export class Game {
         tz = p.pos.z;
         speed = 13;
         if (distance(f.x, f.z, p.pos.x, p.pos.z) < 1.6) {
-          this.hurtPlayer(1, f.x, f.z);
+          this.hurtPlayer(1, f.x, f.z, true);
           f.diving = false;
           f.nextDive = now + 3500 + Math.random() * 3000;
           f.phase += Math.PI;
@@ -9535,6 +10706,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    marks.push(...this.funMarks());
     if (this.park) for (const sl of this.park.slides) marks.push({ emoji: "🛝", name: sl.name, x: sl.base.x, z: sl.base.z });
     if (this.stage) marks.push({ emoji: "🎤", name: "CONCERT STAGE", x: this.stage.x, z: this.stage.z });
     if (this.volcano) marks.push({ emoji: "🌋", name: "VOLCANO ESCAPE", x: this.volcano.x, z: this.volcano.z });
@@ -10804,7 +11976,7 @@ export class Game {
   private nextShotAt = 0;
   private krakenBeatenDay = -1;
   private krakenTip = false;
-  private cannonballs: Array<{ mesh: THREE.Mesh; fx: number; fz: number; tx: number; tz: number; kraken: boolean; born: number }> = [];
+  private cannonballs: Array<{ mesh: THREE.Mesh; fx: number; fz: number; tx: number; tz: number; kraken: boolean; born: number; pirate?: boolean }> = [];
   private krakenBar?: { wrap: HTMLDivElement; fill: HTMLDivElement };
 
   /** Cannonballs fly in an arc: onto the Kraken's head, or out to sea with a splash. */
@@ -10816,6 +11988,7 @@ export class Game {
         this.worldScene.remove(b.mesh);
         const k = this.kraken;
         if (b.kraken && k && !k.sinking) this.cannonHit(k);
+        else if (b.pirate) this.pirateHit();
         else if (!b.kraken) this.juice.burst(this.worldScene, b.tx, 0.1, b.tz, [0xffffff, 0xcfeeff], 14, 3.5, 0.26, 6);
         return false;
       }
@@ -10894,9 +12067,11 @@ export class Game {
     this.worldScene.add(ball);
     // At the Kraken if it's up and close enough; otherwise straight ahead, splashing into the sea.
     const atKraken = !!k && !k.sinking && k.rise > 0.6 && distance(p.pos.x, p.pos.z, k.x, k.z) < 32;
-    const tx = atKraken ? k!.x : p.pos.x + p.facing.x * 14;
-    const tz = atKraken ? k!.z : p.pos.z + p.facing.z * 14;
-    this.cannonballs.push({ mesh: ball, fx: p.pos.x, fz: p.pos.z, tx, tz, kraken: atKraken, born: this.now });
+    const pir = this.pirate;
+    const atPirate = !atKraken && !!pir && pir.hp > 0 && distance(p.pos.x, p.pos.z, pir.x, pir.z) < 30;
+    const tx = atKraken ? k!.x : atPirate ? pir!.x : p.pos.x + p.facing.x * 14;
+    const tz = atKraken ? k!.z : atPirate ? pir!.z : p.pos.z + p.facing.z * 14;
+    this.cannonballs.push({ mesh: ball, fx: p.pos.x, fz: p.pos.z, tx, tz, kraken: atKraken, born: this.now, pirate: atPirate });
     this.juice.burst(this.worldScene, p.pos.x + p.facing.x * 0.8, 0.9, p.pos.z + p.facing.z * 0.8, [0xffc040, 0xff7a2a, 0x8a8a8a], 12, 3, 0.26, 1);
     this.juice.shake(0.15);
     playHit();
@@ -11355,6 +12530,10 @@ export class Game {
       { name: "🎤 Rock Star", how: show ? `Best show: ${show}% (${Game.showGrade(show)})` : "Play a show at Concert Night", medal: !show ? 0 : show >= 90 ? 3 : show >= 70 ? 2 : 1 },
       { name: "🦅 Sky Hunter", how: sky ? `Beat ${sky} sky raider${sky === 1 ? "" : "s"}` : "Fly the griffin and fight the sky raiders", medal: tier(sky, 1, 15, 50) },
       { name: "🏘 Town Mayor", how: town ? `${town} resident${town === 1 ? "" : "s"} · ${Game.townName(town)}` : "Build a 2nd house (U) and someone moves in", medal: tier(town, 1, 4, 10) },
+      { name: "🐾 Pet Champion", how: num("greenmeadowPetChamp") ? `Won the Pet Arena ${num("greenmeadowPetChamp")} time${num("greenmeadowPetChamp") === 1 ? "" : "s"}` : "Win the Pet Arena", medal: tier(num("greenmeadowPetChamp"), 1, 3, 10) },
+      { name: "🏴‍☠️ Pirate Hunter", how: num("greenmeadowPirates") ? `Sank ${num("greenmeadowPirates")} pirate ship${num("greenmeadowPirates") === 1 ? "" : "s"}` : "Sink a pirate ship at sea", medal: tier(num("greenmeadowPirates"), 1, 3, 8) },
+      { name: "👻 Ghost Hunter", how: num("greenmeadowGhostHunter") ? `Cleared the haunted house ${num("greenmeadowGhostHunter")} time${num("greenmeadowGhostHunter") === 1 ? "" : "s"}` : "Clear the haunted house at night", medal: tier(num("greenmeadowGhostHunter"), 1, 3, 7) },
+      { name: "⚽ Soccer Star", how: num("greenmeadowSoccerBest") ? `Most goals in a game: ${num("greenmeadowSoccerBest")}` : "Score goals on Playground Isle", medal: tier(num("greenmeadowSoccerBest"), 1, 4, 8) },
       { name: "🌑 Shadow King", how: isShadowKingBeaten() ? "DEFEATED!" : "Still out there...", medal: isShadowKingBeaten() ? 3 : 0 },
     ];
   }
@@ -11366,12 +12545,12 @@ export class Game {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = -Math.PI / 2;
-    g.add(boxMesh(0.5, 1.9, 2.1, 0x6b4226, 0, 0, 0));
-    for (const y of [0.55, 1.2]) g.add(boxMesh(0.56, 0.06, 2.1, 0x8a5a32, -0.03, y, 0));
+    g.add(boxMesh(0.5, 2.5, 2.1, 0x6b4226, 0, 0, 0));
+    for (const y of [0.55, 1.2, 1.85]) g.add(boxMesh(0.56, 0.06, 2.1, 0x8a5a32, -0.03, y, 0));
     const colors = [0x8a8a8a, 0xc87a3a, 0xd8d8e0, 0xffd23a];
     this.trophies().forEach((t, i) => {
-      const y = i < 4 ? 0.61 : 1.26;
-      const pz = (i < 4 ? i - 1.5 : i - 5) * 0.48;
+      const y = [0.61, 1.26, 1.91][Math.min(2, Math.floor(i / 5))];
+      const pz = ((i % 5) - 2) * 0.4;
       if (!t.medal) {
         g.add(boxMesh(0.12, 0.05, 0.12, 0x5a3a20, -0.05, y, pz));
         return;
@@ -11386,7 +12565,7 @@ export class Game {
       g.add(boxMesh(0.16, 0.04, 0.16, colors[t.medal], -0.05, y, pz));
     });
     const sign = textSign("🏆 MY TROPHIES", 1.6, 0.3, "#3a2410", "#ffe08a");
-    sign.position.set(-0.27, 1.75, 0);
+    sign.position.set(-0.27, 2.75, 0);
     sign.rotation.y = -Math.PI / 2;
     g.add(sign);
     room.group.add(g);
@@ -11405,7 +12584,7 @@ export class Game {
     if (!this.trophyEl) {
       const el = document.createElement("div");
       Object.assign(el.style, {
-        position: "fixed", right: "10px", top: "120px", zIndex: "30", width: "290px", pointerEvents: "none",
+        position: "fixed", right: "10px", top: "110px", zIndex: "30", width: "300px", pointerEvents: "none", maxHeight: "calc(100vh - 130px)", overflow: "hidden", lineHeight: "1.25",
         background: "rgba(50,32,14,.92)", border: "2px solid #ffd23a", borderRadius: "12px", padding: "8px 12px",
         fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff4d8", fontSize: "13px",
       });

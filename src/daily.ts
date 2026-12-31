@@ -2,7 +2,7 @@
 
 import { todayKey } from "./seasons";
 
-export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace" | "invasion" | "fishDerby" | "lava" | "concert" | "skyKills" | "slides";
+export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace" | "invasion" | "fishDerby" | "lava" | "concert" | "skyKills" | "slides" | "petBattle" | "train" | "pirates" | "balloon" | "mail" | "hide" | "soccer" | "maze" | "snowball" | "haunted";
 
 interface ChallengeDef {
   kind: DailyKind;
@@ -29,6 +29,13 @@ const POOL: ChallengeDef[] = [
   { kind: "concert", goals: [1, 1, 1], text: () => "Play a show at 🎤 Concert Night (7 PM)", emoji: "🎤" },
   { kind: "skyKills", goals: [3, 5, 8], text: (n) => `Beat ${n} sky raiders on your 🦅 griffin`, emoji: "🦅" },
   { kind: "slides", goals: [2, 3, 5], text: (n) => `Ride ${n} water slides on 🌊 Splash Isle`, emoji: "🛝" },
+  { kind: "petBattle", goals: [1, 1, 1], text: () => "Win the 🐾 Pet Arena with your pet", emoji: "🐾" },
+  { kind: "train", goals: [1, 2, 3], text: (n) => `Ride the 🚂 train ${n} time${n > 1 ? "s" : ""}`, emoji: "🚂" },
+  { kind: "mail", goals: [1, 1, 2], text: (n) => `Deliver ${n} 📮 letter${n > 1 ? "s" : ""} from the post office`, emoji: "📮" },
+  { kind: "hide", goals: [1, 1, 2], text: (n) => `Win 🙈 hide and seek${n > 1 ? ` ${n} times` : ""}`, emoji: "🙈" },
+  { kind: "soccer", goals: [1, 1, 1], text: () => "Score a ⚽ goal on the soccer field", emoji: "⚽" },
+  { kind: "maze", goals: [1, 1, 1], text: () => "Find the chest in the 🌿 hedge maze", emoji: "🌿" },
+  { kind: "balloon", goals: [1, 1, 1], text: () => "Take a 🎈 hot air balloon ride", emoji: "🎈" },
   { kind: "tents", goals: [1, 2, 3], text: (n) => `Play ${n} carnival tent game${n > 1 ? "s" : ""}`, emoji: "🎪" },
   { kind: "combo10", goals: [1, 1, 2], text: (n) => `Hit a 10-hit combo${n > 1 ? ` ${n} times` : ""}`, emoji: "🔥" },
   { kind: "rolls", goals: [10, 15, 25], text: (n) => `Dodge roll ${n} times (Q)`, emoji: "🌀" },
