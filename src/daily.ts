@@ -2,7 +2,7 @@
 
 import { todayKey } from "./seasons";
 
-export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds";
+export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents";
 
 interface ChallengeDef {
   kind: DailyKind;
@@ -18,7 +18,11 @@ const POOL: ChallengeDef[] = [
   { kind: "trees", goals: [3, 5, 8], text: (n) => `Chop ${n} trees`, emoji: "🪓" },
   { kind: "rocks", goals: [3, 5, 8], text: (n) => `Mine ${n} boulders`, emoji: "⛏" },
   { kind: "seaLoot", goals: [2, 4, 6], text: (n) => `Find ${n} treasures floating at sea`, emoji: "🛢" },
-  { kind: "treasure", goals: [1, 1, 2], text: (n) => `Dig up ${n} buried treasure${n > 1 ? "s" : ""} (✖ on the map)`, emoji: "🗺" },
+  { kind: "talk", goals: [3, 5, 8], text: (n) => `Talk to ${n} people (E)`, emoji: "💬" },
+  { kind: "carnival", goals: [1, 2, 3], text: (n) => `Win tickets at ${n} carnival game${n > 1 ? "s" : ""} (🎡 Carnival Isle)`, emoji: "🎟️" },
+  { kind: "hearts", goals: [1, 2, 3], text: (n) => `Fill ${n} friendship heart${n > 1 ? "s" : ""} 💖 (talk and answer questions)`, emoji: "💖" },
+  { kind: "horseRace", goals: [1, 1, 2], text: (n) => `Finish the horse race${n > 1 ? ` ${n} times` : ""} (🐎 Derby Downs)`, emoji: "🐎" },
+  { kind: "tents", goals: [1, 2, 3], text: (n) => `Play ${n} carnival tent game${n > 1 ? "s" : ""}`, emoji: "🎪" },
   { kind: "combo10", goals: [1, 1, 2], text: (n) => `Hit a 10-hit combo${n > 1 ? ` ${n} times` : ""}`, emoji: "🔥" },
   { kind: "rolls", goals: [10, 15, 25], text: (n) => `Dodge roll ${n} times (Q)`, emoji: "🌀" },
   { kind: "sailSeconds", goals: [60, 120, 180], text: (n) => `Sail your boat for ${n / 60} minute${n > 60 ? "s" : ""}`, emoji: "⛵" },
@@ -70,7 +74,18 @@ function load(): DailyState {
   if (state && state.day === day) return state;
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as DailyState | null;
-    if (saved && saved.day === day && Array.isArray(saved.list)) return (state = saved);
+    if (saved && saved.day === day && Array.isArray(saved.list)) {
+      // A challenge that can't be done any more (like the old buried treasure one) is swapped for a new one.
+      saved.list.forEach((c, i) => {
+        if (POOL.some((d) => d.kind === c.kind)) return;
+        const def = POOL.find((d) => !saved.list.some((o) => o.kind === d.kind))!;
+        const goal = def.goals[Math.min(i, 2)];
+        saved.list[i] = { kind: def.kind, goal, have: 0, done: false, text: def.text(goal), emoji: def.emoji, reward: c.reward };
+      });
+      state = saved;
+      save();
+      return state;
+    }
   } catch {
     // A broken save: start the day fresh.
   }

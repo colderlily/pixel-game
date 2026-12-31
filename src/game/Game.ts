@@ -5000,6 +5000,7 @@ export class Game {
     const lines = [hello, first];
     // Friends can hang out with you; most other people ask you something; the rest just talk.
     this.makeFriends(npc, 1);
+    this.daily("talk");
     const canHang = npc.activity === "wander" && !npc.festive && this.friendHearts(npc) >= 3;
     let question: NonNullable<Game["chat"]>["question"] = !npc.questId && Math.random() < 0.65 ? pick(Game.CHAT_QUESTIONS) : undefined;
     if (question && ny && Math.random() < 0.5) {
@@ -5074,6 +5075,7 @@ export class Game {
     localStorage.setItem(Game.FRIENDS_KEY, JSON.stringify(all));
     const after = Math.floor(all[npc.id] / 2);
     if (after <= before) return;
+    this.daily("hearts");
     playPop(true);
     this.juice.twinkle(this.worldScene, npc.pos.x, 2.2, npc.pos.z, 0xff8ac8, 12);
     this.floatText("💖", npc.pos.x, 2.6, npc.pos.z, "#ff8ac8", 1500);
@@ -7939,6 +7941,7 @@ export class Game {
       this.toast(fell ? "🐎 You got off your horse! Race over. Try again at the stable." : "🐎 Out of time! Go round the whole track (follow the white fences) twice. Try again!", 4500);
       return true;
     }
+    this.daily("horseRace");
     const best = Number(localStorage.getItem(Game.RACE_BEST_KEY) ?? "0");
     const record = !best || time < best;
     if (record) localStorage.setItem(Game.RACE_BEST_KEY, String(time));
@@ -7979,6 +7982,7 @@ export class Game {
   };
 
   private tentPrize(tier: "great" | "good" | "ok" | "none") {
+    this.daily("tents");
     const list = Game.TENT_PRIZES[tier];
     const prize = list[Math.floor(Math.random() * list.length)];
     if (prize.item) this.inventory = addInventoryItem(this.inventory, prize.item);
@@ -8587,6 +8591,7 @@ export class Game {
 
   private giveTokens(n: number) {
     if (n <= 0) return;
+    this.daily("carnival");
     if (n >= 20) this.giveFurniture();
     localStorage.setItem(Game.TOKEN_KEY, String(this.getTokens() + n));
     const p = this.player;
