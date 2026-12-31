@@ -2,7 +2,7 @@
 
 import { todayKey } from "./seasons";
 
-export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace" | "invasion";
+export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace" | "invasion" | "fishDerby";
 
 interface ChallengeDef {
   kind: DailyKind;
@@ -24,6 +24,7 @@ const POOL: ChallengeDef[] = [
   { kind: "horseRace", goals: [1, 1, 2], text: (n) => `Finish the horse race${n > 1 ? ` ${n} times` : ""} (🐎 Derby Downs)`, emoji: "🐎" },
   { kind: "boatRace", goals: [1, 1, 2], text: (n) => `Finish the ⛵ boat race${n > 1 ? ` ${n} times` : ""} (south of the Starter Village)`, emoji: "⛵" },
   { kind: "invasion", goals: [1, 1, 1], text: () => "Save a village from a ⚔️ monster invasion", emoji: "⚔️" },
+  { kind: "fishDerby", goals: [1, 1, 2], text: (n) => `Finish the 🎣 fishing tournament${n > 1 ? ` ${n} times` : ""}`, emoji: "🎣" },
   { kind: "tents", goals: [1, 2, 3], text: (n) => `Play ${n} carnival tent game${n > 1 ? "s" : ""}`, emoji: "🎪" },
   { kind: "combo10", goals: [1, 1, 2], text: (n) => `Hit a 10-hit combo${n > 1 ? ` ${n} times` : ""}`, emoji: "🔥" },
   { kind: "rolls", goals: [10, 15, 25], text: (n) => `Dodge roll ${n} times (Q)`, emoji: "🌀" },

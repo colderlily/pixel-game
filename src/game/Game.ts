@@ -1728,6 +1728,7 @@ export class Game {
     this.placeSkyCastle();
     this.placeVolcano();
     this.placeBoatRace();
+    this.placeFishDerby();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -3288,6 +3289,7 @@ export class Game {
     this.updateFollower();
     this.updateNewYear();
     this.updateInvasion();
+    this.updateFishDerby();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -4599,6 +4601,7 @@ export class Game {
     const pondFish = upgradeActive("fishNet") ? 2 : 1;
     for (let i = 0; i < pondFish; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     addStat("fish", pondFish);
+    this.derbyCatch(pondFish, false);
     this.daily("fish", pondFish);
     this.floatText(`+${pondFish} fish`, this.fishSpot.x, 0.6, this.fishSpot.z, "#b9f1f1");
     this.nextFishAt = this.now + 1800;
@@ -4696,6 +4699,7 @@ export class Game {
     for (let i = 0; i < count; i++) this.inventory = addInventoryItem(this.inventory, "fish");
     addStat("fish", count);
     this.daily("fish", count);
+    this.derbyCatch(count, true);
     this.floatText(`+${count} fish`, line.x, 0.6, line.z, "#b9f1f1");
     const shell = this.gainMaterials([["shell", 0.3, 1, 1]], line.x, line.z);
     this.setMessage((count >= 2 ? `Great catch! ${count} fish.` : "You caught a sea fish!") + (shell.length ? " A seashell came up with it!" : ""));
@@ -7956,6 +7960,134 @@ export class Game {
     return true;
   }
 
+  // --- The Fishing Tournament: 3 minutes to catch the BIGGEST fish, against 3 villagers ---
+
+  private static readonly DERBY_TIME = 180_000;
+  private static readonly DERBY_PRICE = 10;
+  private static readonly DERBY_BEST_KEY = "greenmeadowBiggestFish";
+  private derbyBooth?: { x: number; z: number };
+  private fishDerby?: { start: number; until: number; best: number; bestName: string; caught: number; rivals: Array<{ name: string; best: number; goal: number; nextAt: number }> };
+
+  private placeFishDerby() {
+    const exclusions = getOpenGroundExclusions();
+    const S = DEFAULT_SPAWN;
+    const nearWater = (x: number, z: number) => {
+      for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) if (isWaterTile(Math.floor(x) + dx, Math.floor(z) + dz)) return true;
+      return false;
+    };
+    const clear = (cx: number, cz: number) => {
+      for (let tz = Math.floor(cz) - 1; tz <= Math.floor(cz) + 2; tz++) for (let tx = Math.floor(cx) - 1; tx <= Math.floor(cx) + 1; tx++) {
+        if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || isBridgeTile(tx, tz)) return false;
+      }
+      if (!isOpenGround(Math.floor(cx), Math.floor(cz), exclusions) && groundHeightAt(cx, cz, 0) > 0.5) return false;
+      for (let dz = -1; dz <= 2; dz++) for (let dx = -1; dx <= 1; dx++) if (this.collision.hits(cx + dx, cz + dz, 0.4)) return false;
+      return true;
+    };
+    for (let r = 8; r <= 70; r += 2) {
+      for (let k = 0; k < 32; k++) {
+        const a = Math.PI / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 16);
+        const x = Math.floor(S.x + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(S.y + Math.sin(a) * r) + 0.5;
+        if (!nearWater(x, z) || !clear(x, z)) continue;
+        const g = new THREE.Group();
+        g.add(Game.placed(boxMesh(2.2, 0.9, 1, 0x9a6438), x, 0, z));
+        g.add(Game.placed(boxMesh(2.4, 0.12, 1.2, 0x5e3a1e), x, 0.9, z));
+        for (const sx of [-1, 1]) g.add(Game.placed(boxMesh(0.14, 2.4, 0.14, 0x5e3a1e), x + sx * 1.1, 0, z));
+        g.add(Game.placed(boxMesh(2.6, 0.5, 1.4, 0x3a9ae8), x, 2.3, z));
+        g.add(Game.placed(boxMesh(0.7, 0.7, 0.7, 0x7a5a32), x + 1.6, 0, z + 0.3));
+        g.add(Game.placed(boxMesh(0.5, 0.18, 0.2, 0x8ad8e8), x + 1.6, 0.72, z + 0.3));
+        const sign = textSign("🎣 FISHING TOURNAMENT · F", 3.2, 0.5, "#1a3a5a", "#ffffff");
+        sign.position.set(x, 3.2, z + 0.72);
+        g.add(sign);
+        this.worldGroup.add(g);
+        this.collision.add(x, z, 2.2, 1);
+        this.derbyBooth = { x, z: z + 1.1 };
+        return;
+      }
+    }
+  }
+
+  private static fishName(cm: number): string {
+    return cm >= 90 ? "🐋 GIANT MARLIN" : cm >= 70 ? "🐟 Tuna" : cm >= 50 ? "🐠 Salmon" : cm >= 30 ? "🐡 Trout" : "🐟 Minnow";
+  }
+
+  /** You caught fish: in a tournament, each one gets measured. Sea fish grow bigger! */
+  private derbyCatch(count: number, sea: boolean) {
+    const d = this.fishDerby;
+    if (!d) return;
+    for (let i = 0; i < count; i++) {
+      const cm = Math.round(8 + Math.pow(Math.random(), 1.6) * (sea ? 92 : 62) + (sea ? 6 : 0));
+      d.caught++;
+      const p = this.player;
+      this.floatText(`📏 ${cm} cm ${Game.fishName(cm)}`, p.pos.x, 2.8, p.pos.z, "#bfefff", 2200);
+      if (cm > d.best) {
+        d.best = cm;
+        d.bestName = Game.fishName(cm);
+        this.toast(`🎣 NEW BEST: a ${cm} cm ${d.bestName}!`, 2500, "#bfefff");
+      }
+    }
+  }
+
+  private updateFishDerby() {
+    const booth = this.derbyBooth;
+    if (!booth) return;
+    const p = this.player;
+    const now = this.now;
+    const d = this.fishDerby;
+    if (!d) {
+      if (this.area !== "world" || this.invasion || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, booth.x, booth.z) > 1.8) return;
+      const record = Number(localStorage.getItem(Game.DERBY_BEST_KEY) ?? "0");
+      this.setMessage(`🎣 FISHING TOURNAMENT: catch the BIGGEST fish in 3 minutes! Beat 3 villagers. Sea fish grow bigger! ${Game.DERBY_PRICE} coins · Press F${record ? ` (Your biggest ever: ${record} cm)` : ""}`, 300);
+      if (!this.input.justPressed("KeyF")) return;
+      this.input.consume("KeyF");
+      if (getCoins(this.registry.get("coins")) < Game.DERBY_PRICE) {
+        this.toast(`🎣 You need ${Game.DERBY_PRICE} coins to enter.`, 2500);
+        return;
+      }
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.DERBY_PRICE));
+      const names = ["Old Finn", "Marina", "Gill"];
+      const rivals = names.map((name, i) => ({ name, best: 0, goal: Math.round(35 + Math.random() * 30 + i * 8), nextAt: now + 8000 + Math.random() * 15000 }));
+      this.fishDerby = { start: now, until: now + Game.DERBY_TIME, best: 0, bestName: "", caught: 0, rivals };
+      playQuestComplete();
+      this.toast("🎣 THE TOURNAMENT STARTS NOW! Fish in ponds or the sea (sea fish are bigger). Biggest fish wins!", 5000, "#bfefff");
+      return;
+    }
+    // The villagers catch fish too, and get bigger ones as time goes on.
+    for (const r of d.rivals) {
+      if (now < r.nextAt) continue;
+      r.nextAt = now + 12000 + Math.random() * 18000;
+      const part = Math.min(1, (now - d.start) / Game.DERBY_TIME);
+      const cm = Math.round(r.goal * (0.4 + 0.6 * part) * (0.85 + Math.random() * 0.15));
+      if (cm > r.best) {
+        r.best = cm;
+        this.toast(`🎣 ${r.name} caught a ${cm} cm fish!`, 2200, "#d8f0ff");
+      }
+    }
+    const table = [{ name: "You", best: d.best }, ...d.rivals].sort((a, b) => b.best - a.best);
+    const secs = Math.max(0, Math.ceil((d.until - now) / 1000));
+    if (now < d.until) {
+      this.invasionText(`🎣 FISHING TOURNAMENT · ⏱ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}<br><span style="font-size:13px">${table.map((t, i) => `${i + 1}. ${t.name === "You" ? "<b style='color:#ffe08a'>You</b>" : t.name}: ${t.best} cm`).join(" · ")}</span>`);
+      return;
+    }
+    // Time's up!
+    this.fishDerby = undefined;
+    this.invasionText(undefined);
+    const place = table.findIndex((t) => t.name === "You") + 1;
+    if (d.best === 0) {
+      this.toast("🎣 Time's up! You didn't catch any fish this time. Find bubbles in a pond, or cast into the sea!", 5000);
+      return;
+    }
+    const record = Number(localStorage.getItem(Game.DERBY_BEST_KEY) ?? "0");
+    if (d.best > record) localStorage.setItem(Game.DERBY_BEST_KEY, String(d.best));
+    const prize = [200, 100, 50, 10][place - 1] * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
+    if (place === 1) this.giveFurniture();
+    this.daily("fishDerby");
+    playQuestComplete();
+    this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0x3a9ae8, 0xffffff, 0xffd23a], 30, 4, 0.22, 3);
+    this.toast(`🎣 TOURNAMENT OVER! Your biggest: ${d.best} cm ${d.bestName}. You came ${["1st 🥇", "2nd 🥈", "3rd 🥉", "4th"][place - 1]}! +${prize} coins${place === 1 ? " + a piece of 🪑 FURNITURE!" : ""}${d.best > record ? " 🏆 YOUR BIGGEST FISH EVER!" : ""}`, 7000, "#bfefff");
+  }
+
   // --- Monster Invasions: now and then monsters attack the village you're in. Beat 3 waves to save it! ---
 
   private static readonly INVASION_LIMIT = 240_000;
@@ -8011,7 +8143,7 @@ export class Game {
     const inv = this.invasion;
     if (!inv) {
       this.invasionText(undefined);
-      if (now < this.nextInvasionAt || this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.chat || this.boatRace || this.horseRace || this.tentGame || this.festGame || this.miniGame) return;
+      if (now < this.nextInvasionAt || this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.chat || this.boatRace || this.fishDerby || this.horseRace || this.tentGame || this.festGame || this.miniGame) return;
       this.nextInvasionAt = now + 60_000;
       const isl = islandAt(p.pos.x, p.pos.z);
       const folk = this.npcs.filter((n) => distance(n.pos.x, n.pos.z, p.pos.x, p.pos.z) < 25);
@@ -8621,6 +8753,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.derbyBooth) marks.push({ emoji: "🎣", name: "FISHING TOURNAMENT", x: this.derbyBooth.x, z: this.derbyBooth.z });
     if (this.boatCourse) marks.push({ emoji: "⛵", name: "BOAT RACE", x: this.boatCourse.start.x, z: this.boatCourse.start.z });
     if (this.griffinHome) marks.push({ emoji: "🦅", name: "GRIFFIN", x: this.griffinHome.x, z: this.griffinHome.z });
     if (this.ferrisWheel) marks.push({ emoji: "🎡", name: "FERRIS WHEEL", x: this.ferrisWheel.parent?.position.x ?? 0, z: this.ferrisWheel.parent?.position.z ?? 0 });
