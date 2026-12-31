@@ -1753,6 +1753,7 @@ export class Game {
     });
     for (const def of NPCS) this.npcs.push(new Npc(def, this.worldGroup, 0, (npc) => this.floatText("Caught one!", npc.pos.x, 2.1, npc.pos.z, "#fff6c8", 600)));
     this.addMorePeople();
+    this.addResidents();
     this.spawnEnemies();
     this.placeBirds();
     // Fetch the birds' real photos in the background so their cards show them instantly.
@@ -3299,6 +3300,7 @@ export class Game {
     this.updateLavaDodge();
     this.updateConcert();
     this.updateSkyBattle();
+    this.updateRent();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -4457,6 +4459,7 @@ export class Game {
     this.inventory = stone ? { ...inventory, rock: inventory.rock - HOUSE_ROCKS } : { ...inventory, wood: inventory.wood - HOUSE_WOOD };
     addPlayerHouse(x, y, !stone);
     this.raisePlayerHouse(x, y, getPlayerHouses().length - 1, !stone);
+    this.moveIn(getPlayerHouses().length - 1, true);
     playBuild();
     this.floatText("New house!", x + 4.5, 3.5, y + 6, "#fff2b3", 1500);
     this.setMessage(`You built a ${stone ? "stone" : "wooden"} house! Walk up to the door and press E to go inside.`);
@@ -7971,6 +7974,63 @@ export class Game {
     return true;
   }
 
+  // --- Town Building: every house you build after your first, a new villager moves in. They pay rent each morning! ---
+
+  private static readonly RESIDENT_NAMES = ["Annie", "Bruno", "Cleo", "Dex", "Ellie", "Frankie", "Georgia", "Harvey", "Iris", "Jack", "Kiki", "Louie", "Maisie", "Noah", "Olive", "Percy", "Quinn", "Ruby", "Stan", "Trixie"];
+  private static readonly RESIDENT_RENT = 10;
+  private residents: Npc[] = [];
+
+  private static townName(n: number): string {
+    return n >= 10 ? "🏙 CITY" : n >= 7 ? "🏘 TOWN" : n >= 4 ? "🏡 VILLAGE" : "🛖 HAMLET";
+  }
+
+  private addResidents() {
+    getPlayerHouses().forEach((h, i) => {
+      if (islandAt(h.x + BUILDING_WIDTH / 2, h.y + BUILDING_DEPTH / 2)?.id === "crown" || this.houseInWater(h.x, h.y)) return;
+      this.moveIn(i, false);
+    });
+  }
+
+  /** Someone moves into the house you built (your first house is your own home). */
+  private moveIn(index: number, isNew: boolean) {
+    if (index < 1) return;
+    const h = getPlayerHouses()[index];
+    if (!h) return;
+    const name = Game.RESIDENT_NAMES[(index - 1) % Game.RESIDENT_NAMES.length];
+    const x = h.x + BUILDING_WIDTH / 2;
+    const z = h.y + BUILDING_DEPTH + 1.6;
+    const looks: Array<"villagerA" | "villagerB" | "girl"> = ["villagerA", "villagerB", "girl"];
+    const lines = [
+      [`I love my new house! Thank you for building it, Mayor!`, `This town is getting bigger every day.`],
+      [`Hi, Mayor! Living here is wonderful.`, `I pay my rent every morning, don't worry!`],
+      [`Our town is the best on the islands!`, `Build more houses and more friends will move in!`],
+    ][index % 3];
+    const npc = new Npc({ x, y: z, look: looks[index % 3], name, activity: "wander", lines }, this.worldGroup, 0, () => {});
+    this.npcs.push(npc);
+    this.residents.push(npc);
+    if (!isNew) return;
+    const n = this.residents.length;
+    const before = Game.townName(n - 1);
+    this.juice.twinkle(this.worldScene, x, 1.5, z, 0xffe08a, 16);
+    this.toast(`🏠 ${name} moved into your new house! Your town has ${n} resident${n === 1 ? "" : "s"}. They pay ${Game.RESIDENT_RENT} coins rent every morning!`, 6000, "#fff2b3");
+    if (n > 1 && Game.townName(n) !== before) this.toast(`🎉 Your town grew into a ${Game.townName(n)}!`, 5000, "#ffe08a");
+  }
+
+  /** Each morning, your residents pay rent. */
+  private updateRent() {
+    if (!this.residents.length) return;
+    const c = getClock();
+    if (c.minutes < 7 * 60) return;
+    const paid = Number(localStorage.getItem("greenmeadowRentDay") ?? "-1");
+    if (paid >= c.day) return;
+    localStorage.setItem("greenmeadowRentDay", String(c.day));
+    if (paid < 0) return; // the first day, rent starts tomorrow
+    const coins = this.residents.length * Game.RESIDENT_RENT;
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+    playPop(true);
+    this.toast(`🏘 Good morning, Mayor! Your ${this.residents.length} resident${this.residents.length === 1 ? "" : "s"} paid rent: +${coins} coins!`, 4500, "#fff2b3");
+  }
+
   // --- Sky Battles: fly your griffin and sky raiders come after you. Space shoots fireballs! ---
 
   private static readonly SKY_KILLS_KEY = "greenmeadowSkyKills";
@@ -11082,6 +11142,7 @@ export class Game {
     const lava = num(Game.LAVA_BEST_KEY);
     const show = num(Game.SHOW_BEST_KEY);
     const sky = num(Game.SKY_KILLS_KEY);
+    const town = this.residents.length;
     const friends = Object.values(this.friendPoints()).filter((v) => v >= 6).length;
     const tier = (v: number, b: number, s2: number, g: number) => (v >= g ? 3 : v >= s2 ? 2 : v >= b ? 1 : 0);
     return [
@@ -11094,6 +11155,7 @@ export class Game {
       { name: "🌋 Volcano Escape", how: lava ? `Survived with ${lava - 1} hit${lava === 2 ? "" : "s"}` : "Dodge the lava at the volcano", medal: !lava ? 0 : lava <= 1 ? 3 : lava <= 4 ? 2 : 1 },
       { name: "🎤 Rock Star", how: show ? `Best show: ${show}% (${Game.showGrade(show)})` : "Play a show at Concert Night", medal: !show ? 0 : show >= 90 ? 3 : show >= 70 ? 2 : 1 },
       { name: "🦅 Sky Hunter", how: sky ? `Beat ${sky} sky raider${sky === 1 ? "" : "s"}` : "Fly the griffin and fight the sky raiders", medal: tier(sky, 1, 15, 50) },
+      { name: "🏘 Town Mayor", how: town ? `${town} resident${town === 1 ? "" : "s"} · ${Game.townName(town)}` : "Build a 2nd house (U) and someone moves in", medal: tier(town, 1, 4, 10) },
       { name: "🌑 Shadow King", how: isShadowKingBeaten() ? "DEFEATED!" : "Still out there...", medal: isShadowKingBeaten() ? 3 : 0 },
     ];
   }
