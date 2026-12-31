@@ -6341,6 +6341,7 @@ export class Game {
       };
       if (!this.spawnBossRoom(spot.id.replace(/^dungeon-/, ""), room)) this.spawnDungeonMonsters(level, room, rng);
       this.aquarium = ownHouse ? this.buildAquarium(room) : undefined;
+      this.trophyShelf = ownHouse ? this.buildTrophyShelf(room) : undefined;
       this.decor = ownHouse ? this.loadDecor(room, spot.id) : undefined;
       if (ownHouse) window.setTimeout(() => this.toast("🏠 Your house! Press U to decorate it with furniture.", 3500, "#fff2c8"), 400);
       this.endlessStairs = endless ? this.buildStairsDown(room) : undefined;
@@ -6432,6 +6433,7 @@ export class Game {
     const { room } = state;
     const p = this.player;
     this.updateAquarium(dt);
+    this.updateTrophyShelf();
     if (this.updateEndlessStairs()) return;
     if (attacking) {
       if (this.selectedItem === "food") this.eatFood();
@@ -8191,6 +8193,7 @@ export class Game {
     this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
     this.inventory = { ...this.inventory, goldenApple: this.inventory.goldenApple + 1 };
     this.daily("invasion");
+    localStorage.setItem("greenmeadowInvasionsSaved", String(Number(localStorage.getItem("greenmeadowInvasionsSaved") ?? "0") + 1));
     playQuestComplete();
     for (let k = 0; k < 12; k++) this.fireworks.push({ at: now + k * 250, x: inv.x + (Math.random() - 0.5) * 24, y: 9 + Math.random() * 6, z: inv.z + (Math.random() - 0.5) * 24 });
     for (const n of inv.folk) {
@@ -8377,6 +8380,8 @@ export class Game {
     const best = Number(localStorage.getItem(Game.BOAT_BEST_KEY) ?? "0");
     const record = !best || time < best;
     if (record) localStorage.setItem(Game.BOAT_BEST_KEY, String(time));
+    const bestPlace = Number(localStorage.getItem("greenmeadowBoatBestPlace") ?? "9");
+    if (place < bestPlace) localStorage.setItem("greenmeadowBoatBestPlace", String(place));
     const prize = [200, 100, 50, 20][place - 1] * this.coinBoost();
     this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
     if (place === 1) this.giveFurniture();
@@ -10523,6 +10528,96 @@ export class Game {
   }
 
   /** The tank: along the left wall, on a wooden stand, with sand, plants and bubbles. */
+  // --- The Trophy Shelf: in your own house, a shelf of cups for everything you've won ---
+
+  private trophyShelf?: { x: number; z: number };
+  private trophyEl?: HTMLDivElement;
+
+  /** Every trophy you can win: name, how you did, and its medal (3 gold, 2 silver, 1 bronze, 0 not yet). */
+  private trophies(): Array<{ name: string; how: string; medal: number }> {
+    const num = (k: string) => Number(localStorage.getItem(k) ?? "0");
+    const horse = num(Game.RACE_BEST_KEY);
+    const boatPlace = Number(localStorage.getItem("greenmeadowBoatBestPlace") ?? "0");
+    const fish = num(Game.DERBY_BEST_KEY);
+    const saved = num("greenmeadowInvasionsSaved");
+    const cave = num(Game.ENDLESS_BEST_KEY);
+    const best = Object.values(this.friendPoints()).filter((v) => v >= 10).length;
+    const friends = Object.values(this.friendPoints()).filter((v) => v >= 6).length;
+    const tier = (v: number, b: number, s2: number, g: number) => (v >= g ? 3 : v >= s2 ? 2 : v >= b ? 1 : 0);
+    return [
+      { name: "🐎 Horse Race", how: horse ? `Best time ${(horse / 1000).toFixed(1)}s` : "Not raced yet (Derby Downs)", medal: !horse ? 0 : horse < Game.RACE_GOLD ? 3 : horse < Game.RACE_SILVER ? 2 : 1 },
+      { name: "⛵ Boat Race", how: boatPlace ? `Best: ${["1st", "2nd", "3rd", "4th"][boatPlace - 1]} place` : "Not raced yet (south of the village)", medal: boatPlace ? Math.max(0, 4 - boatPlace) : 0 },
+      { name: "🎣 Biggest Fish", how: fish ? `${fish} cm ${Game.fishName(fish)}` : "Enter the fishing tournament", medal: tier(fish, 1, 60, 90) },
+      { name: "⚔️ Village Hero", how: saved ? `Saved ${saved} village${saved === 1 ? "" : "s"} from invasions` : "Save a village from monsters", medal: tier(saved, 1, 3, 10) },
+      { name: "🕳 Endless Cave", how: cave ? `Deepest floor: ${cave}` : "Go into the Endless Cave", medal: tier(cave, 1, 10, 20) },
+      { name: "👫 Friendship", how: friends ? `${friends} friend${friends === 1 ? "" : "s"}, ${best} best friend${best === 1 ? "" : "s"}` : "Make friends with villagers", medal: best >= 5 ? 3 : best >= 1 ? 2 : friends >= 1 ? 1 : 0 },
+      { name: "🌑 Shadow King", how: isShadowKingBeaten() ? "DEFEATED!" : "Still out there...", medal: isShadowKingBeaten() ? 3 : 0 },
+    ];
+  }
+
+  private buildTrophyShelf(room: InteriorRoom): { x: number; z: number } {
+    // Against the front wall, left of the door (clear of the bed, chest, aquarium and stairs).
+    const x = Math.max(1.3, room.cols * 0.25);
+    const z = room.rows - 0.3;
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = -Math.PI / 2;
+    g.add(boxMesh(0.5, 1.9, 2.1, 0x6b4226, 0, 0, 0));
+    for (const y of [0.55, 1.2]) g.add(boxMesh(0.56, 0.06, 2.1, 0x8a5a32, -0.03, y, 0));
+    const colors = [0x8a8a8a, 0xc87a3a, 0xd8d8e0, 0xffd23a];
+    this.trophies().forEach((t, i) => {
+      const y = i < 4 ? 0.61 : 1.26;
+      const pz = (i < 4 ? i - 1.5 : i - 5) * 0.48;
+      if (!t.medal) {
+        g.add(boxMesh(0.12, 0.05, 0.12, 0x5a3a20, -0.05, y, pz));
+        return;
+      }
+      const m = mat(colors[t.medal], { roughness: 0.25, metalness: 0.7, emissive: colors[t.medal], emissiveIntensity: 0.15 });
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.07, 0.2, 10), m);
+      cup.position.set(-0.05, y + 0.22, pz);
+      g.add(cup);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.1, 6), m);
+      stem.position.set(-0.05, y + 0.08, pz);
+      g.add(stem);
+      g.add(boxMesh(0.16, 0.04, 0.16, colors[t.medal], -0.05, y, pz));
+    });
+    const sign = textSign("🏆 MY TROPHIES", 1.6, 0.3, "#3a2410", "#ffe08a");
+    sign.position.set(-0.27, 1.75, 0);
+    sign.rotation.y = -Math.PI / 2;
+    g.add(sign);
+    room.group.add(g);
+    room.collision.add(x, z, 2.1, 0.5);
+    return { x, z: z - 0.7 };
+  }
+
+  private updateTrophyShelf() {
+    const shelf = this.trophyShelf;
+    const p = this.player;
+    const near = !!shelf && this.area !== "world" && distance(p.pos.x, p.pos.z, shelf.x, shelf.z) < 1.8;
+    if (!near) {
+      if (this.trophyEl) this.trophyEl.style.display = "none";
+      return;
+    }
+    if (!this.trophyEl) {
+      const el = document.createElement("div");
+      Object.assign(el.style, {
+        position: "fixed", right: "10px", top: "120px", zIndex: "30", width: "290px", pointerEvents: "none",
+        background: "rgba(50,32,14,.92)", border: "2px solid #ffd23a", borderRadius: "12px", padding: "8px 12px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", color: "#fff4d8", fontSize: "13px",
+      });
+      document.body.appendChild(el);
+      this.trophyEl = el;
+    }
+    const icon = ["⬜", "🥉", "🥈", "🥇"];
+    const list = this.trophies();
+    const won = list.filter((t) => t.medal).length;
+    const html = `<div style="font-weight:900;font-size:15px;color:#ffe08a">🏆 MY TROPHIES · ${won}/${list.length}</div>` +
+      list.map((t) => `<div style="padding:3px 0;border-bottom:1px solid rgba(255,255,255,.12)">${icon[t.medal]} <b>${t.name}</b><br><span style="opacity:.85">${t.how}</span></div>`).join("") +
+      `<div style="margin-top:4px;opacity:.75;font-size:12px">Win gold 🥇 in everything to fill your shelf!</div>`;
+    if (this.trophyEl.innerHTML !== html) this.trophyEl.innerHTML = html;
+    this.trophyEl.style.display = "block";
+  }
+
   private buildAquarium(room: InteriorRoom): NonNullable<Game["aquarium"]> {
     const len = room.rows >= 9 ? 1.8 : 2.0;
     const x = 0.55;
