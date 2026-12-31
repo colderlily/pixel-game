@@ -94,7 +94,7 @@ import {
 } from "../inventory";
 import { boxMesh, mat, textSign } from "../render/voxel";
 import { loadSavedGame, saveGame, savedAt } from "../saveGame";
-import { playSpin, playChestOpen, playDoorOpen, playHeal, playQuestComplete, playSwing } from "../sound";
+import { playSpin, playChestOpen, playDoorOpen, playHeal, playQuestComplete, playSwing, playEnemyDeath } from "../sound";
 import {
   bonfirePosition,
   buildBonfire,
@@ -2611,6 +2611,11 @@ export class Game {
     // The griffin: E by its perch to fly; E in the sky to land.
     if (this.area === "world" && input.justPressed("KeyE") && this.updateGriffinKey()) input.consume("KeyE");
     // On your boat, Space fires the cannon (at the Kraken if it's there).
+    // On the griffin, Space shoots a fireball (at the sky raiders).
+    if (this.player.isFlying && this.area === "world" && input.justPressed("Space")) {
+      input.consume("Space");
+      this.skyShoot();
+    }
     if (this.player.isSailing && input.justPressed("Space")) {
       input.consume("Space");
       this.fireCannon();
@@ -3293,6 +3298,7 @@ export class Game {
     this.updateFishDerby();
     this.updateLavaDodge();
     this.updateConcert();
+    this.updateSkyBattle();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -7965,6 +7971,156 @@ export class Game {
     return true;
   }
 
+  // --- Sky Battles: fly your griffin and sky raiders come after you. Space shoots fireballs! ---
+
+  private static readonly SKY_KILLS_KEY = "greenmeadowSkyKills";
+  private skyFoes: Array<{ g: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D; x: number; z: number; y: number; hp: number; phase: number; diving: boolean; nextDive: number }> = [];
+  private skyShots: Array<{ mesh: THREE.Mesh; x: number; z: number; y: number; vx: number; vz: number; until: number }> = [];
+  private nextSkyWave = 0;
+  private skyLastNow = 0;
+  private nextSkyShot = 0;
+
+  private buildRaider(): { g: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D } {
+    const g = new THREE.Group();
+    g.add(Game.placed(boxMesh(0.6, 0.5, 1.1, 0x5a2a7a), 0, -0.25, 0));
+    g.add(Game.placed(boxMesh(0.45, 0.42, 0.45, 0x6a3a8a), 0, 0.05, 0.6));
+    g.add(Game.placed(boxMesh(0.12, 0.08, 0.05, new THREE.MeshBasicMaterial({ color: 0xff2a2a })), -0.11, 0.2, 0.84));
+    g.add(Game.placed(boxMesh(0.12, 0.08, 0.05, new THREE.MeshBasicMaterial({ color: 0xff2a2a })), 0.11, 0.2, 0.84));
+    g.add(Game.placed(boxMesh(0.16, 0.12, 0.3, 0xe8b03a), 0, 0.02, 0.92));
+    const wingL = new THREE.Group();
+    wingL.add(Game.placed(boxMesh(1.4, 0.08, 0.7, 0x3a1a5a), -0.7, -0.04, 0));
+    wingL.position.set(-0.3, 0, 0);
+    const wingR = new THREE.Group();
+    wingR.add(Game.placed(boxMesh(1.4, 0.08, 0.7, 0x3a1a5a), 0.7, -0.04, 0));
+    wingR.position.set(0.3, 0, 0);
+    g.add(wingL, wingR);
+    g.scale.setScalar(1.3);
+    return { g, wingL, wingR };
+  }
+
+  private skyShoot() {
+    const p = this.player;
+    const now = this.now;
+    if (now < this.nextSkyShot) return;
+    this.nextSkyShot = now + 320;
+    // Aim helps a little: fire at the closest raider in front of you.
+    let dir = { x: p.facing.x, z: p.facing.z };
+    let bestD = 26;
+    for (const f of this.skyFoes) {
+      const dx = f.x - p.pos.x;
+      const dz = f.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < bestD && (dx * p.facing.x + dz * p.facing.z) / (d || 1) > 0.5) {
+        bestD = d;
+        dir = { x: dx / d, z: dz / d };
+      }
+    }
+    const mesh = new THREE.Mesh(this.lavaBallGeo ??= new THREE.SphereGeometry(0.4, 8, 6), mat(0xffa83a, { emissive: 0xff6a0a, emissiveIntensity: 1.4 }));
+    const y = p.elevation + 1.2;
+    mesh.position.set(p.pos.x, y, p.pos.z);
+    this.worldGroup.add(mesh);
+    this.skyShots.push({ mesh, x: p.pos.x, z: p.pos.z, y, vx: dir.x * 30, vz: dir.z * 30, until: now + 1100 });
+    playSwing();
+  }
+
+  private clearSky() {
+    for (const f of this.skyFoes) this.worldGroup.remove(f.g);
+    for (const s of this.skyShots) this.worldGroup.remove(s.mesh);
+    this.skyFoes = [];
+    this.skyShots = [];
+  }
+
+  private updateSkyBattle() {
+    const p = this.player;
+    const now = this.now;
+    const dt = Math.min(0.05, Math.max(0, (now - (this.skyLastNow || now)) / 1000));
+    this.skyLastNow = now;
+    if (!p.isFlying || this.area !== "world" || p.isDead || this.griffinLanding) {
+      if (this.skyFoes.length || this.skyShots.length) this.clearSky();
+      this.nextSkyWave = now + 20_000;
+      return;
+    }
+    // A new wave of raiders now and then.
+    if (!this.skyFoes.length && now >= this.nextSkyWave) {
+      const n = 3 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + Math.random();
+        const r = this.buildRaider();
+        const f = { ...r, x: p.pos.x + Math.cos(a) * 26, z: p.pos.z + Math.sin(a) * 26, y: Game.FLY_HEIGHT + 1, hp: 2, phase: a, diving: false, nextDive: now + 3000 + Math.random() * 3000 };
+        this.worldGroup.add(f.g);
+        this.skyFoes.push(f);
+      }
+      this.toast(`🦅⚔️ SKY RAIDERS! ${n} of them! Press SPACE to shoot fireballs!`, 4000, "#e0c8ff");
+    }
+    // Fireballs.
+    this.skyShots = this.skyShots.filter((s) => {
+      s.x += s.vx * dt;
+      s.z += s.vz * dt;
+      s.mesh.position.set(s.x, s.y, s.z);
+      const hit = this.skyFoes.find((f) => distance(f.x, f.z, s.x, s.z) < 1.8);
+      if (hit) {
+        hit.hp--;
+        this.juice.burst(this.worldScene, s.x, s.y, s.z, [0xffa83a, 0xff4a0a, 0xffe08a], 12, 3, 0.18, 1.2);
+        playHit();
+        if (hit.hp <= 0) {
+          this.worldGroup.remove(hit.g);
+          this.skyFoes = this.skyFoes.filter((f) => f !== hit);
+          const coins = 15 * this.coinBoost();
+          this.registry.set("coins", changeCoins(this.registry.get("coins"), coins));
+          localStorage.setItem(Game.SKY_KILLS_KEY, String(Number(localStorage.getItem(Game.SKY_KILLS_KEY) ?? "0") + 1));
+          this.daily("skyKills");
+          playEnemyDeath();
+          this.juice.burst(this.worldScene, hit.x, hit.y, hit.z, [0x5a2a7a, 0x3a1a5a, 0xffffff], 22, 4, 0.22, 2);
+          this.floatText(`+${coins} coins`, hit.x, hit.y + 1, hit.z, "#ffe08a");
+          if (!this.skyFoes.length) {
+            const bonus = 40 * this.coinBoost();
+            this.registry.set("coins", changeCoins(this.registry.get("coins"), bonus));
+            playQuestComplete();
+            this.toast(`🦅 You beat all the sky raiders! +${bonus} bonus coins!`, 3500, "#e0c8ff");
+            this.nextSkyWave = now + 45_000 + Math.random() * 30_000;
+          }
+        }
+      }
+      if (hit || now > s.until) {
+        this.worldGroup.remove(s.mesh);
+        return false;
+      }
+      return true;
+    });
+    // Raiders circle round you, then swoop in to attack.
+    for (const f of this.skyFoes) {
+      f.phase += dt * 0.7;
+      let tx = p.pos.x + Math.cos(f.phase) * 9;
+      let tz = p.pos.z + Math.sin(f.phase) * 9;
+      let speed = 10;
+      if (!f.diving && now >= f.nextDive) f.diving = true;
+      if (f.diving) {
+        tx = p.pos.x;
+        tz = p.pos.z;
+        speed = 13;
+        if (distance(f.x, f.z, p.pos.x, p.pos.z) < 1.6) {
+          this.hurtPlayer(1, f.x, f.z);
+          f.diving = false;
+          f.nextDive = now + 3500 + Math.random() * 3000;
+          f.phase += Math.PI;
+        }
+      }
+      const dx = tx - f.x;
+      const dz = tz - f.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const step = Math.min(d, speed * dt);
+      f.x += (dx / d) * step;
+      f.z += (dz / d) * step;
+      f.y += (p.elevation + 0.6 - f.y) * Math.min(1, dt * 2);
+      f.g.position.set(f.x, f.y + Math.sin(now / 300 + f.phase) * 0.3, f.z);
+      f.g.rotation.y = Math.atan2(dx, dz);
+      const flap = Math.sin(now / 90 + f.phase) * 0.7;
+      f.wingL.rotation.z = flap;
+      f.wingR.rotation.z = -flap;
+    }
+    if (this.skyFoes.length) this.invasionText(`🦅 SKY BATTLE · ${this.skyFoes.length} raider${this.skyFoes.length === 1 ? "" : "s"} left · SPACE = fireball`);
+  }
+
   // --- Concert Night: every night from 7 PM a concert at the stage. Villagers come to dance, and YOU play the show! ---
 
   private static readonly SHOW_BEST_KEY = "greenmeadowShowBest";
@@ -10925,6 +11081,7 @@ export class Game {
     const best = Object.values(this.friendPoints()).filter((v) => v >= 10).length;
     const lava = num(Game.LAVA_BEST_KEY);
     const show = num(Game.SHOW_BEST_KEY);
+    const sky = num(Game.SKY_KILLS_KEY);
     const friends = Object.values(this.friendPoints()).filter((v) => v >= 6).length;
     const tier = (v: number, b: number, s2: number, g: number) => (v >= g ? 3 : v >= s2 ? 2 : v >= b ? 1 : 0);
     return [
@@ -10936,6 +11093,7 @@ export class Game {
       { name: "👫 Friendship", how: friends ? `${friends} friend${friends === 1 ? "" : "s"}, ${best} best friend${best === 1 ? "" : "s"}` : "Make friends with villagers", medal: best >= 5 ? 3 : best >= 1 ? 2 : friends >= 1 ? 1 : 0 },
       { name: "🌋 Volcano Escape", how: lava ? `Survived with ${lava - 1} hit${lava === 2 ? "" : "s"}` : "Dodge the lava at the volcano", medal: !lava ? 0 : lava <= 1 ? 3 : lava <= 4 ? 2 : 1 },
       { name: "🎤 Rock Star", how: show ? `Best show: ${show}% (${Game.showGrade(show)})` : "Play a show at Concert Night", medal: !show ? 0 : show >= 90 ? 3 : show >= 70 ? 2 : 1 },
+      { name: "🦅 Sky Hunter", how: sky ? `Beat ${sky} sky raider${sky === 1 ? "" : "s"}` : "Fly the griffin and fight the sky raiders", medal: tier(sky, 1, 15, 50) },
       { name: "🌑 Shadow King", how: isShadowKingBeaten() ? "DEFEATED!" : "Still out there...", medal: isShadowKingBeaten() ? 3 : 0 },
     ];
   }
