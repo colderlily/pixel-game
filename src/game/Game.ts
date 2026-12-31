@@ -8069,6 +8069,7 @@ export class Game {
     if (play) {
       this.buildSoccer(play.x - 20, play.y);
       this.buildMaze(play.x + 25, play.y);
+      this.buildPlayground(play.x, play.y);
     }
     at("snow", 7, 7, 20, 120, (x, z) => this.buildSnowFort(x, z));
     at("haunted", 5, 5, 25, 140, (x, z) => this.buildHauntedHouse(x, z));
@@ -8117,6 +8118,7 @@ export class Game {
     this.updateSnowball();
     this.updateHaunted();
     this.updatePirates();
+    this.updatePlayground();
     const p = this.player;
     if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.balloonRide) return;
     const near = (s?: { x: number; z: number }) => !!s && distance(p.pos.x, p.pos.z, s.x, s.z) < 1.8;
@@ -8138,6 +8140,166 @@ export class Game {
         this.input.consume("KeyF");
         this.openTrainMenu(st);
       }
+    }
+  }
+
+  // 🛝 The playground on Playground Isle: swings, trampolines, a merry-go-round, a seesaw, a sandbox, a climbing dome, and kids!
+  private playground?: {
+    swings: THREE.Object3D[]; merry?: THREE.Group; seesaw?: THREE.Object3D;
+    trampolines: Array<{ x: number; z: number; pad: THREE.Mesh }>; kids: Npc[];
+  };
+
+  private buildPlayground(cx: number, cz: number) {
+    const land = (x: number, z: number, hw: number, hd: number) => {
+      for (let tz = Math.floor(z - hd); tz <= Math.floor(z + hd); tz++) for (let tx = Math.floor(x - hw); tx <= Math.floor(x + hw); tx++) {
+        if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isBridgeTile(tx, tz)) return false;
+      }
+      for (let dz = -hd; dz <= hd; dz++) for (let dx = -hw; dx <= hw; dx++) if (this.collision.hits(x + dx, z + dz, 0.4)) return false;
+      return !WARP_STONES.some((w) => distance(w.x, w.y, x, z) < hw + 3);
+    };
+    /** The first of these spots that has room. */
+    const place = (spots: Array<[number, number]>, hw: number, hd: number) => {
+      for (const [ox, oz] of spots) if (land(cx + ox, cz + oz, hw, hd)) return { x: cx + ox, z: cz + oz };
+      return undefined;
+    };
+    const g = new THREE.Group();
+    const y0 = (x: number, z: number) => groundHeightAt(x, z, 0);
+    const pg: NonNullable<Game["playground"]> = { swings: [], trampolines: [], kids: [] };
+    const colors = [0xff5a5a, 0xffd23a, 0x5ac8ff, 0x5ad85a, 0xff8ae8];
+    // Swings.
+    const sw = place([[-24, 18], [-14, 19], [-30, 14], [-8, 20]], 3.5, 1.5);
+    if (sw) {
+      const y = y0(sw.x, sw.z);
+      for (const sx of [-3, 3]) for (const sz of [-0.8, 0.8]) g.add(Game.placed(boxMesh(0.15, 3, 0.15, 0xe84a3a), sw.x + sx, y, sw.z + sz));
+      g.add(Game.placed(boxMesh(6.3, 0.15, 0.15, 0xe84a3a), sw.x, y + 3, sw.z));
+      for (let i = 0; i < 3; i++) {
+        const pivot = new THREE.Group();
+        pivot.position.set(sw.x - 2 + i * 2, y + 3, sw.z);
+        for (const rx of [-0.3, 0.3]) pivot.add(Game.placed(boxMesh(0.04, 2.3, 0.04, 0x8a8a8a), rx, -2.35, 0));
+        pivot.add(Game.placed(boxMesh(0.75, 0.08, 0.4, colors[i]), 0, -2.4, 0));
+        g.add(pivot);
+        pg.swings.push(pivot);
+      }
+      this.collision.add(sw.x - 3, sw.z, 0.4, 2);
+      this.collision.add(sw.x + 3, sw.z, 0.4, 2);
+    }
+    // Trampolines: step on and BOING!
+    for (const spots of [[[-6, 22], [-18, 24], [10, 22]], [[12, 21], [20, 22], [-26, 22]]] as Array<Array<[number, number]>>) {
+      const tr = place(spots, 1.6, 1.6);
+      if (!tr) continue;
+      const y = y0(tr.x, tr.z);
+      const frame = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 0.5, 16), mat(0x3a7ae8));
+      frame.position.set(tr.x, y + 0.25, tr.z);
+      g.add(frame);
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.06, 16), mat(0x1a1a1a));
+      pad.position.set(tr.x, y + 0.52, tr.z);
+      g.add(pad);
+      pg.trampolines.push({ x: tr.x, z: tr.z, pad });
+      this.taken.push({ x: tr.x, z: tr.z, hw: 1.6, hd: 1.6 });
+    }
+    // The merry-go-round.
+    const mg = place([[0, -22], [-8, -22], [8, -23], [0, -18]], 2.5, 2.5);
+    if (mg) {
+      const y = y0(mg.x, mg.z);
+      const merry = new THREE.Group();
+      merry.position.set(mg.x, y, mg.z);
+      for (let i = 0; i < 6; i++) {
+        const slice = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.2, 12, 1, false, (i / 6) * Math.PI * 2, Math.PI / 3), mat(colors[i % colors.length]));
+        slice.position.y = 0.35;
+        merry.add(slice);
+      }
+      merry.add(Game.placed(boxMesh(0.15, 1.2, 0.15, 0xe8e8e8), 0, 0.4, 0));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        merry.add(Game.placed(boxMesh(0.08, 0.9, 0.08, 0xe8e8e8), Math.cos(a) * 1.8, 0.45, Math.sin(a) * 1.8));
+      }
+      g.add(merry);
+      pg.merry = merry;
+      this.collision.add(mg.x, mg.z, 3.6, 3.6);
+    }
+    // The seesaw.
+    const ss = place([[-20, -20], [-28, -16], [-12, -22], [14, -21]], 3, 1);
+    if (ss) {
+      const y = y0(ss.x, ss.z);
+      g.add(Game.placed(boxMesh(0.5, 0.6, 0.5, 0xffd23a), ss.x, y, ss.z));
+      const board = new THREE.Group();
+      board.position.set(ss.x, y + 0.6, ss.z);
+      board.add(Game.placed(boxMesh(5, 0.12, 0.45, 0xff5a5a), 0, 0, 0));
+      for (const bx of [-2.3, 2.3]) board.add(Game.placed(boxMesh(0.08, 0.4, 0.4, 0x3a3a3a), bx, 0.1, 0));
+      g.add(board);
+      pg.seesaw = board;
+      this.collision.add(ss.x, ss.z, 5, 0.5);
+    }
+    // The sandbox, with a sandcastle.
+    const sb = place([[20, -22], [26, -18], [-34, -6], [30, 20]], 2.5, 2.5);
+    if (sb) {
+      const y = y0(sb.x, sb.z);
+      for (const [w, d, ox, oz] of [[5, 0.3, 0, -2.4], [5, 0.3, 0, 2.4], [0.3, 5, -2.4, 0], [0.3, 5, 2.4, 0]] as const) g.add(Game.placed(boxMesh(w, 0.35, d, 0x9a6438), sb.x + ox, y, sb.z + oz));
+      g.add(Game.placed(boxMesh(4.5, 0.12, 4.5, 0xf0d898), sb.x, y + 0.05, sb.z));
+      g.add(Game.placed(boxMesh(0.9, 0.6, 0.9, 0xe8c878), sb.x + 0.8, y + 0.15, sb.z - 0.5));
+      g.add(Game.placed(boxMesh(0.35, 0.4, 0.35, 0xe8c878), sb.x + 0.8, y + 0.75, sb.z - 0.5));
+      g.add(Game.placed(boxMesh(0.3, 0.3, 0.3, 0xff5a5a), sb.x - 1, y + 0.15, sb.z + 0.7));
+    }
+    // A climbing dome.
+    const cd = place([[-34, 6], [-36, -4], [34, -10], [-32, 16]], 2.2, 2.2);
+    if (cd) {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x5ad85a, wireframe: true }));
+      dome.position.set(cd.x, y0(cd.x, cd.z), cd.z);
+      g.add(dome);
+      this.collision.add(cd.x, cd.z, 3, 3);
+    }
+    const sign = textSign("🛝 PLAYGROUND · step on a trampoline!", 3.8, 0.5, "#1a3a5a", "#ffffff");
+    const sp = place([[-2, 26], [4, 26], [-10, 26]], 0.5, 0.5);
+    if (sp) {
+      sign.position.set(sp.x, y0(sp.x, sp.z) + 2, sp.z);
+      g.add(sign, Game.placed(boxMesh(0.12, 1.8, 0.12, 0x5e3a1e), sp.x, y0(sp.x, sp.z), sp.z));
+    }
+    this.worldGroup.add(g);
+    // Kids! Running around, and bouncing on the trampolines.
+    const names = ["Timmy", "Lulu", "Bobby", "Zoe", "Pip", "Mia", "Sammy", "Coco", "Jojo", "Kit"];
+    const kidLines = [
+      ["Wanna play tag? You're IT!", "Hehe, you can't catch me!"],
+      ["The trampolines are SO bouncy! Try them!", "I can bounce higher than a house!"],
+      ["I'm building the biggest sandcastle ever.", "Don't step on it, okay?"],
+      ["The maze is too hard for me...", "Can YOU find the gold chest?"],
+      ["Soccer is my favorite! I scored 3 goals once!", "Well, it was 2. Almost 3."],
+      ["When I grow up I want to be a hero like you!", "Do you have a sword? Cool!"],
+    ];
+    const looks: Array<"villagerA" | "villagerB" | "girl"> = ["girl", "villagerA", "villagerB"];
+    for (let i = 0; i < 10; i++) {
+      const tr = pg.trampolines[i % 4];
+      const bouncing = i < 2 && !!tr;
+      const a = (i / 10) * Math.PI * 2;
+      let x = bouncing ? tr.x + 0.4 : cx + Math.cos(a) * 8;
+      let z = bouncing ? tr.z : cz + 22 + Math.sin(a) * 3;
+      if (!bouncing && !land(x, z, 0.5, 0.5)) {
+        x = cx + (i % 2 ? 1 : -1) * 2;
+        z = cz + 21 + (i % 3);
+      }
+      const npc = new Npc({ x, y: z, look: looks[i % 3], name: names[i], activity: bouncing ? "idle" : "wander", lines: kidLines[i % kidLines.length] }, this.worldGroup, 0, () => {});
+      npc.rig.root.scale.setScalar(0.62);
+      if (bouncing) npc.cheering = true;
+      this.npcs.push(npc);
+      pg.kids.push(npc);
+    }
+    this.playground = pg;
+  }
+
+  private updatePlayground() {
+    const pg = this.playground;
+    if (!pg) return;
+    const p = this.player;
+    const now = this.now;
+    if (distance(p.pos.x, p.pos.z, ISLANDS.find((i) => i.id === "play")?.x ?? 0, ISLANDS.find((i) => i.id === "play")?.y ?? 0) > 80) return;
+    pg.swings.forEach((s2, i) => (s2.rotation.x = Math.sin(now / 700 + i * 1.7) * 0.6));
+    if (pg.merry) pg.merry.rotation.y = now / 1400;
+    if (pg.seesaw) pg.seesaw.rotation.z = Math.sin(now / 900) * 0.25;
+    for (const tr of pg.trampolines) {
+      tr.pad.scale.y = 1;
+      if (this.area === "world" && distance(p.pos.x, p.pos.z, tr.x, tr.z) < 1.2) {
+        p.bounce(1.9);
+        tr.pad.position.y = groundHeightAt(tr.x, tr.z, 0) + 0.45;
+      } else tr.pad.position.y = groundHeightAt(tr.x, tr.z, 0) + 0.52;
     }
   }
 
@@ -8359,8 +8521,21 @@ export class Game {
     }
     ctx.fillStyle = "#6a4a2a";
     ctx.fillRect(0, H * 0.7, W, H * 0.03);
+    // The train chugs forward across the screen (the emoji faces left, so it's flipped to face the way it goes).
     ctx.font = `${Math.round(H * 0.16)}px sans-serif`;
-    ctx.fillText("🚂🚃🚃🚃", W * 0.25, H * 0.72 + Math.sin(this.now / 60) * 3);
+    const trainW = ctx.measureText("🚂🚃🚃🚃").width;
+    const tx = -trainW + t * (W + trainW * 1.2);
+    ctx.save();
+    ctx.translate(tx + trainW, 0);
+    ctx.scale(-1, 1);
+    ctx.fillText("🚂🚃🚃🚃", 0, H * 0.72 + Math.sin(this.now / 60) * 3);
+    ctx.restore();
+    for (let k = 0; k < 4; k++) {
+      ctx.fillStyle = `rgba(240,240,240,${0.7 - k * 0.15})`;
+      ctx.beginPath();
+      ctx.arc(tx + trainW - H * 0.03 - k * H * 0.05, H * 0.5 - k * H * 0.04 + Math.sin(this.now / 200 + k) * 5, H * (0.025 + k * 0.012), 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold ${Math.round(H * 0.05)}px 'Trebuchet MS', sans-serif`;
     ctx.fillText(`Next stop: ${r.to.name}!`, W * 0.3, H * 0.25);

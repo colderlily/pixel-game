@@ -392,6 +392,13 @@ export class Player {
   /** How fast the boat sails at full speed (tiles a second). */
   sailSpeed = 11;
 
+  /** Boing! Thrown up in the air (a trampoline). */
+  bounce(power: number) {
+    if (this.jumpY > 0.05 || this.isDead || this.boat || this.griffin) return;
+    this.jumpVel = JUMP_SPEED * power;
+    this.jumpY = 0.001;
+  }
+
   get isSailing(): boolean {
     return !!this.boat;
   }
