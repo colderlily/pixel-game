@@ -363,6 +363,12 @@ export class Enemy {
   giant = false;
   /** One of the Shadow King's minions. */
   shadow = false;
+  /** Part of a monster invasion: awake day and night, and comes after you from far away. */
+  invader = false;
+  enrage() {
+    this.invader = true;
+    this.chaseRange = 60;
+  }
   /** A fire imp from the volcano: glowing red-hot, and awake day and night. */
   fiery = false;
   makeFiery() {

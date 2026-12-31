@@ -3287,6 +3287,7 @@ export class Game {
     this.updateFestival(attacking);
     this.updateFollower();
     this.updateNewYear();
+    this.updateInvasion();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -3331,7 +3332,7 @@ export class Game {
       const shaded = enemy.burnsInDaylight && !enemy.dead && isShaded(enemy.pos.x, enemy.pos.z, this.world.trees);
       enemy.sunlight(day && !shaded, now);
       // No monsters in the daytime: they hide until night. (Skeletons caught out in the sun burn up first.)
-      const sleeping = day && !enemy.dead && !enemy.worldBoss && !enemy.fiery && !(enemy.burnsInDaylight && !shaded);
+      const sleeping = day && !enemy.dead && !enemy.worldBoss && !enemy.invader && !enemy.fiery && !(enemy.burnsInDaylight && !shaded);
       if (sleeping !== enemy.asleep) {
         enemy.asleep = sleeping;
         enemy.root.visible = !sleeping;
@@ -7953,6 +7954,121 @@ export class Game {
     this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0xff4a4a, 0x4ab8ff, 0x5ad85a], 30, 4, 0.22, 3);
     this.toast(`🐎 FINISHED in ${(time / 1000).toFixed(1)} seconds! ${medal} MEDAL! +${tokens} 🎟️ TICKETS!${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#ffe08a");
     return true;
+  }
+
+  // --- Monster Invasions: now and then monsters attack the village you're in. Beat 3 waves to save it! ---
+
+  private static readonly INVASION_LIMIT = 240_000;
+  private nextInvasionAt = 6 * 60_000;
+  private invasion?: { name: string; x: number; z: number; wave: number; nextWaveAt: number; until: number; foes: Enemy[]; folk: Npc[] };
+  private invasionEl?: HTMLDivElement;
+  private cheerUntil = 0;
+  private cheerers: Npc[] = [];
+
+  private invasionText(html?: string) {
+    if (!this.invasionEl) {
+      const el = document.createElement("div");
+      Object.assign(el.style, {
+        position: "fixed", top: "150px", left: "50%", transform: "translateX(-50%)", zIndex: "25", pointerEvents: "none",
+        background: "rgba(90,15,15,.85)", border: "2px solid #ff6a5a", borderRadius: "10px", padding: "5px 14px",
+        fontFamily: "'Trebuchet MS', system-ui, sans-serif", fontWeight: "900", fontSize: "15px", color: "#fff0e8", textAlign: "center",
+      });
+      document.body.appendChild(el);
+      this.invasionEl = el;
+    }
+    this.invasionEl.style.display = html ? "block" : "none";
+    if (html && this.invasionEl.innerHTML !== html) this.invasionEl.innerHTML = html;
+  }
+
+  private spawnInvaders(inv: NonNullable<Game["invasion"]>) {
+    const count = [4, 6, 8][inv.wave - 1];
+    const kinds: EnemyKind[] = inv.wave === 3 ? ["goblin", "spider", "orc"] : ["goblin", "spider"];
+    for (let i = 0, tries = 0; i < count && tries < 200; tries++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 11 + Math.random() * 6;
+      const x = inv.x + Math.cos(a) * r;
+      const z = inv.z + Math.sin(a) * r;
+      const tx = Math.floor(x);
+      const tz = Math.floor(z);
+      if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || isBridgeTile(tx, tz) || this.collision.hits(x, z, 0.6)) continue;
+      const e = new Enemy(x, z, kinds[i % kinds.length]);
+      e.enrage();
+      this.enemies.push(e);
+      this.worldGroup.add(e.root);
+      inv.foes.push(e);
+      this.juice.burst(this.worldScene, x, 0.6, z, [0x6a2a8a, 0x2a2a2a], 10, 2.5, 0.18, 1.5);
+      i++;
+    }
+  }
+
+  private updateInvasion() {
+    const p = this.player;
+    const now = this.now;
+    if (this.cheerers.length && now > this.cheerUntil) {
+      for (const n of this.cheerers) n.cheering = false;
+      this.cheerers = [];
+    }
+    const inv = this.invasion;
+    if (!inv) {
+      this.invasionText(undefined);
+      if (now < this.nextInvasionAt || this.area !== "world" || p.isDead || p.isSailing || p.isFlying || this.chat || this.boatRace || this.horseRace || this.tentGame || this.festGame || this.miniGame) return;
+      this.nextInvasionAt = now + 60_000;
+      const isl = islandAt(p.pos.x, p.pos.z);
+      const folk = this.npcs.filter((n) => distance(n.pos.x, n.pos.z, p.pos.x, p.pos.z) < 25);
+      if (!isl || folk.length < 3) return;
+      this.nextInvasionAt = now + (12 + Math.random() * 8) * 60_000;
+      const x = folk.reduce((t, n) => t + n.pos.x, 0) / folk.length;
+      const z = folk.reduce((t, n) => t + n.pos.z, 0) / folk.length;
+      this.invasion = { name: isl.name, x, z, wave: 0, nextWaveAt: now + 4000, until: now + Game.INVASION_LIMIT, foes: [], folk };
+      playHit();
+      this.juice.shake(0.3);
+      this.toast(`⚠️⚔️ MONSTER INVASION! Monsters are attacking ${isl.name}! Beat all 3 waves to save the village!`, 6000, "#ffb0a0");
+      return;
+    }
+    const left = inv.foes.filter((e) => !e.dead).length;
+    const secs = Math.max(0, Math.ceil((inv.until - now) / 1000));
+    if (p.isDead || now > inv.until) {
+      this.invasion = undefined;
+      for (const e of inv.foes) if (!e.dead) e.invader = false;
+      this.invasionText(undefined);
+      this.toast(`😢 The monsters took over ${inv.name}'s fields... They'll be back. Be ready next time!`, 5000);
+      return;
+    }
+    if (inv.wave === 0 || (left === 0 && inv.wave < 3)) {
+      if (inv.wave > 0 && inv.nextWaveAt < now) {
+        inv.nextWaveAt = now + 3000;
+        playPop(true);
+        this.toast(`⚔️ Wave ${inv.wave} beaten! Here comes wave ${inv.wave + 1}...`, 2500, "#ffd8a0");
+      }
+      if (now >= inv.nextWaveAt) {
+        inv.wave++;
+        this.spawnInvaders(inv);
+        inv.nextWaveAt = Infinity;
+      }
+      this.invasionText(`⚔️ MONSTER INVASION · ${inv.name}<br>Get ready! Wave ${inv.wave + 1} of 3 coming... · ⏱ ${secs}s`);
+      return;
+    }
+    if (left > 0) {
+      this.invasionText(`⚔️ MONSTER INVASION · ${inv.name}<br>Wave ${inv.wave}/3 · 👹 ${left} monster${left === 1 ? "" : "s"} left · ⏱ ${secs}s`);
+      return;
+    }
+    // All 3 waves beaten: the village is saved!
+    this.invasion = undefined;
+    this.invasionText(undefined);
+    const prize = 150 * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
+    this.inventory = { ...this.inventory, goldenApple: this.inventory.goldenApple + 1 };
+    this.daily("invasion");
+    playQuestComplete();
+    for (let k = 0; k < 12; k++) this.fireworks.push({ at: now + k * 250, x: inv.x + (Math.random() - 0.5) * 24, y: 9 + Math.random() * 6, z: inv.z + (Math.random() - 0.5) * 24 });
+    for (const n of inv.folk) {
+      n.cheering = true;
+      this.makeFriends(n, 2, true);
+      this.floatText("🎉", n.pos.x, 2.4, n.pos.z, "#ffe08a", 2500);
+    }
+    this.cheerers = inv.folk;
+    this.cheerUntil = now + 6000;
+    this.toast(`🏆 YOU SAVED ${inv.name.toUpperCase()}! The villagers cheer! +${prize} coins and a 🍏 golden apple. Everyone likes you more! 💖`, 7000, "#ffe08a");
   }
 
   // --- The Boat Race: out on the sea south of the Starter Village. Sail through the buoy gates, 2 laps, against 3 rival boats! ---
