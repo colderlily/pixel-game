@@ -1729,6 +1729,7 @@ export class Game {
     this.placeVolcano();
     this.placeBoatRace();
     this.placeFishDerby();
+    this.placeStage();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2579,7 +2580,7 @@ export class Game {
     // A big hit freezes the action for a split second (the sparks and camera keep going).
     const frozen = this.juice.frozen(dt * 1000);
     if (frozen) this.player.clearAttackRequest();
-    else if (!this.busy && !this.updateAppleArcade(dt) && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
+    else if (!this.busy && !this.updateAppleArcade(dt) && !this.updateRhythm(dt) && !this.updateWarpMenu() && !this.updateShop() && !this.updateChestScreen() && !this.updateBirdCard() && !this.updateBinoculars(dt) && !this.updateInventoryScreen() && !this.updateWorldMap()) this.update(dt);
     else this.player.clearAttackRequest();
 
     this.juice.update(dt);
@@ -3291,6 +3292,7 @@ export class Game {
     this.updateInvasion();
     this.updateFishDerby();
     this.updateLavaDodge();
+    this.updateConcert();
     this.updateSkyCastle();
     this.griffinHint();
     this.updateVolcano(dt);
@@ -7963,6 +7965,275 @@ export class Game {
     return true;
   }
 
+  // --- Concert Night: every night from 7 PM a concert at the stage. Villagers come to dance, and YOU play the show! ---
+
+  private static readonly SHOW_BEST_KEY = "greenmeadowShowBest";
+  private stage?: { x: number; z: number; lights: THREE.Mesh[] };
+  private concertFans: Npc[] = [];
+  private showPlayedDay = -1;
+  private rhythm?: {
+    canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; start: number;
+    notes: Array<{ lane: number; t: number; hit?: "perfect" | "good" | "miss" }>;
+    score: number; combo: number; best: number; flash: string; flashAt: number; endAt?: number; pressedAt: number[];
+  };
+
+  private static showGrade(pct: number): string {
+    return pct >= 90 ? "S ⭐" : pct >= 75 ? "A" : pct >= 55 ? "B" : "C";
+  }
+
+  private concertTime(): boolean {
+    const m = getClock().minutes;
+    return m >= 19 * 60 && m < 23 * 60 + 30;
+  }
+
+  private placeStage() {
+    const exclusions = getOpenGroundExclusions();
+    const S = DEFAULT_SPAWN;
+    const clear = (cx: number, cz: number) => {
+      for (let tz = Math.floor(cz) - 4; tz <= Math.floor(cz) + 5; tz++) for (let tx = Math.floor(cx) - 5; tx <= Math.floor(cx) + 5; tx++) if (!isOpenGround(tx, tz, exclusions)) return false;
+      for (let dz = -4; dz <= 5; dz += 1) for (let dx = -5; dx <= 5; dx += 1) if (this.collision.hits(cx + dx, cz + dz, 0.4)) return false;
+      return true;
+    };
+    for (let r = 14; r <= 70; r += 2) {
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const x = Math.floor(S.x + Math.cos(a) * r) + 0.5;
+        const z = Math.floor(S.y + Math.sin(a) * r) + 0.5;
+        if (this.griffinHome && distance(x, z, this.griffinHome.x, this.griffinHome.z) < 9) continue;
+        if (!clear(x, z)) continue;
+        const g = new THREE.Group();
+        const y = groundHeightAt(x, z, 0);
+        g.add(Game.placed(boxMesh(7, 0.6, 3.6, 0x5a3a22), x, y, z - 1.4));
+        g.add(Game.placed(boxMesh(7.2, 3.6, 0.3, 0x2a1a3a), x, y, z - 3.2));
+        for (const sx of [-3.6, 3.6]) {
+          g.add(Game.placed(boxMesh(0.25, 4.4, 0.25, 0x3a3a3e), x + sx, y, z - 3));
+          g.add(Game.placed(boxMesh(0.9, 1.4, 0.8, 0x1a1a1a), x + sx * 0.95, y + 0.6, z - 0.4));
+          g.add(Game.placed(boxMesh(0.5, 0.5, 0.06, 0x5a5a5a), x + sx * 0.95, y + 1.1, z + 0.01));
+        }
+        g.add(Game.placed(boxMesh(7.6, 0.3, 0.3, 0x3a3a3e), x, y + 4.4, z - 3));
+        const lights: THREE.Mesh[] = [];
+        [0xff4a8a, 0x4ac8ff, 0xffd23a, 0x8aff6a, 0xc87aff].forEach((c, i) => {
+          const l = boxMesh(0.4, 0.35, 0.4, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.3 }), x - 2.8 + i * 1.4, y + 4.0, z - 2.8);
+          lights.push(l);
+          g.add(l);
+        });
+        g.add(Game.placed(boxMesh(0.08, 1.2, 0.08, 0x9a9a9a), x, y + 0.6, z - 0.6));
+        const sign = textSign("🎤 CONCERT NIGHT · every night at 7 PM", 5, 0.55, "#2a1a3a", "#ffd8f8");
+        sign.position.set(x, y + 3.6, z - 3.0);
+        g.add(sign);
+        this.worldGroup.add(g);
+        this.collision.add(x, z - 3.2, 7.2, 0.4);
+        for (const sx of [-3.42, 3.42]) this.collision.add(x + sx, z - 0.4, 0.9, 0.8);
+        this.stage = { x, z, lights };
+        return;
+      }
+    }
+  }
+
+  private updateConcert() {
+    const st = this.stage;
+    if (!st) return;
+    const p = this.player;
+    const now = this.now;
+    const on = this.concertTime() && this.area === "world";
+    // The lights flash during the concert.
+    st.lights.forEach((l, i) => {
+      ((l.material as THREE.MeshStandardMaterial)).emissiveIntensity = on ? 0.6 + Math.max(0, Math.sin(now / 180 + i * 1.3)) * 1.6 : 0.2;
+    });
+    // Villagers nearby come to watch and dance.
+    if (on && !this.concertFans.length) {
+      this.concertFans = this.npcs.filter((n) => n !== this.follower && n.activity === "wander" && !n.questId && !n.festive && distance(n.pos.x, n.pos.z, st.x, st.z) < 45).slice(0, 14);
+      this.concertFans.forEach((n, i) => {
+        const a = (i / 14) * Math.PI - Math.PI;
+        n.follow = { x: st.x + Math.cos(a) * (3 + (i % 3)), z: st.z + 3 + Math.abs(Math.sin(a)) * 3 + (i % 3), speed: 2.4 };
+      });
+    }
+    for (const n of this.concertFans) {
+      if (!on) break;
+      if (n.follow && distance(n.pos.x, n.pos.z, n.follow.x, n.follow.z) < 2) n.cheering = !!this.rhythm || Math.sin(now / 600 + n.pos.x) > -0.3;
+    }
+    if (!on && this.concertFans.length) {
+      for (const n of this.concertFans) {
+        if (n !== this.follower) n.follow = undefined;
+        n.cheering = false;
+      }
+      this.concertFans = [];
+    }
+    // Walk onto the stage to play the show!
+    if (this.rhythm || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, st.x, st.z - 1.4) > 3) return;
+    if (!on) {
+      this.setMessage("🎤 The CONCERT starts at 7 PM! Come back tonight to play the show.", 300);
+      return;
+    }
+    if (this.showPlayedDay === getClock().day) {
+      this.setMessage("🎤 What a show! Come back tomorrow night to play again.", 300);
+      return;
+    }
+    this.setMessage("🎤 CONCERT NIGHT! Everyone's waiting for YOU. Press F to play the show!", 300);
+    if (!this.input.justPressed("KeyF")) return;
+    this.input.consume("KeyF");
+    this.startRhythm();
+  }
+
+  private startRhythm() {
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", zIndex: "100000" });
+    canvas.width = Math.round(window.innerWidth * Math.min(2, window.devicePixelRatio || 1));
+    canvas.height = Math.round(window.innerHeight * Math.min(2, window.devicePixelRatio || 1));
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "click", "pointerup"]) canvas.addEventListener(ev, (e) => e.stopPropagation());
+    document.body.appendChild(canvas);
+    // The song: 56 notes on the beat, with a few quick pairs.
+    const notes: Array<{ lane: number; t: number }> = [];
+    let t = 2.2;
+    let lane = 0;
+    for (let i = 0; i < 56; i++) {
+      lane = (lane + 1 + Math.floor(Math.random() * 3)) % 4;
+      notes.push({ lane, t });
+      t += i > 20 && i % 5 === 0 ? 0.25 : i > 40 && i % 3 === 0 ? 0.25 : 0.5;
+    }
+    this.rhythm = { canvas, ctx: canvas.getContext("2d")!, start: this.now, notes, score: 0, combo: 0, best: 0, flash: "", flashAt: 0, pressedAt: [0, 0, 0, 0] };
+    this.player.clearAttackRequest();
+  }
+
+  /** Runs the concert rhythm game while it's on (the rest of the game waits). */
+  private updateRhythm(_dt: number): boolean {
+    const g = this.rhythm;
+    if (!g) return false;
+    const now = this.now;
+    const input = this.input;
+    const { canvas, ctx } = g;
+    const W = canvas.width;
+    const H = canvas.height;
+    const t = (now - g.start) / 1000;
+    const TRAVEL = 1.6;
+    const lineY = H * 0.82;
+    const keys = [["ArrowLeft", "KeyA"], ["ArrowDown", "KeyS"], ["ArrowUp", "KeyW"], ["ArrowRight", "KeyD"]];
+    const freqs = [OCARINA_NOTES[0].freq, OCARINA_NOTES[2].freq, OCARINA_NOTES[4].freq, OCARINA_NOTES[5].freq];
+    const colors = ["#ff5a8a", "#5ac8ff", "#8aff6a", "#ffd23a"];
+    const arrows = ["⬅", "⬇", "⬆", "➡"];
+    if (!g.endAt) {
+      if (input.justPressed("Escape")) {
+        input.consume("Escape");
+        g.endAt = now;
+      }
+      keys.forEach((codes, lane) => {
+        if (!codes.some((c) => input.justPressed(c))) return;
+        for (const c of codes) input.consume(c);
+        g.pressedAt[lane] = now;
+        const n = g.notes.find((x) => !x.hit && x.lane === lane && Math.abs(x.t - t) < 0.22);
+        if (!n) return;
+        const off = Math.abs(n.t - t);
+        n.hit = off < 0.09 ? "perfect" : "good";
+        g.score += n.hit === "perfect" ? 100 : 50;
+        g.combo++;
+        g.best = Math.max(g.best, g.combo);
+        g.flash = n.hit === "perfect" ? "PERFECT!" : "GOOD";
+        g.flashAt = now;
+        playOcarinaNote(freqs[lane], 0, 0.3);
+      });
+      for (const n of g.notes) if (!n.hit && t - n.t > 0.22) {
+        n.hit = "miss";
+        g.combo = 0;
+        g.flash = "MISS";
+        g.flashAt = now;
+      }
+      if (g.notes.every((n) => n.hit) && t > g.notes[g.notes.length - 1].t + 0.6) g.endAt = now;
+      // The crowd claps along.
+      if (Math.floor(t / 0.5) !== Math.floor((t - _dt) / 0.5) && t > 2) for (const f of this.concertFans) if (Math.random() < 0.3) f.cheering = true;
+    }
+    // Draw it.
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, "#1a0a2a");
+    grad.addColorStop(1, "#3a1a4a");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = `hsla(${(now / 20 + i * 45) % 360},90%,60%,0.12)`;
+      ctx.beginPath();
+      ctx.moveTo(W * (0.1 + i * 0.11), 0);
+      ctx.lineTo(W * (0.05 + i * 0.11) + Math.sin(now / 700 + i) * W * 0.08, H);
+      ctx.lineTo(W * (0.15 + i * 0.11) + Math.sin(now / 700 + i) * W * 0.08, H);
+      ctx.fill();
+    }
+    const laneW = Math.min(W * 0.12, H * 0.16);
+    const x0 = W / 2 - laneW * 2;
+    for (let l = 0; l < 4; l++) {
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.fillRect(x0 + l * laneW + 4, 0, laneW - 8, H);
+      const lit = now - g.pressedAt[l] < 120;
+      ctx.fillStyle = lit ? colors[l] : "rgba(255,255,255,0.18)";
+      ctx.beginPath();
+      ctx.arc(x0 + l * laneW + laneW / 2, lineY, laneW * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `${Math.round(laneW * 0.35)}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(arrows[l], x0 + l * laneW + laneW / 2, lineY);
+    }
+    for (const n of g.notes) {
+      if (n.hit && n.hit !== "miss") continue;
+      const y = lineY - ((n.t - t) / TRAVEL) * lineY;
+      if (y < -laneW || y > H + laneW) continue;
+      ctx.fillStyle = n.hit === "miss" ? "rgba(120,120,120,0.5)" : colors[n.lane];
+      ctx.beginPath();
+      ctx.arc(x0 + n.lane * laneW + laneW / 2, y, laneW * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(arrows[n.lane], x0 + n.lane * laneW + laneW / 2, y);
+    }
+    const total = g.notes.length * 100;
+    const pct = Math.round((g.score / total) * 100);
+    ctx.textAlign = "left";
+    ctx.font = `bold ${Math.round(H * 0.035)}px 'Trebuchet MS', sans-serif`;
+    ctx.fillStyle = "#ffe8ff";
+    ctx.fillText(`🎤 CONCERT NIGHT · Score ${g.score} · Combo ${g.combo}`, W * 0.03, H * 0.06);
+    ctx.font = `${Math.round(H * 0.024)}px 'Trebuchet MS', sans-serif`;
+    ctx.fillText("Press the ARROW KEYS (or A S W D) when the notes reach the circles! · Esc to stop", W * 0.03, H * 0.11);
+    if (t < 2) {
+      ctx.textAlign = "center";
+      ctx.font = `bold ${Math.round(H * 0.08)}px 'Trebuchet MS', sans-serif`;
+      ctx.fillText(t < 1 ? "READY..." : "ROCK ON! 🎸", W / 2, H * 0.4);
+    }
+    if (now - g.flashAt < 450 && g.flash) {
+      ctx.textAlign = "center";
+      ctx.font = `bold ${Math.round(H * 0.06)}px 'Trebuchet MS', sans-serif`;
+      ctx.fillStyle = g.flash === "MISS" ? "#ff8a8a" : g.flash === "GOOD" ? "#bfefff" : "#ffe08a";
+      ctx.fillText(g.flash, W / 2, lineY - H * 0.2);
+    }
+    if (!g.endAt) return true;
+    if (now - g.endAt < 2500) {
+      ctx.fillStyle = "rgba(0,0,0,0.55)";
+      ctx.fillRect(0, H * 0.3, W, H * 0.3);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#ffe08a";
+      ctx.font = `bold ${Math.round(H * 0.07)}px 'Trebuchet MS', sans-serif`;
+      ctx.fillText(`SHOW OVER! ${pct}% · GRADE ${Game.showGrade(pct)}`, W / 2, H * 0.42);
+      ctx.font = `${Math.round(H * 0.035)}px 'Trebuchet MS', sans-serif`;
+      ctx.fillText(`Best combo: ${g.best}`, W / 2, H * 0.52);
+      return true;
+    }
+    canvas.remove();
+    this.rhythm = undefined;
+    const played = g.notes.some((n) => n.hit && n.hit !== "miss");
+    if (!played) return true;
+    this.showPlayedDay = getClock().day;
+    const best = Number(localStorage.getItem(Game.SHOW_BEST_KEY) ?? "0");
+    if (pct > best) localStorage.setItem(Game.SHOW_BEST_KEY, String(pct));
+    const prize = (pct >= 90 ? 200 : pct >= 75 ? 120 : pct >= 55 ? 70 : 30) * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
+    this.daily("concert");
+    playQuestComplete();
+    const st = this.stage;
+    if (st && pct >= 75) for (let k = 0; k < 16; k++) this.fireworks.push({ at: this.now + k * 220, x: st.x + (Math.random() - 0.5) * 16, y: 9 + Math.random() * 6, z: st.z - 4 + (Math.random() - 0.5) * 8 });
+    for (const f of this.concertFans) {
+      f.cheering = true;
+      if (pct >= 75) this.makeFriends(f, 1, true);
+    }
+    this.toast(`🎤 WHAT A SHOW! ${pct}% · Grade ${Game.showGrade(pct)}! The crowd goes wild! +${prize} coins${pct > best ? " 🏆 NEW BEST!" : ""}`, 6000, "#ffd8f8");
+    return true;
+  }
+
   // --- Volcano Escape: lava bombs rain down from the volcano. Dodge them for 60 seconds! ---
 
   private static readonly LAVA_TIME = 60_000;
@@ -8850,6 +9121,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.stage) marks.push({ emoji: "🎤", name: "CONCERT STAGE", x: this.stage.x, z: this.stage.z });
     if (this.volcano) marks.push({ emoji: "🌋", name: "VOLCANO ESCAPE", x: this.volcano.x, z: this.volcano.z });
     if (this.derbyBooth) marks.push({ emoji: "🎣", name: "FISHING TOURNAMENT", x: this.derbyBooth.x, z: this.derbyBooth.z });
     if (this.boatCourse) marks.push({ emoji: "⛵", name: "BOAT RACE", x: this.boatCourse.start.x, z: this.boatCourse.start.z });
@@ -10652,6 +10924,7 @@ export class Game {
     const cave = num(Game.ENDLESS_BEST_KEY);
     const best = Object.values(this.friendPoints()).filter((v) => v >= 10).length;
     const lava = num(Game.LAVA_BEST_KEY);
+    const show = num(Game.SHOW_BEST_KEY);
     const friends = Object.values(this.friendPoints()).filter((v) => v >= 6).length;
     const tier = (v: number, b: number, s2: number, g: number) => (v >= g ? 3 : v >= s2 ? 2 : v >= b ? 1 : 0);
     return [
@@ -10662,6 +10935,7 @@ export class Game {
       { name: "🕳 Endless Cave", how: cave ? `Deepest floor: ${cave}` : "Go into the Endless Cave", medal: tier(cave, 1, 10, 20) },
       { name: "👫 Friendship", how: friends ? `${friends} friend${friends === 1 ? "" : "s"}, ${best} best friend${best === 1 ? "" : "s"}` : "Make friends with villagers", medal: best >= 5 ? 3 : best >= 1 ? 2 : friends >= 1 ? 1 : 0 },
       { name: "🌋 Volcano Escape", how: lava ? `Survived with ${lava - 1} hit${lava === 2 ? "" : "s"}` : "Dodge the lava at the volcano", medal: !lava ? 0 : lava <= 1 ? 3 : lava <= 4 ? 2 : 1 },
+      { name: "🎤 Rock Star", how: show ? `Best show: ${show}% (${Game.showGrade(show)})` : "Play a show at Concert Night", medal: !show ? 0 : show >= 90 ? 3 : show >= 70 ? 2 : 1 },
       { name: "🌑 Shadow King", how: isShadowKingBeaten() ? "DEFEATED!" : "Still out there...", medal: isShadowKingBeaten() ? 3 : 0 },
     ];
   }
