@@ -2,7 +2,7 @@
 
 import { todayKey } from "./seasons";
 
-export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents";
+export type DailyKind = "monsters" | "fish" | "trees" | "rocks" | "seaLoot" | "treasure" | "combo10" | "rolls" | "sailSeconds" | "swimSeconds" | "talk" | "carnival" | "hearts" | "horseRace" | "tents" | "boatRace";
 
 interface ChallengeDef {
   kind: DailyKind;
@@ -22,6 +22,7 @@ const POOL: ChallengeDef[] = [
   { kind: "carnival", goals: [1, 2, 3], text: (n) => `Win tickets at ${n} carnival game${n > 1 ? "s" : ""} (🎡 Carnival Isle)`, emoji: "🎟️" },
   { kind: "hearts", goals: [1, 2, 3], text: (n) => `Fill ${n} friendship heart${n > 1 ? "s" : ""} 💖 (talk and answer questions)`, emoji: "💖" },
   { kind: "horseRace", goals: [1, 1, 2], text: (n) => `Finish the horse race${n > 1 ? ` ${n} times` : ""} (🐎 Derby Downs)`, emoji: "🐎" },
+  { kind: "boatRace", goals: [1, 1, 2], text: (n) => `Finish the ⛵ boat race${n > 1 ? ` ${n} times` : ""} (south of the Starter Village)`, emoji: "⛵" },
   { kind: "tents", goals: [1, 2, 3], text: (n) => `Play ${n} carnival tent game${n > 1 ? "s" : ""}`, emoji: "🎪" },
   { kind: "combo10", goals: [1, 1, 2], text: (n) => `Hit a 10-hit combo${n > 1 ? ` ${n} times` : ""}`, emoji: "🔥" },
   { kind: "rolls", goals: [10, 15, 25], text: (n) => `Dodge roll ${n} times (Q)`, emoji: "🌀" },

@@ -1,4 +1,4 @@
-import { ISLAND_SPECIES, type Species } from "../render/models";
+import { ISLAND_SPECIES, buildBoat, type Species } from "../render/models";
 import { playWhistle, playPop, playThunder, playHit } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
@@ -1727,6 +1727,7 @@ export class Game {
     this.markCarnivalOnMaps();
     this.placeSkyCastle();
     this.placeVolcano();
+    this.placeBoatRace();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -7954,6 +7955,190 @@ export class Game {
     return true;
   }
 
+  // --- The Boat Race: out on the sea south of the Starter Village. Sail through the buoy gates, 2 laps, against 3 rival boats! ---
+
+  private static readonly BOAT_GATES = 12;
+  private static readonly BOAT_LAPS = 2;
+  private static readonly BOAT_LIMIT = 150_000;
+  private static readonly BOAT_PRICE = 10;
+  private static readonly BOAT_BEST_KEY = "greenmeadowBoatRaceBest";
+  private boatCourse?: {
+    cx: number; cz: number; a: number; b: number;
+    start: { x: number; z: number };
+    marker: THREE.Mesh;
+    rivals: Array<{ group: THREE.Group; name: string; lane: number; speed: number; prog: number; finished: number }>;
+  };
+  private boatLastNow = 0;
+  private boatRace?: { go: number; gate: number; lap: number; finishedAt?: number };
+
+  private boatPoint(t: number, lane = 0) {
+    const c = this.boatCourse!;
+    return { x: c.cx + Math.cos(t) * (c.a + lane), z: c.cz + Math.sin(t) * (c.b + lane) };
+  }
+
+  private placeBoatRace() {
+    const cx = 771, cz = 907, a = 45, b = 26;
+    const group = new THREE.Group();
+    const buoyMat = (c: number) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, emissive: c, emissiveIntensity: 0.25 });
+    const red = buoyMat(0xe8403a), white = buoyMat(0xf4f4f4), gold = buoyMat(0xffd23a);
+    const body = new THREE.CylinderGeometry(0.45, 0.6, 1.2, 8);
+    const top = new THREE.SphereGeometry(0.32, 8, 6);
+    this.boatCourse = { cx, cz, a, b, start: { x: cx + a + 9, z: cz }, marker: new THREE.Mesh(), rivals: [] };
+    for (let k = 0; k < Game.BOAT_GATES; k++) {
+      const t = (k / Game.BOAT_GATES) * Math.PI * 2;
+      for (const side of [-5, 5]) {
+        const pt = this.boatPoint(t, side);
+        const m = new THREE.Mesh(body, k === 0 ? gold : side < 0 ? red : white);
+        m.position.set(pt.x, -0.3, pt.z);
+        group.add(m);
+        const cap = new THREE.Mesh(top, k === 0 ? white : gold);
+        cap.position.set(pt.x, 0.4, pt.z);
+        group.add(cap);
+      }
+    }
+    // The start line banner between the two gold buoys.
+    const s0 = this.boatPoint(0, 0);
+    const banner = textSign("🏁 START / FINISH 🏁", 9, 0.9, "#1a1a1a", "#ffe08a");
+    banner.position.set(s0.x, 3.2, s0.z);
+    banner.rotation.y = Math.PI / 2;
+    group.add(banner);
+    for (const side of [-5, 5]) group.add(Game.placed(boxMesh(0.25, 3.8, 0.25, 0xf4f4f4), s0.x + side, -0.4, s0.z));
+    // The raft where the race starts: sail up to it and press F.
+    const st = this.boatCourse.start;
+    group.add(Game.placed(boxMesh(3.2, 0.35, 3.2, 0x9a6438), st.x, -0.45, st.z));
+    group.add(Game.placed(boxMesh(0.2, 3.4, 0.2, 0x5e3a1e), st.x, -0.1, st.z));
+    group.add(Game.placed(boxMesh(1.4, 0.8, 0.08, 0x3a9ae8), st.x + 0.75, 2.3, st.z));
+    const sign = textSign("⛵ BOAT RACE · sail here, press F", 4.2, 0.55, "#1a3a5a", "#ffffff");
+    sign.position.set(st.x, 3.6, st.z);
+    sign.rotation.y = Math.PI / 2;
+    group.add(sign);
+    this.collision.add(st.x, st.z, 3.2, 3.2);
+    // The glowing ring that shows which gate is next.
+    const marker = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.25, 8, 28), new THREE.MeshBasicMaterial({ color: 0x5affd8, transparent: true, opacity: 0.8 }));
+    marker.visible = false;
+    group.add(marker);
+    this.boatCourse.marker = marker;
+    // Three rival sailors.
+    const rivals: Array<[string, number]> = [["Captain Coral", 0xe8403a], ["Sailor Sam", 0x3a7ae8], ["Speedy Pip", 0x5ad85a]];
+    rivals.forEach(([name, color], i) => {
+      const g = new THREE.Group();
+      g.add(buildBoat().root);
+      g.add(Game.placed(boxMesh(0.55, 0.6, 0.4, color), 0, -0.2, -0.85));
+      g.add(Game.placed(boxMesh(0.42, 0.42, 0.42, 0xf0c8a0), 0, 0.42, -0.85));
+      const tag = textSign(name, 2.4, 0.4, "#000000", "#ffffff");
+      tag.position.set(0, 1.6, -0.85);
+      g.add(tag);
+      g.visible = false;
+      group.add(g);
+      this.boatCourse!.rivals.push({ group: g, name, lane: [-2.5, 0, 2.5][i], speed: [0.8, 0.86, 0.92][i], prog: 0, finished: 0 });
+    });
+    this.worldGroup.add(group);
+  }
+
+  private updateBoatRace(): boolean {
+    const c = this.boatCourse;
+    if (!c) return false;
+    const p = this.player;
+    const now = this.now;
+    const race = this.boatRace;
+    const full = Game.BOAT_LAPS * Math.PI * 2;
+    if (!race) {
+      if (!p.isSailing || this.area !== "world" || distance(p.pos.x, p.pos.z, c.start.x, c.start.z) > 6) return false;
+      const best = Number(localStorage.getItem(Game.BOAT_BEST_KEY) ?? "0");
+      this.setMessage(`⛵ BOAT RACE! Race 3 sailors 2 laps round the buoys. Sail through every gate (follow the glowing ring)! Costs ${Game.BOAT_PRICE} coins. Press F!${best ? ` (Best: ${(best / 1000).toFixed(1)}s)` : ""}`, 300);
+      if (!this.input.justPressed("KeyF")) return true;
+      this.input.consume("KeyF");
+      const coins = getCoins(this.registry.get("coins"));
+      if (coins < Game.BOAT_PRICE) {
+        this.toast(`⛵ You need ${Game.BOAT_PRICE} coins to race.`, 2500);
+        return true;
+      }
+      this.registry.set("coins", changeCoins(this.registry.get("coins"), -Game.BOAT_PRICE));
+      this.boatRace = { go: now + 3000, gate: 1, lap: 0 };
+      this.boatLastNow = now;
+      for (const r of c.rivals) {
+        r.prog = -0.04;
+        r.finished = 0;
+        r.group.visible = true;
+      }
+      playQuestComplete();
+      return true;
+    }
+    // Everyone lines up, 3, 2, 1...
+    const going = now >= race.go;
+    if (!going) {
+      const sp = this.boatPoint(-0.04, 0);
+      p.setPosition(sp.x, sp.z);
+      p.facing = { x: 0, z: 1 };
+      this.festHudText(`⛵ BOAT RACE · ${Math.ceil((race.go - now) / 1000)}...`);
+    } else if (now - race.go < 900) this.festHudText("⛵ GO GO GO! ⛵");
+    // The rivals sail round (a little faster or slower now and then, so it's a real race).
+    const dt = Math.min(0.05, Math.max(0, (now - (this.boatLastNow || now)) / 1000));
+    this.boatLastNow = now;
+    for (const r of c.rivals) {
+      if (going && r.prog < full) {
+        const t = r.prog;
+        const along = Math.hypot((c.a + r.lane) * Math.sin(t), (c.b + r.lane) * Math.cos(t));
+        const v = p.sailSpeed * r.speed * (1 + Math.sin(now / 1700 + r.lane) * 0.06);
+        r.prog = Math.min(full, r.prog + (v * dt) / along);
+        if (r.prog >= full && !r.finished) r.finished = now;
+      }
+      const pt = this.boatPoint(r.prog, r.lane);
+      const ahead = this.boatPoint(r.prog + 0.05, r.lane);
+      r.group.position.set(pt.x, Math.sin(now / 400 + r.lane) * 0.05, pt.z);
+      r.group.rotation.y = Math.atan2(ahead.x - pt.x, ahead.z - pt.z);
+    }
+    // Your gates, in order.
+    const gt = (race.gate % Game.BOAT_GATES) / Game.BOAT_GATES * Math.PI * 2;
+    const g = this.boatPoint(gt, 0);
+    c.marker.visible = true;
+    c.marker.position.set(g.x, 1.2 + Math.sin(now / 250) * 0.2, g.z);
+    c.marker.rotation.y = Math.atan2(-c.a * Math.sin(gt), c.b * Math.cos(gt));
+    if (going && distance(p.pos.x, p.pos.z, g.x, g.z) < 6.5) {
+      playPop(true);
+      if (race.gate % Game.BOAT_GATES === 0) {
+        race.lap++;
+        if (race.lap < Game.BOAT_LAPS) this.toast("⛵ LAP 1 DONE! One more lap!", 1800, "#bfefff");
+      }
+      race.gate++;
+    }
+    // Where you are in the race.
+    const ang = Math.atan2((p.pos.z - c.cz) / c.b, (p.pos.x - c.cx) / c.a);
+    const lastGate = ((race.gate - 1) / Game.BOAT_GATES) * Math.PI * 2;
+    let d = ang - (lastGate % (Math.PI * 2));
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const mine = lastGate + Math.max(-0.3, Math.min((Math.PI * 2) / Game.BOAT_GATES + 0.3, d));
+    const done = race.lap >= Game.BOAT_LAPS;
+    const place = 1 + c.rivals.filter((r) => (done ? r.finished && r.finished < (race.finishedAt ?? now) : r.prog > mine)).length;
+    const time = now - race.go;
+    const nth = ["1st 🥇", "2nd 🥈", "3rd 🥉", "4th"][place - 1];
+    if (going && now - race.go >= 900 && !done) this.festHudText(`⛵ BOAT RACE · Lap ${Math.min(race.lap + 1, Game.BOAT_LAPS)}/${Game.BOAT_LAPS} · You're ${nth} · ⏱ ${(time / 1000).toFixed(1)}s`);
+    const outOfBoat = !p.isSailing;
+    if (!done && time < Game.BOAT_LIMIT && !outOfBoat && !p.isDead) return true;
+    // Race over.
+    this.boatRace = undefined;
+    c.marker.visible = false;
+    for (const r of c.rivals) r.group.visible = false;
+    this.festHudText(undefined);
+    if (!done) {
+      this.toast(outOfBoat ? "⛵ You got out of your boat! Race over." : "⛵ Out of time! Follow the glowing ring through every gate. Try again!", 4500);
+      return false;
+    }
+    race.finishedAt = now;
+    const best = Number(localStorage.getItem(Game.BOAT_BEST_KEY) ?? "0");
+    const record = !best || time < best;
+    if (record) localStorage.setItem(Game.BOAT_BEST_KEY, String(time));
+    const prize = [200, 100, 50, 20][place - 1] * this.coinBoost();
+    this.registry.set("coins", changeCoins(this.registry.get("coins"), prize));
+    if (place === 1) this.giveFurniture();
+    this.daily("boatRace");
+    playQuestComplete();
+    this.juice.burst(this.worldScene, p.pos.x, 2, p.pos.z, [0xffd23a, 0x4ab8ff, 0xffffff], 30, 4, 0.22, 3);
+    this.toast(`⛵ You came ${nth}! +${prize} coins${place === 1 ? " + a piece of 🪑 FURNITURE!" : ""} · ${(time / 1000).toFixed(1)}s${record ? " 🏆 NEW RECORD!" : ""}`, 6000, "#bfefff");
+    return true;
+  }
+
   // --- Tent games: every carnival tent is a little game. 10 tickets to play, and you win a prize ---
 
   private static readonly TENT_PRICE = 10;
@@ -8320,6 +8505,7 @@ export class Game {
     }
     if (this.prizeBooth) marks.push({ emoji: "🎁", name: "PRIZES", x: this.prizeBooth.x, z: this.prizeBooth.z - 1.6 });
     if (this.track) marks.push({ emoji: "🐎", name: "HORSE RACE", x: this.track.stable.x, z: this.track.stable.z - 1.6 }, { emoji: "🏟️", name: "", x: this.track.x, z: this.track.z });
+    if (this.boatCourse) marks.push({ emoji: "⛵", name: "BOAT RACE", x: this.boatCourse.start.x, z: this.boatCourse.start.z });
     if (this.griffinHome) marks.push({ emoji: "🦅", name: "GRIFFIN", x: this.griffinHome.x, z: this.griffinHome.z });
     if (this.ferrisWheel) marks.push({ emoji: "🎡", name: "FERRIS WHEEL", x: this.ferrisWheel.parent?.position.x ?? 0, z: this.ferrisWheel.parent?.position.z ?? 0 });
     drawMapMarks(this.minimap, marks, false);
@@ -8367,6 +8553,7 @@ export class Game {
     const now = this.now;
     if (!f) return;
     this.sendToFestival();
+    if (this.updateBoatRace()) return;
     if (this.updateHorseRace()) return;
     if (this.updateTents()) return;
     if (!this.festGame && this.updateMiniGames(attacking)) return;
