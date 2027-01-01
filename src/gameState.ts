@@ -334,8 +334,8 @@ export function addBonusMaxHp(amount: number): void {
 
 export const DAY_LENGTH_MS = 8 * 60 * 1000;
 const MORNING = 7 * 60;
-/** Every time you open the game it's 9:00 in the morning (on the day you were on). */
-const START_TIME = 9 * 60;
+/** Every time you open the game it's 9:00 at night (on the day you were on). */
+const START_TIME = 21 * 60;
 let clockDay = 1;
 let clockMinutes = START_TIME;
 
