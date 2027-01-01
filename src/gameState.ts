@@ -334,8 +334,10 @@ export function addBonusMaxHp(amount: number): void {
 
 export const DAY_LENGTH_MS = 8 * 60 * 1000;
 const MORNING = 7 * 60;
+/** Every time you open the game it's 9:00 in the morning (on the day you were on). */
+const START_TIME = 9 * 60;
 let clockDay = 1;
-let clockMinutes = 8 * 60;
+let clockMinutes = START_TIME;
 
 export function advanceClock(deltaMs: number): void {
   clockMinutes += (deltaMs / DAY_LENGTH_MS) * 1440;
@@ -478,12 +480,6 @@ export function restoreGameProgress(value: unknown): void {
     for (const [id, text] of Object.entries(saved.birdNotes)) if (typeof text === "string") setBirdNote(id, text);
   }
   const clock = saved.clock;
-  if (
-    clock &&
-    typeof clock.day === "number" && Number.isFinite(clock.day) &&
-    typeof clock.minutes === "number" && Number.isFinite(clock.minutes)
-  ) {
-    clockDay = Math.max(1, Math.floor(clock.day));
-    clockMinutes = Math.min(1439, Math.max(0, clock.minutes));
-  }
+  if (clock && typeof clock.day === "number" && Number.isFinite(clock.day)) clockDay = Math.max(1, Math.floor(clock.day));
+  clockMinutes = START_TIME;
 }
