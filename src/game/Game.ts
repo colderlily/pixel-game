@@ -1,4 +1,5 @@
-import { ISLAND_SPECIES, buildBoat, type Species } from "../render/models";
+import { ISLAND_SPECIES, buildBoat, type Species, buildPerson, type PersonRig
+} from "../render/models";
 import { playNote, playWhistle, playPop, playThunder, playHit } from "../sound";
 import { setMusicMood, startMusic, toggleMusic } from "../music";
 import { Juice } from "./juice";
@@ -1732,6 +1733,7 @@ export class Game {
     this.placeStage();
     this.placeWaterPark();
     this.placeMoreFun();
+    this.placeNewStage();
     this.decorateForSeason();
     const { hemi, sun } = this.addSkyLights(scene, SHADOW_SIZE);
     this.hemi = hemi;
@@ -2430,6 +2432,7 @@ export class Game {
       this.toast(text, ms);
       return;
     }
+    if (this.onRide) return; // no "press F" hints for things you're flying over
     this.message = text;
     this.messageUntil = this.now + ms;
   }
@@ -2601,16 +2604,27 @@ export class Game {
   }
 
   /** Which tune to play: the fight tune when a monster is after you, else day or night. */
-  private musicMood(): "day" | "night" | "fight" {
+  private musicMood(): "day" | "night" | "fight" | "concert" {
     const p = this.player;
     const fighting = !p.isDead && this.fightEnemies.some((e) => !e.dead && !e.asleep && distance(e.pos.x, e.pos.z, p.pos.x, p.pos.z) < (e.boss || e.worldBoss ? 12 : 6));
     if (fighting) return "fight";
+    if (this.area === "world" && this.stage && this.concertTime() && distance(p.pos.x, p.pos.z, this.stage.x, this.stage.z) < 32) return "concert";
     return this.area === "world" && getNightAmount() > 0.5 ? "night" : "day";
+  }
+
+  /** Riding the balloon, a water slide, the twisty slide or the zip line. */
+  private get onRide(): boolean {
+    return !!(this.balloonRide || this.slideRide || this.playRide);
   }
 
   private update(dt: number) {
     const now = this.now;
     const input = this.input;
+    // Busy on a ride (or sitting at the concert)? Then no starting other things: no horse on the bleachers, no slide from up in the balloon.
+    if (!this.player.isDead) {
+      if (this.onRide) for (const code of ["KeyF", "KeyE", "KeyL", "KeyR", "KeyB", "KeyJ", "KeyU"]) input.consume(code);
+      else if (this.sitting) for (const code of ["KeyF", "KeyL", "KeyR", "KeyU"]) input.consume(code);
+    }
     // The griffin: E by its perch to fly; E in the sky to land.
     if (this.area === "world" && input.justPressed("KeyE") && this.updateGriffinKey()) input.consume("KeyE");
     // On your boat, Space fires the cannon (at the Kraken if it's there).
@@ -2783,7 +2797,11 @@ export class Game {
 
   /** Ground height at a spot for the current area (the world, or a room with a loft). */
   private heightAt(x: number, z: number, current: number): number {
-    if (this.area === "world") return groundHeightAt(x, z, current);
+    if (this.area === "world") {
+      const st = this.stage;
+      if (st && Math.abs(x - st.x) < 5 && z > st.z - 3.4 && z < st.z + 0.6) return st.y + 0.5;
+      return groundHeightAt(x, z, current);
+    }
     return this.interior?.room.heightAt(x, z, current) ?? 0;
   }
 
@@ -9108,7 +9126,85 @@ export class Game {
 
   // 🎈 The hot air balloon: a ride high over the islands, and back.
   private balloonHome?: { x: number; z: number; model: THREE.Group };
-  private balloonRide?: { start: number; path: THREE.Vector3[]; dur: number };
+  private balloonRide?: {
+    start: number; path: THREE.Vector3[]; dur: number;
+    /** Getting off early (Esc): floating down from here to there. */
+    landing?: { from: THREE.Vector3; to: THREE.Vector3; off: { x: number; z: number }; start: number; dur: number };
+  };
+  /** The empty balloon floating away after you got off early. */
+  private balloonLeaving?: { model: THREE.Group; start: number; y: number };
+
+  /** The closest dry, open spot under the balloon (and a spot next to it to step off), or undefined: only water down there. */
+  private balloonLandingSpot(x: number, z: number): { x: number; z: number; off: { x: number; z: number } } | undefined {
+    const dry = (ax: number, az: number, radius: number) => {
+      for (const [ox, oz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const tx = Math.floor(ax + ox * radius);
+        const tz = Math.floor(az + oz * radius);
+        if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz) || isBridgeTile(tx, tz)) return false;
+      }
+      return !this.collision.hits(ax, az, radius, true);
+    };
+    // Over the water? Then no landing, even if there's a beach close by.
+    const tx = Math.floor(x);
+    const tz = Math.floor(z);
+    if (!isIslandTile(tx, tz) || isWaterTile(tx, tz) || isPondWater(tx, tz)) return undefined;
+    for (let d = 0; d <= 14; d++) {
+      const n = d ? 16 : 1;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
+        const ax = x + Math.cos(a) * d;
+        const az = z + Math.sin(a) * d;
+        if (!dry(ax, az, 1.1)) continue;
+        const off = [[0, 1.7], [1.7, 0], [-1.7, 0], [0, -1.7]].map(([ox, oz]) => ({ x: ax + ox, z: az + oz })).find((o) => dry(o.x, o.z, 0.4));
+        if (off) return { x: ax, z: az, off };
+      }
+    }
+    return undefined;
+  }
+
+  /** Floating down after Esc, then stepping off onto the grass. */
+  private updateBalloonLanding(land: NonNullable<NonNullable<Game["balloonRide"]>["landing"]>) {
+    const p = this.player;
+    const t = Math.min(1, (this.now - land.start) / land.dur);
+    const k = t * t * (3 - 2 * t);
+    const at = land.from.clone().lerp(land.to, k);
+    p.setPosition(at.x, at.z);
+    p.elevation = at.y;
+    p.syncModel();
+    // A gentle sway on the way down.
+    const model = this.balloonOnRide;
+    model?.position.set(at.x, at.y - 0.85, at.z);
+    if (model) model.rotation.z = Math.sin(this.now / 500) * 0.05 * (1 - t);
+    if (t < 1) {
+      this.invasionText("🎈 Coming in to land...");
+      return;
+    }
+    // Touchdown! Step off, and the balloon floats away home.
+    this.balloonRide = undefined;
+    this.balloonOnRide = undefined;
+    this.invasionText(undefined);
+    const y = at.y - 0.85;
+    if (model) this.balloonLeaving = { model, start: this.now + 1200, y };
+    p.setPosition(land.off.x, land.off.z);
+    p.elevation = this.heightAt(land.off.x, land.off.z, 0);
+    p.syncModel();
+    this.juice.burst(this.worldScene, at.x, p.elevation + 0.2, at.z, [0xe8d8a8, 0xffffff], 16, 2.5, 0.15, 0.8);
+    playPop(true);
+    this.daily("balloon");
+    const isl = islandAt(land.off.x, land.off.z);
+    this.toast(`🎈 Touchdown! You landed${isl ? ` on ${isl.name}` : ""}.`, 3500, "#ffd8f0");
+  }
+
+  private updateBalloonLeaving() {
+    const b = this.balloonLeaving;
+    if (!b) return;
+    const t = Math.max(0, (this.now - b.start) / 7000);
+    b.model.position.y = b.y + t * t * 40;
+    if (t < 1) return;
+    this.worldGroup.remove(b.model);
+    this.balloonLeaving = undefined;
+    if (this.balloonHome && !this.balloonRide) this.balloonHome.model.visible = true;
+  }
   private balloonOnRide?: THREE.Group;
 
   private buildBalloon(): THREE.Group {
@@ -9130,7 +9226,12 @@ export class Game {
     if (!home) return;
     const p = this.player;
     const now = this.now;
+    this.updateBalloonLeaving();
     const ride = this.balloonRide;
+    if (ride?.landing) {
+      this.updateBalloonLanding(ride.landing);
+      return;
+    }
     if (ride) {
       const t = Math.min(1, (now - ride.start) / ride.dur);
       const f = t * (ride.path.length - 1);
@@ -9147,7 +9248,17 @@ export class Game {
       this.balloonOnRide?.position.set(x, p.elevation - 0.85, z);
       if (t < 1) {
         const isl = islandAt(x, z);
-        this.invasionText(`🎈 BALLOON RIDE · ${isl ? `Flying over ${isl.name}!` : "Over the sea..."}`);
+        this.invasionText(`🎈 BALLOON RIDE · ${isl ? `Flying over ${isl.name}! · Press Esc to land` : "Over the sea... (you can't land on water)"}`);
+        if (this.input.justPressed("Escape")) {
+          this.input.consume("Escape");
+          const spot = this.balloonLandingSpot(x, z);
+          if (spot) {
+            const from = new THREE.Vector3(x, p.elevation, z);
+            const to = new THREE.Vector3(spot.x, groundHeightAt(spot.x, spot.z, 0) + 1.3, spot.z);
+            ride.landing = { from, to, off: spot.off, start: now, dur: Math.max(1500, from.distanceTo(to) * 220) };
+            playWhistle();
+          } else this.toast("🌊 You can't land on water! Wait until you're over an island.", 2500, "#bfefff");
+        }
         return;
       }
       this.balloonRide = undefined;
@@ -9178,6 +9289,7 @@ export class Game {
     let len = 0;
     for (let i = 1; i < path.length; i++) len += path[i].distanceTo(path[i - 1]);
     this.balloonRide = { start: now, path, dur: Math.max(25_000, len * 90) };
+    this.toast("🎈 Up we go! Press Esc over an island to land and get off.", 4500, "#ffd8f0");
     home.model.visible = false;
     this.balloonOnRide = this.buildBalloon();
     this.worldGroup.add(this.balloonOnRide);
@@ -10165,7 +10277,10 @@ export class Game {
   // --- Concert Night: every night from 7 PM a concert at the stage. Villagers come to dance, and YOU play the show! ---
 
   private static readonly SHOW_BEST_KEY = "greenmeadowShowBest";
-  private stage?: { x: number; z: number; lights: THREE.Mesh[] };
+  private stage?: {
+    x: number; z: number; y: number; lights: THREE.Mesh[]; beams: THREE.Mesh[]; band: PersonRig[]; guitar: THREE.Group;
+    seats: Array<{ x: number; y: number; z: number; npc?: Npc }>;
+  };
   private concertFans: Npc[] = [];
   private showPlayedDay = -1;
   private rhythm?: {
@@ -10180,7 +10295,12 @@ export class Game {
 
   private concertTime(): boolean {
     const m = getClock().minutes;
-    return m >= 19 * 60 && m < 23 * 60 + 30;
+    return m >= 19 * 60 || m < 5 * 60; // all night long
+  }
+  /** Which night it is (after midnight still counts as the night before). */
+  private static concertNight(): number {
+    const c = getClock();
+    return c.minutes < 5 * 60 ? c.day - 1 : c.day;
   }
 
   private placeStage() {
@@ -10198,33 +10318,185 @@ export class Game {
         const z = Math.floor(S.y + Math.sin(a) * r) + 0.5;
         if (this.griffinHome && distance(x, z, this.griffinHome.x, this.griffinHome.z) < 9) continue;
         if (!clear(x, z)) continue;
-        const g = new THREE.Group();
-        const y = groundHeightAt(x, z, 0);
-        g.add(Game.placed(boxMesh(7, 0.6, 3.6, 0x5a3a22), x, y, z - 1.4));
-        g.add(Game.placed(boxMesh(7.2, 3.6, 0.3, 0x2a1a3a), x, y, z - 3.2));
-        for (const sx of [-3.6, 3.6]) {
-          g.add(Game.placed(boxMesh(0.25, 4.4, 0.25, 0x3a3a3e), x + sx, y, z - 3));
-          g.add(Game.placed(boxMesh(0.9, 1.4, 0.8, 0x1a1a1a), x + sx * 0.95, y + 0.6, z - 0.4));
-          g.add(Game.placed(boxMesh(0.5, 0.5, 0.06, 0x5a5a5a), x + sx * 0.95, y + 1.1, z + 0.01));
-        }
-        g.add(Game.placed(boxMesh(7.6, 0.3, 0.3, 0x3a3a3e), x, y + 4.4, z - 3));
-        const lights: THREE.Mesh[] = [];
-        [0xff4a8a, 0x4ac8ff, 0xffd23a, 0x8aff6a, 0xc87aff].forEach((c, i) => {
-          const l = boxMesh(0.4, 0.35, 0.4, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.3 }), x - 2.8 + i * 1.4, y + 4.0, z - 2.8);
-          lights.push(l);
-          g.add(l);
-        });
-        g.add(Game.placed(boxMesh(0.08, 1.2, 0.08, 0x9a9a9a), x, y + 0.6, z - 0.6));
-        const sign = textSign("🎤 CONCERT NIGHT · every night at 7 PM", 5, 0.55, "#2a1a3a", "#ffd8f8");
-        sign.position.set(x, y + 3.6, z - 3.0);
-        g.add(sign);
-        this.worldGroup.add(g);
-        this.collision.add(x, z - 3.2, 7.2, 0.4);
-        for (const sx of [-3.42, 3.42]) this.collision.add(x + sx, z - 0.4, 0.9, 0.8);
-        this.stage = { x, z, lights };
+        // Keep this spot free while the booths and games find theirs (so they all stay where they've always been).
+        this.oldStageSpot = [this.collision.add(x, z - 3.2, 7.2, 0.4), ...[-3.42, 3.42].map((sx) => this.collision.add(x + sx, z - 0.4, 0.9, 0.8))];
         return;
       }
     }
+  }
+  /** Where the concert was before it moved. */
+  private oldStageSpot: Solid[] = [];
+
+  /** The concert field: a big stage with a band, room to dance, and bleachers full of people. */
+  private placeNewStage() {
+    for (const solid of this.oldStageSpot) solid.enabled = false;
+    const S = DEFAULT_SPAWN;
+    const spot = this.openSpotNear(S.x, S.y, 8, 6.5, 36, 90) ?? this.openSpotNear(S.x, S.y, 8, 6.5, 20, 90, true);
+    if (!spot) return;
+    const x = spot.x;
+    const z = spot.z - 3;
+    const y = groundHeightAt(x, z, 0);
+    const g = new THREE.Group();
+    const put = (w: number, h: number, d: number, color: number | THREE.Material, ox: number, oy: number, oz: number) => g.add(boxMesh(w, h, d, color, x + ox, y + oy, z + oz));
+    // The stage.
+    put(10, 0.5, 4, 0x5a3a22, 0, 0, -1.4);
+    put(10.2, 4.4, 0.3, 0x2a1a3a, 0, 0, -3.5);
+    put(10.6, 0.3, 0.3, 0x3a3a3e, 0, 4.7, -3.2);
+    for (const sx of [-5.1, 5.1]) {
+      put(0.3, 4.8, 0.3, 0x3a3a3e, sx, 0, -3.2);
+      for (const h of [0.5, 1.7]) {
+        put(1, 1.1, 0.8, 0x1a1a1a, sx * 0.9, h, -0.2);
+        put(0.6, 0.6, 0.06, 0x5a5a5a, sx * 0.9, h + 0.25, 0.22);
+      }
+    }
+    const lights: THREE.Mesh[] = [];
+    const beams: THREE.Mesh[] = [];
+    [0xff4a8a, 0x4ac8ff, 0xffd23a, 0x8aff6a, 0xc87aff].forEach((c, i) => {
+      const l = boxMesh(0.45, 0.4, 0.45, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.3 }), x - 3.8 + i * 1.9, y + 4.3, z - 2.9);
+      lights.push(l);
+      g.add(l);
+      if (i % 2) return;
+      // A soft beam of light, hanging from its lamp.
+      const geo = new THREE.ConeGeometry(0.9, 4, 12, 1, true);
+      geo.translate(0, -2, 0);
+      const beam = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+      beam.position.copy(l.position);
+      beam.userData.noOcclusion = true;
+      beam.visible = false;
+      beams.push(beam);
+      g.add(beam);
+    });
+    const sign = textSign("🎤 CONCERT · every night at 7 PM", 5, 0.55, "#2a1a3a", "#ffd8f8");
+    sign.position.set(x, y + 3.8, z - 3.3);
+    g.add(sign);
+    put(0.08, 1.2, 0.08, 0x9a9a9a, 0, 0.5, 0.1);
+    put(0.16, 0.16, 0.16, 0x1a1a1a, 0, 1.7, 0.1);
+    // The band: guitar, drums and keyboard.
+    const band = [["villagerA", -2.6], ["villagerB", 0], ["girl", 2.6]].map(([look, ox]) => {
+      const rig = buildPerson(look as "villagerA" | "villagerB" | "girl");
+      rig.root.position.set(x + (ox as number), y + 0.5, z - 2.5);
+      g.add(rig.root);
+      return rig;
+    });
+    const guitar = new THREE.Group();
+    guitar.add(boxMesh(0.5, 0.35, 0.12, 0xe84a3a), boxMesh(0.7, 0.1, 0.08, 0x3a2a1a, 0.5, 0.12, 0));
+    guitar.position.set(x - 2.6, y + 1.05, z - 2.15);
+    guitar.rotation.z = 0.35;
+    g.add(guitar);
+    for (const [ox, h, c] of [[-0.55, 0.45, 0xffd23a], [0.55, 0.45, 0xffd23a], [0, 0.6, 0xe84a3a]] as const) {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, h, 12), mat(c));
+      drum.position.set(x + ox, y + 0.5 + h / 2, z - 1.9);
+      g.add(drum);
+    }
+    put(1.3, 0.12, 0.45, 0x1a1a1a, 2.6, 1.3, -1.95);
+    put(1.1, 0.03, 0.2, 0xffffff, 2.6, 1.42, -1.85);
+    for (const ox of [2.1, 3.1]) put(0.08, 0.8, 0.08, 0x5a5a5a, ox, 0.5, -1.95);
+    this.collision.add(x, z - 2.5, 10.2, 2);
+    for (const sx of [-4.6, 4.6]) this.collision.add(x + sx, z - 0.2, 1, 0.9);
+    // The bleachers, facing the stage: three rows, with people in most of the seats.
+    const seats: Array<{ x: number; y: number; z: number; npc?: Npc }> = [];
+    const rng = new Rng("concert-crowd");
+    for (let row = 0; row < 3; row++) {
+      const top = 0.45 + row * 0.45;
+      put(13, top, 0.95, row % 2 ? 0x9a7a5a : 0x8a6a4a, 0, 0, 6 + row * 0.95);
+      put(13, 0.06, 0.4, [0xe84a8a, 0x4ab8e8, 0xffd23a][row], 0, top, 6.15 + row * 0.95);
+      for (let i = 0; i < 9; i++) seats.push({ x: x - 5.6 + i * 1.4, y: y + top + 0.06, z: z + 6.1 + row * 0.95 });
+    }
+    this.collision.add(x, z + 6.95, 13, 2.85);
+    const looks: Array<"villagerA" | "villagerB" | "girl"> = ["villagerA", "villagerB", "girl"];
+    const lines = [
+      ["I love this band!", "Press . to sit down with us!"],
+      ["Best seats on the whole island!", "You can hear the music all night."],
+      ["Are YOU going to play tonight?", "Walk up on the stage and press F!"],
+      ["Shhh, this is my favorite song!", "La la laaa!"],
+    ];
+    seats.forEach((seat, i) => {
+      if (i % 9 === 4 || (i * 7) % 5 < 2) return; // empty: one of these could be yours
+      const npc = new Npc({ x: seat.x, y: seat.z, look: rng.pick(looks), name: Game.EXTRA_NAMES[(i * 5) % Game.EXTRA_NAMES.length], activity: "idle", lines: rng.pick(lines) }, this.worldGroup, 0, () => {});
+      npc.seatY = seat.y - Game.SIT_DROP;
+      npc.faceTowards(seat.x, z);
+      seat.npc = npc;
+      this.npcs.push(npc);
+    });
+    this.worldGroup.add(g);
+    this.stage = { x, z, y, lights, beams, band, guitar, seats };
+  }
+
+  /** How far your feet go down when you sit (your legs stick out in front). */
+  private static readonly SIT_DROP = 0.4;
+  private sitting?: { seat: { x: number; y: number; z: number }; hp: number; back: { x: number; z: number } };
+
+  /** Sitting on the concert bleachers: the . key sits you down, and . or walking gets you up. */
+  private updateSitting() {
+    const st = this.stage;
+    if (!st) return;
+    const p = this.player;
+    const sit = this.sitting;
+    const dot = this.input.justPressed("Period");
+    if (sit) {
+      const up = dot || this.input.isDown("KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space");
+      const moved = distance(p.pos.x, p.pos.z, sit.seat.x, sit.seat.z) > 3; // warped away
+      if (up || moved || p.isDead || p.hp < sit.hp || this.area !== "world") {
+        this.sitting = undefined;
+        p.rig.legL.rotation.x = 0;
+        p.rig.legR.rotation.x = 0;
+        this.input.consume("Period");
+        if (!moved && this.area === "world") {
+          p.setPosition(sit.back.x, sit.back.z);
+          p.elevation = this.heightAt(sit.back.x, sit.back.z, 0);
+          p.syncModel();
+        }
+        return;
+      }
+      sit.hp = p.hp;
+      p.setPosition(sit.seat.x, sit.seat.z);
+      p.elevation = sit.seat.y - Game.SIT_DROP;
+      p.facing = { x: 0, z: -1 };
+      p.syncModel();
+      Game.sitPose(p.rig);
+      this.setMessage(this.concertTime() ? "🎵 Enjoy the show! Press . (the dot key) or walk to get up" : "🎵 The music starts at 7 PM! Press . (the dot key) or walk to get up", 300);
+      return;
+    }
+    if (this.area !== "world" || p.isDead || p.isSailing || p.isFlying || p.isRiding || p.jumpY > 0.1 || this.balloonRide || this.playRide) return;
+    // Next to the bleachers: the closest empty seat.
+    if (Math.abs(p.pos.x - st.x) > 7.8 || p.pos.z < st.z + 4 || p.pos.z > st.z + 10) return;
+    const free = st.seats.filter((s) => !s.npc).sort((a, b) => distance(a.x, a.z, p.pos.x, p.pos.z) - distance(b.x, b.z, p.pos.x, p.pos.z))[0];
+    if (!free) return;
+    this.setMessage("💺 Press . (the dot key) to sit on the bleachers!", 300);
+    if (!dot) return;
+    this.input.consume("Period");
+    this.sitting = { seat: free, hp: p.hp, back: { ...p.pos } };
+    playPop();
+  }
+
+  private static sitPose(rig: PersonRig) {
+    rig.legL.rotation.x = -1.45;
+    rig.legR.rotation.x = -1.45;
+    rig.body.position.y = 0;
+  }
+
+  /** The band plays and the crowd on the bleachers sways (only worked out when you're close enough to see). */
+  private updateBand(on: boolean) {
+    const st = this.stage;
+    if (!st || distance(this.player.pos.x, this.player.pos.z, st.x, st.z) > 45) return;
+    const now = this.now;
+    st.beams.forEach((b, i) => {
+      b.visible = on;
+      b.rotation.set(-0.35 + Math.sin(now / 900 + i) * 0.15, 0, Math.sin(now / 700 + i * 2) * 0.45);
+    });
+    const beat = now / 250;
+    st.band.forEach((rig, i) => {
+      rig.root.position.y = st.y + 0.5 + (on ? Math.abs(Math.sin(beat / 2 + i)) * 0.08 : 0);
+      rig.armL.rotation.x = on ? -1.1 + Math.sin(beat * (i === 1 ? 2 : 1)) * 0.35 : -0.9;
+      rig.armR.rotation.x = on ? -1.1 - Math.sin(beat * (i === 1 ? 2 : 1)) * 0.35 : -0.9;
+    });
+    st.guitar.rotation.z = 0.35 + (on ? Math.sin(beat) * 0.06 : 0);
+    st.seats.forEach((seat, i) => {
+      if (!seat.npc) return;
+      seat.npc.cheering = on && Math.sin(now / 1700 + i * 2.1) > 0.55;
+      Game.sitPose(seat.npc.rig);
+      seat.npc.rig.body.rotation.z = on ? Math.sin(beat / 2 + i * 0.3) * 0.07 : 0;
+    });
   }
 
   private updateConcert() {
@@ -10233,16 +10505,18 @@ export class Game {
     const p = this.player;
     const now = this.now;
     const on = this.concertTime() && this.area === "world";
+    this.updateBand(on);
+    this.updateSitting();
     // The lights flash during the concert.
     st.lights.forEach((l, i) => {
       ((l.material as THREE.MeshStandardMaterial)).emissiveIntensity = on ? 0.6 + Math.max(0, Math.sin(now / 180 + i * 1.3)) * 1.6 : 0.2;
     });
     // Villagers nearby come to watch and dance.
     if (on && !this.concertFans.length) {
-      this.concertFans = this.npcs.filter((n) => n !== this.follower && n.activity === "wander" && !n.questId && !n.festive && distance(n.pos.x, n.pos.z, st.x, st.z) < 45).slice(0, 14);
+      this.concertFans = this.npcs.filter((n) => n !== this.follower && n.activity === "wander" && !n.questId && !n.festive && distance(n.pos.x, n.pos.z, st.x, st.z) < 45).slice(0, 7);
       this.concertFans.forEach((n, i) => {
-        const a = (i / 14) * Math.PI - Math.PI;
-        n.follow = { x: st.x + Math.cos(a) * (3 + (i % 3)), z: st.z + 3 + Math.abs(Math.sin(a)) * 3 + (i % 3), speed: 2.4 };
+        // Dancing on the grass between the stage and the bleachers.
+        n.follow = { x: st.x - 4.5 + i * 1.5, z: st.z + 2 + (i % 2) * 1.2, speed: 2.4 };
       });
     }
     for (const n of this.concertFans) {
@@ -10257,12 +10531,12 @@ export class Game {
       this.concertFans = [];
     }
     // Walk onto the stage to play the show!
-    if (this.rhythm || p.isDead || p.isSailing || p.isFlying || distance(p.pos.x, p.pos.z, st.x, st.z - 1.4) > 3) return;
+    if (this.rhythm || p.isDead || p.isSailing || p.isFlying || this.sitting || Math.abs(p.pos.x - st.x) > 4 || Math.abs(p.pos.z - st.z) > 1.5) return;
     if (!on) {
       this.setMessage("🎤 The CONCERT starts at 7 PM! Come back tonight to play the show.", 300);
       return;
     }
-    if (this.showPlayedDay === getClock().day) {
+    if (this.showPlayedDay === Game.concertNight()) {
       this.setMessage("🎤 What a show! Come back tomorrow night to play again.", 300);
       return;
     }
@@ -10414,7 +10688,7 @@ export class Game {
     this.rhythm = undefined;
     const played = g.notes.some((n) => n.hit && n.hit !== "miss");
     if (!played) return true;
-    this.showPlayedDay = getClock().day;
+    this.showPlayedDay = Game.concertNight();
     const best = Number(localStorage.getItem(Game.SHOW_BEST_KEY) ?? "0");
     if (pct > best) localStorage.setItem(Game.SHOW_BEST_KEY, String(pct));
     const prize = (pct >= 90 ? 200 : pct >= 75 ? 120 : pct >= 55 ? 70 : 30) * this.coinBoost();

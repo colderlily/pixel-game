@@ -1,10 +1,10 @@
 // Greenmeadow's music: made up live, note by note, so it never repeats exactly.
-// Three moods: a cheerful day tune, a soft night tune, and a fast fight tune.
+// Four moods: a cheerful day tune, a soft night tune, a fast fight tune, and the concert band.
 // N turns it on and off (remembered in this browser).
 
 import { getCtx } from "./sound";
 
-export type Mood = "day" | "night" | "fight";
+export type Mood = "day" | "night" | "fight" | "concert";
 
 const KEY = "greenmeadowMusic";
 
@@ -54,6 +54,16 @@ const MOODS: Record<Mood, MoodInfo> = {
     drums: true,
     rest: 0.15,
     volume: 0.75,
+  },
+  // C  Am  F  G: the band at the concert, a happy dance tune with drums.
+  concert: {
+    bpm: 120,
+    chords: [[48, 55, 60, 64], [45, 57, 60, 64], [41, 57, 60, 65], [43, 55, 59, 62]],
+    scale: [72, 74, 76, 79, 81, 84, 86, 88],
+    lead: "sawtooth",
+    drums: true,
+    rest: 0.2,
+    volume: 1,
   },
 };
 
@@ -149,7 +159,7 @@ function playStep(at: number) {
     const target = inBar === 0 && chordTones.length ? m.scale.indexOf(chordTones[Math.floor(Math.random() * chordTones.length)]) : -1;
     melodyAt = target >= 0 ? target : Math.max(0, Math.min(m.scale.length - 1, melodyAt + [-2, -1, -1, 1, 1, 2][Math.floor(Math.random() * 6)]));
     const long = inBar % 4 === 3 || Math.random() < 0.2;
-    tone(hz(m.scale[melodyAt]), at, eighth * (long ? 2.4 : 1.2), m.lead, (m.lead === "square" ? 0.03 : 0.07) * v, 0.015);
+    tone(hz(m.scale[melodyAt]), at, eighth * (long ? 2.4 : 1.2), m.lead, (m.lead === "square" || m.lead === "sawtooth" ? 0.03 : 0.07) * v, 0.015);
   }
 
   if (m.drums) {

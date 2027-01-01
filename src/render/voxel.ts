@@ -182,10 +182,20 @@ export function textSign(text: string, width: number, height: number, background
   canvas.width = 256;
   canvas.height = Math.round((256 * height) / width);
   const ctx = canvas.getContext("2d")!;
+  let size = Math.floor(canvas.height * 0.6);
+  ctx.font = `bold ${size}px monospace`;
+  const room = canvas.width * 0.94;
+  const wide = ctx.measureText(text).width;
+  if (wide > room) {
+    // Too many words: make the letters smaller so they all fit (and draw the sign sharper, so you can still read them).
+    canvas.width *= 2;
+    canvas.height *= 2;
+    size = Math.floor((size * 2 * room) / wide);
+  }
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = color;
-  ctx.font = `bold ${Math.floor(canvas.height * 0.6)}px monospace`;
+  ctx.font = `bold ${size}px monospace`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
